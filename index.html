@@ -2338,68 +2338,24 @@
                         <div id="co-active-voucher-banner" class="hidden"></div>
                     </div>
 
-                    <!-- Metode Pembayaran & Tipe Pesanan -->
+                    <!-- Metode Pembayaran -->
                     <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
-                        <h3 class="text-xs font-black text-gray-900 mb-3 uppercase tracking-wider border-b border-gray-100 pb-2">Metode Pembayaran & Tipe Pesanan</h3>
-                        <div class="grid grid-cols-3 gap-2">
+                        <h3 class="text-xs font-black text-gray-900 mb-3 uppercase tracking-wider border-b border-gray-100 pb-2">Metode Pembayaran</h3>
+                        <div class="grid grid-cols-2 gap-2.5">
                             <label class="relative cursor-pointer">
-                                <input type="radio" name="co_payment" value="Tunai" class="peer sr-only" checked onchange="window.togglePreOrderOptions(false)">
-                                <div class="p-2.5 border-2 border-gray-200 rounded-xl text-center peer-checked:border-green-500 peer-checked:bg-green-50 transition flex flex-col items-center gap-1">
+                                <input type="radio" name="co_payment" value="Tunai" class="peer sr-only" checked>
+                                <div class="p-3 border-2 border-gray-200 rounded-xl text-center peer-checked:border-green-500 peer-checked:bg-green-50 transition flex flex-col items-center gap-1">
                                     <i class="fa-solid fa-money-bill-wave text-base text-gray-400 peer-checked:text-green-500"></i>
                                     <p class="text-[11px] font-black text-gray-800 leading-tight">Tunai</p>
                                 </div>
                             </label>
                             <label class="relative cursor-pointer">
-                                <input type="radio" name="co_payment" value="QRIS" class="peer sr-only" onchange="window.togglePreOrderOptions(false)">
-                                <div class="p-2.5 border-2 border-gray-200 rounded-xl text-center peer-checked:border-blue-500 peer-checked:bg-blue-50 transition flex flex-col items-center gap-1">
+                                <input type="radio" name="co_payment" value="QRIS" class="peer sr-only">
+                                <div class="p-3 border-2 border-gray-200 rounded-xl text-center peer-checked:border-blue-500 peer-checked:bg-blue-50 transition flex flex-col items-center gap-1">
                                     <i class="fa-solid fa-qrcode text-base text-gray-400 peer-checked:text-blue-500"></i>
                                     <p class="text-[11px] font-black text-gray-800 leading-tight">QRIS</p>
                                 </div>
                             </label>
-                            <label class="relative cursor-pointer">
-                                <input type="radio" name="co_payment" value="PreOrder" class="peer sr-only" onchange="window.togglePreOrderOptions(true)">
-                                <div class="p-2.5 border-2 border-gray-200 rounded-xl text-center peer-checked:border-amber-500 peer-checked:bg-amber-50 transition flex flex-col items-center gap-1">
-                                    <i class="fa-solid fa-calendar-check text-base text-gray-400 peer-checked:text-amber-500"></i>
-                                    <p class="text-[11px] font-black text-gray-800 leading-tight">Pre-Order</p>
-                                </div>
-                            </label>
-                        </div>
-
-                        <!-- Opsi Jadwal Pengambilan Pre-Order (Muncul jika klik PreOrder) -->
-                        <div id="co-preorder-section" class="hidden mt-3 p-3 bg-amber-50/80 border border-amber-300 rounded-xl space-y-2.5">
-                            <div class="flex items-center gap-2 text-amber-900">
-                                <i class="fa-solid fa-clock-rotate-left text-amber-600"></i>
-                                <span class="text-xs font-black uppercase">Jadwal Pengambilan Pre-Order</span>
-                            </div>
-                            <div class="grid grid-cols-2 gap-2">
-                                <div>
-                                    <label class="block text-[10px] font-bold text-slate-600 mb-1">Tanggal Ambil (Maks 1 Minggu)</label>
-                                    <input type="date" id="co-preorder-date" class="w-full bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
-                                </div>
-                                <div>
-                                    <label class="block text-[10px] font-bold text-slate-600 mb-1">Jam Ambil</label>
-                                    <input type="time" id="co-preorder-time" value="13:00" class="w-full bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
-                                </div>
-                            </div>
-                            <!-- Pilihan Cara Bayar Pre-Order -->
-                            <div>
-                                <label class="block text-[10px] font-bold text-slate-600 mb-1">Pilihan Pembayaran Pre-Order (Wajib Lunas Di Awal)</label>
-                                <div class="grid grid-cols-2 gap-2">
-                                    <label class="flex items-center gap-2 p-2 bg-white border border-slate-200 rounded-lg cursor-pointer">
-                                        <input type="radio" name="co_preorder_subpay" value="Tunai" checked class="text-amber-600">
-                                        <span class="text-[11px] font-bold text-slate-800">💵 Tunai</span>
-                                    </label>
-                                    <label class="flex items-center gap-2 p-2 bg-white border border-slate-200 rounded-lg cursor-pointer">
-                                        <input type="radio" name="co_preorder_subpay" value="QRIS" class="text-amber-600">
-                                        <span class="text-[11px] font-bold text-slate-800">📱 QRIS</span>
-                                    </label>
-                                </div>
-                            </div>
-                            <!-- Peringatan Wajib Lunas 100% & Konfirmasi Pembayaran -->
-                            <div class="p-2 bg-rose-50 border border-rose-300 rounded-lg text-[10px] font-bold text-rose-800 flex items-start gap-1.5">
-                                <i class="fa-solid fa-circle-exclamation text-rose-600 text-xs mt-0.5 shrink-0"></i>
-                                <span><b>Perhatian:</b> Pesanan Pre-Order wajib dibayar <b>LUNAS SEMUA DI AWAL</b> (tidak menerima DP) dan diverifikasi konfirmasi pembayarannya oleh kasir sebelum diproses.</span>
-                            </div>
                         </div>
                     </div>
                 </div>

@@ -8770,63 +8770,8 @@ window.prosesCheckout = async () => {
     
     const customerName = inputName ? inputName.trim() : 'Hamba Allah';
     const customerPhone = cleanPhone || '-';
-    const paymentMethod = paymentRadio ? window.formatMetodeBayar(paymentRadio.value) : 'Tunai';
-    const isPreOrder = (paymentMethod === 'PreOrder' || (paymentRadio && paymentRadio.value === 'PreOrder'));
-    let preDate = '';
-    let preTime = '';
-    let preSubPay = 'Tunai';
-
-    if (isPreOrder) {
-        if (!inputName || inputName.trim().length < 2 || inputName.trim().toLowerCase() === 'hamba allah') {
-            alert("Pesanan Pre-Order WAJIB menyertakan Nama Pemesan yang jelas!");
-            const nameEl = document.getElementById('co-name') || document.getElementById('customer-name-input');
-            if (nameEl) nameEl.focus();
-            return;
-        }
-        if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 8) {
-            alert("Pesanan Pre-Order WAJIB menyertakan Nomor WhatsApp aktif pemesan!");
-            const phoneEl = document.getElementById('co-phone') || document.getElementById('customer-phone-input');
-            if (phoneEl) phoneEl.focus();
-            return;
-        }
-
-        const dateEl = document.getElementById('co-preorder-date');
-        const timeEl = document.getElementById('co-preorder-time');
-        const subPayEl = document.querySelector('input[name="co_preorder_subpay"]:checked');
-
-        preDate = dateEl ? dateEl.value : '';
-        preTime = timeEl ? timeEl.value : '';
-        preSubPay = window.formatMetodeBayar(subPayEl ? subPayEl.value : 'Tunai');
-
-        if (!preDate) {
-            alert("Harap tentukan tanggal pengambilan pesanan Pre-Order!");
-            if (dateEl) dateEl.focus();
-            return;
-        }
-
-        const todayObj = new Date();
-        const todayStr = `${todayObj.getFullYear()}-${String(todayObj.getMonth() + 1).padStart(2, '0')}-${String(todayObj.getDate()).padStart(2, '0')}`;
-        const maxLimit = new Date();
-        maxLimit.setDate(maxLimit.getDate() + 7);
-        const maxLimitStr = `${maxLimit.getFullYear()}-${String(maxLimit.getMonth() + 1).padStart(2, '0')}-${String(maxLimit.getDate()).padStart(2, '0')}`;
-
-        if (preDate < todayStr) {
-            alert("Tanggal pengambilan pre-order tidak boleh di masa lampau!");
-            if (dateEl) dateEl.focus();
-            return;
-        }
-        if (preDate > maxLimitStr) {
-            alert("Tanggal pengambilan pre-order maksimal 1 minggu dari hari ini!");
-            if (dateEl) dateEl.focus();
-            return;
-        }
-
-        if (!preTime) {
-            alert("Harap tentukan jam pengambilan pesanan Pre-Order!");
-            if (timeEl) timeEl.focus();
-            return;
-        }
-    }
+    const rawPaymentVal = paymentRadio ? paymentRadio.value : 'Tunai';
+    const paymentMethod = rawPaymentVal === 'QRIS' ? window.formatMetodeBayar('QRIS') : window.formatMetodeBayar('Tunai');
 
     const grandTotal = cart.reduce((sum, item) => sum + item.total, 0);
 
@@ -8868,15 +8813,12 @@ window.prosesCheckout = async () => {
         diskonVoucher: diskonNominal,
         voucher: window.appliedCheckoutVoucher ? (window.appliedCheckoutVoucher.kode || window.appliedCheckoutVoucher.code) : null,
         paymentMethod: paymentMethod,
-        metode: isPreOrder ? `PreOrder (${preSubPay})` : paymentMethod,
-        status: isPreOrder ? 'preorder' : 'pending',
-        isPreOrder: isPreOrder,
-        pickupDate: preDate,
-        pickupTime: preTime,
-        preOrderSubPay: preSubPay,
-        isPaid: isPreOrder ? false : true,
-        paymentStatus: isPreOrder ? 'menunggu_konfirmasi' : 'lunas',
-        preOrderPaymentConfirmed: isPreOrder ? false : true,
+        metode: paymentMethod,
+        status: 'pending',
+        isPreOrder: false,
+        isPaid: true,
+        paymentStatus: 'lunas',
+        preOrderPaymentConfirmed: true,
         timestamp: Date.now(),
         waktu: nowTimeStr,
         tanggal: nowDateStr,
@@ -8887,8 +8829,8 @@ window.prosesCheckout = async () => {
         table: (typeof window.isQrMejaFeatureEnabled === 'function' && window.isQrMejaFeatureEnabled())
             ? (String(window.activeCustomerTable || '').trim() || null)
             : null,
-        tipePesanan: isPreOrder ? 'preorder' : 'csh',
-        channel: isPreOrder ? 'preorder' : 'csh',
+        tipePesanan: 'csh',
+        channel: 'csh',
         kasir: localStorage.getItem('mainstay_staff_name') || 'Self Order'
     };
 
@@ -8968,7 +8910,7 @@ window.prosesCheckout = async () => {
                 firstSeen: prevNonMember.firstSeen || Date.now(),
                 lastOrderDate: Date.now(),
                 lastActive: Date.now(),
-                lastChannel: isPreOrder ? 'PreOrder' : 'Self-Order',
+                lastChannel: 'Self-Order',
                 isMember: false,
                 vouchers: prevNonMember.vouchers || {}
             };
@@ -46969,38 +46911,8 @@ window.konfirmasiIzinDanBukaKameraPulang = async () => {
 };
 
 // ==========================================
-// KONTROLER PESANAN PRE-ORDER KASIR & PELANGGAN
+// KONTROLER PESANAN PRE-ORDER KASIR
 // ==========================================
-window.togglePreOrderOptions = (isPreOrder) => {
-    const sec = document.getElementById('co-preorder-section');
-    if (!sec) return;
-    if (isPreOrder) {
-        sec.classList.remove('hidden');
-        const dateInput = document.getElementById('co-preorder-date');
-        if (dateInput) {
-            const today = new Date();
-            const yyyy = today.getFullYear();
-            const mm = String(today.getMonth() + 1).padStart(2, '0');
-            const dd = String(today.getDate()).padStart(2, '0');
-            const todayStr = `${yyyy}-${mm}-${dd}`;
-            
-            const maxDate = new Date();
-            maxDate.setDate(maxDate.getDate() + 7);
-            const maxYyyy = maxDate.getFullYear();
-            const maxMm = String(maxDate.getMonth() + 1).padStart(2, '0');
-            const maxDd = String(maxDate.getDate()).padStart(2, '0');
-            const maxStr = `${maxYyyy}-${maxMm}-${maxDd}`;
-            
-            dateInput.min = todayStr;
-            dateInput.max = maxStr;
-            if (!dateInput.value || dateInput.value < todayStr || dateInput.value > maxStr) {
-                dateInput.value = todayStr;
-            }
-        }
-    } else {
-        sec.classList.add('hidden');
-    }
-};
 
 window.bukaModalDaftarPreOrder = () => {
     const modal = document.getElementById('modal-daftar-preorder');
