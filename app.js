@@ -4385,6 +4385,9 @@ if (!window._pinModalKeyboardBound) {
 }
 
 window.openModalLogin = window.bukaMenuAbsen = () => {
+    if (typeof window.initBackOfficeFirebaseListeners === 'function') {
+        window.initBackOfficeFirebaseListeners();
+    }
     window.currentPinInput = "";
     window._pendingPinAuth = null;
     window.updateIndikatorPin();
@@ -4634,6 +4637,14 @@ window.validasiOtentikasiPin = async (pinInput) => {
     // 1. Cek Master Owner (Hardcoded 888888 atau Database Master Owner) -> Bebas akses 24/7
     let isOwnerMatched = (String(pinInput) === masterPin || String(pinInput) === "888888");
     let ownerMatchedName = "Owner";
+    if (!isOwnerMatched && !window._masterOwnerLoaded) {
+        try {
+            const moSnap = await get(ref(db, 'master_owner'));
+            globalMasterOwner = moSnap.exists() ? (moSnap.val() || {}) : {};
+            window.globalMasterOwner = globalMasterOwner;
+            window._masterOwnerLoaded = true;
+        } catch (e) {}
+    }
     if (!isOwnerMatched && typeof globalMasterOwner !== 'undefined' && globalMasterOwner) {
         for (const k in globalMasterOwner) {
             if (String(globalMasterOwner[k]?.pin) === String(pinInput)) {
@@ -6616,29 +6627,33 @@ const formatRupiah = (number) => {
 
 const startClock = () => {
     const clockEl = document.getElementById('live-clock');
-    if (typeof window.evaluasiJamOperasionalToko === 'function') {
+    if (typeof window.evaluasiJamOperasionalToko === 'function' && currentRole !== 'customer') {
         window.evaluasiJamOperasionalToko();
     }
     let lastAutoEvalSec = -1;
     if (clockEl) {
-        setInterval(() => {
+        const tick = () => {
             const now = new Date();
-            const timeString = now.toLocaleTimeString('id-ID', { 
-                hour: '2-digit', 
-                minute: '2-digit', 
-                second: '2-digit' 
+            const timeString = now.toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
             });
-            clockEl.innerHTML = `${timeString} WIB`;
+            clockEl.textContent = `${timeString} WIB`;
 
-            // Evaluasi otomatis status buka/tutup toko setiap 5 detik
-            const currentSec = now.getSeconds();
-            if (currentSec % 5 === 0 && currentSec !== lastAutoEvalSec) {
-                lastAutoEvalSec = currentSec;
-                if (typeof window.evaluasiJamOperasionalToko === 'function') {
-                    window.evaluasiJamOperasionalToko();
+            // Evaluasi otomatis status buka/tutup toko setiap 5 detik (khusus staf/owner)
+            if (currentRole !== 'customer') {
+                const currentSec = now.getSeconds();
+                if (currentSec % 5 === 0 && currentSec !== lastAutoEvalSec) {
+                    lastAutoEvalSec = currentSec;
+                    if (typeof window.evaluasiJamOperasionalToko === 'function') {
+                        window.evaluasiJamOperasionalToko();
+                    }
                 }
             }
-        }, 1000);
+        };
+        tick();
+        setInterval(tick, 1000);
     }
 };
 
@@ -6719,7 +6734,6 @@ const initFirebaseListeners = () => {
     onValue(ref(db, 'menus'), (snapshot) => {
         window._menusLiveLoadedFromRTDB = true;
         let rtdbData = snapshot.exists() ? (snapshot.val() || {}) : {};
-        console.log(`[Carousel/Promo RTDB] Received ${Object.keys(rtdbData).length} menus from RTDB`);
 
         const deletedMenuKeys = window.safeJsonParse(localStorage.getItem('mainstay_deleted_menu_keys'), []);
         const dummyKeys = ['menu_americano', 'menu_thai_tea', 'menu_taro_milk', 'menu_vanilla', 'menu_pukis', 'menu_kopi_susu', 'menu_es_teh', 'menu_matcha'];
@@ -6739,7 +6753,6 @@ const initFirebaseListeners = () => {
         dummyKeys.forEach(k => delete combined[k]);
         globalMenus = combined;
         window.globalMenus = globalMenus;
-        console.log(`[Carousel/Promo Menus Loaded] Total ${Object.keys(globalMenus).length} items`, Object.keys(globalMenus));
         try { localStorage.setItem('mainstay_cached_menus', JSON.stringify(globalMenus)); } catch(e) {}
         
         if (currentRole === 'customer') {
@@ -6763,11 +6776,256 @@ const initFirebaseListeners = () => {
         }
     });
 
+    // 5D-2. Listener Master Topping
+    onValue(ref(db, 'master_topping'), (snapshot) => {
+        if (snapshot.exists()) {
+            const data = snapshot.val();
+            window.masterTopping = Array.isArray(data)
+                ? data.filter(Boolean).map((item, idx) => (typeof item === 'object' ? { ...item, id: item.id || ('top_' + idx) } : { id: String(item), nama: String(item), harga: 0 }))
+                : Object.entries(data || {}).map(([k, v]) => (v && typeof v === 'object' ? { ...v, id: v.id || k } : { id: k, nama: String(v || k), harga: 0 }));
+            localStorage.setItem('master_topping', JSON.stringify(window.masterTopping));
+            if (typeof window.renderMasterTopping === 'function') window.renderMasterTopping();
+            if (typeof window.renderCheckboxTopping === 'function') window.renderCheckboxTopping();
+        } else if (!window.masterTopping || window.masterTopping.length === 0) {
+            if (typeof window.seedDefaultMasterData === 'function') window.seedDefaultMasterData();
+        }
+    });
+
+    // 5D-3. Listener Master Varian
+    onValue(ref(db, 'master_varian'), (snapshot) => {
+        if (snapshot.exists()) {
+            const data = snapshot.val();
+            window.masterVarian = Array.isArray(data)
+                ? data.filter(Boolean).map((item, idx) => (typeof item === 'object' ? { ...item, id: item.id || ('var_' + idx) } : { id: String(item), nama: String(item), opsi: [] }))
+                : Object.entries(data || {}).map(([k, v]) => (v && typeof v === 'object' ? { ...v, id: v.id || k } : { id: k, nama: String(v || k), opsi: [] }));
+            localStorage.setItem('master_varian', JSON.stringify(window.masterVarian));
+            if (typeof window.renderMasterVarian === 'function') window.renderMasterVarian();
+            if (typeof window.renderCheckboxVarian === 'function') window.renderCheckboxVarian();
+        } else if (!window.masterVarian || window.masterVarian.length === 0) {
+            if (typeof window.seedDefaultMasterData === 'function') window.seedDefaultMasterData();
+        }
+    });
+
+    // 5D-4. Listener Master Kategori & Categories
+    onValue(ref(db, 'master_kategori'), (snapshot) => {
+        if (snapshot.exists()) {
+            const data = snapshot.val();
+            const list = Array.isArray(data) ? data : Object.values(data);
+            const clean = list.map(k => typeof k === 'object' ? (k.name || k.nama || k.id) : k).filter(Boolean);
+            if (clean.length > 0) {
+                window.masterKategori = clean;
+                localStorage.setItem('master_kategori', JSON.stringify(clean));
+                if (typeof window.renderMasterKategori === 'function') window.renderMasterKategori();
+                if (typeof window.renderSelectKategori === 'function') window.renderSelectKategori();
+                if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
+                if (typeof window.renderKatalogPOS === 'function') window.renderKatalogPOS();
+            }
+        } else {
+            if (typeof window.sinkronkanSemuaKategori === 'function') {
+                window.sinkronkanSemuaKategori();
+            }
+        }
+    });
+
+    onValue(ref(db, 'categories'), (snapshot) => {
+        if (snapshot.exists()) {
+            const data = snapshot.val();
+            const listFromDb = Object.values(data).map(c => typeof c === 'object' ? (c.name || c.nama || c.id) : c).filter(Boolean);
+            if (listFromDb.length > 0) {
+                const combined = [...new Set([...(window.masterKategori || []), ...listFromDb])];
+                window.masterKategori = combined;
+                localStorage.setItem('master_kategori', JSON.stringify(combined));
+                if (typeof window.renderMasterKategori === 'function') window.renderMasterKategori();
+                if (typeof window.renderSelectKategori === 'function') window.renderSelectKategori();
+                if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
+                if (typeof window.renderKatalogPOS === 'function') window.renderKatalogPOS();
+            }
+        }
+    });
+
+    // 5F. Listener Setelan Toko (Status Buka/Tutup & Indikator)
+    onValue(ref(db, 'store_settings'), (snapshot) => {
+        window._storeSettingsLoaded = true;
+        if (snapshot.exists()) {
+            const settings = snapshot.val();
+            window.storeSettings = settings;
+            try {
+                localStorage.setItem('mainstay_store_settings', JSON.stringify(settings));
+            } catch(e) {}
+            
+            // A. Update Variabel Global langsung dari server
+            isStoreOpen = settings.isStoreOpen !== false;
+            window.statusTokoRealtime = isStoreOpen;
+            try {
+                localStorage.setItem('mainstay_is_store_open', String(isStoreOpen));
+            } catch(e) {}
+
+        // --- TEMBAK LANGSUNG KE FISIK SAKELAR (GARANSI 100%) ---
+        setTimeout(() => {
+            if (typeof window.updateVisualToggle === 'function') {
+                window.updateVisualToggle(isStoreOpen);
+            }
+            document.querySelectorAll('.toggle-kedai').forEach(sakelar => {
+                sakelar.checked = isStoreOpen;
+            });
+        }, 300);
+
+            
+            // B. Deteksi dan Ubah Teks/Warna Indikator di Sebelah Jam
+            const clockEl = document.getElementById('live-clock');
+            if (clockEl && clockEl.nextElementSibling) {
+                const statusEl = clockEl.nextElementSibling;
+                if (isStoreOpen) {
+                    statusEl.className = "text-[9px] text-green-500 font-bold uppercase tracking-wider";
+                    statusEl.innerHTML = '<i class="fa-solid fa-circle text-[7px] animate-pulse"></i> Buka';
+                } else {
+                    statusEl.className = "text-[9px] text-red-500 font-bold uppercase tracking-wider";
+                    statusEl.innerHTML = '<i class="fa-solid fa-circle text-[7px]"></i> Tutup';
+                }
+            }
+            
+            // C. Tampilkan Banner Merah Melintang "Toko Tutup"
+            const bannerTutup = document.getElementById('store-closed-banner');
+            if (bannerTutup) {
+                isStoreOpen ? bannerTutup.classList.add('hidden') : bannerTutup.classList.remove('hidden');
+            }
+            if (currentRole === 'customer') {
+                if (typeof window.scheduleCustomerCatalogRender === 'function') window.scheduleCustomerCatalogRender();
+                else if (typeof window.renderKatalog === 'function') window.renderKatalog();
+            }
+            
+            // D. Sinkronisasi visual sakelar status operasional tanpa merusak form edit
+            if (typeof window.updateVisualToggle === 'function') {
+                window.updateVisualToggle(isStoreOpen);
+            }
+
+            // E. Sinkronisasi Pengaturan Member & Points Loyalty
+            window.loyaltyConfig = {
+                targetStamp: 5,
+                minSpend: 0,
+                expiryDays: 30,
+                waGroupLink: '',
+                welcomeMsg: 'Halo {nama}! Selamat telah bergabung menjadi Member Resmi Mainstay Drink. Kumpulkan Points setiap pembelian dan tukarkan hadiah menarik!',
+                rewardMsg: 'Selamat {nama}! Kamu telah mengumpulkan cukup Points. Silakan tukarkan minuman gratis atau voucher favoritmu di kedai Mainstay Drink!',
+                ...(settings.loyalty_config || {})
+            };
+            if (typeof window.populateLoyaltySettingsForm === 'function') {
+                window.populateLoyaltySettingsForm();
+            }
+            if (typeof window.renderOwnerCustomerTable === 'function' && document.getElementById('owner-customer-tbody')) {
+                window.renderOwnerCustomerTable();
+            }
+
+            // F. Sinkronisasi Identitas, Branding, Carousel & Footer Toko
+            if (typeof window.applyStoreSettingsToUI === 'function') {
+                window.applyStoreSettingsToUI(settings);
+            }
+
+            // G. Evaluasi Otomatis Jadwal Tutup Kedai Realtime (HANYA untuk staf/owner, bukan dari HP pelanggan!)
+            if (typeof window.evaluasiJamOperasionalToko === 'function' && currentRole !== 'customer') {
+                window.evaluasiJamOperasionalToko();
+            }
+            if (typeof window.updateLiveCashDrawer === 'function') {
+                window.updateLiveCashDrawer();
+            }
+        } else if (window.ACTIVE_BRANCH_ID && window.ACTIVE_BRANCH_ID !== 'pusat') {
+            const branchMeta = (window.globalBranches || {})[window.ACTIVE_BRANCH_ID] || {};
+            get(_firebaseRef(db, 'store_settings')).then((pusatSnap) => {
+                const ps = pusatSnap.exists() ? (pusatSnap.val() || {}) : {};
+                window.pusatStoreSettings = ps;
+                const fallbackSettings = {
+                    ...ps,
+                    store_logo: ps.store_logo || 'logo-192.png',
+                    receipt_logo: ps.receipt_logo || ps.store_logo || 'logo-192.png',
+                    store_title: ps.store_title || 'Mainstay Drink',
+                    store_tagline: ps.store_tagline || 'Sistem Kasir Terpadu',
+                    banner_location_label: branchMeta.name || 'Lokasi Cabang',
+                    banner_location_text: branchMeta.location || 'Alamat cabang belum diatur di Setting Toko',
+                    promo_marquee: branchMeta.marquee || ps.promo_marquee || 'Selamat datang di Mainstay Drink! Nikmati kesegaran minuman andalanmu hari ini.',
+                    carousel_slides: ps.carousel_slides || [],
+                    isStoreOpen: branchMeta.status !== 'inactive'
+                };
+                window.rawBranchStoreSettings = fallbackSettings;
+                window.storeSettings = fallbackSettings;
+                if (typeof window.applyStoreSettingsToUI === 'function') {
+                    window.applyStoreSettingsToUI(fallbackSettings);
+                }
+            }).catch(() => {});
+        }
+    });
+
+    // 5G. Listener Database: Members (Untuk cek member checkout & loyalty rewards)
+    onValue(ref(db, 'members'), (snapshot) => {
+        window._membersLoaded = true;
+        const deletedCustomerKeys = JSON.parse(localStorage.getItem('mainstay_deleted_customer_keys') || '[]');
+        if (snapshot.exists() && Object.keys(snapshot.val() || {}).length > 0) {
+            const data = { ...snapshot.val() };
+            deletedCustomerKeys.forEach(k => delete data[k]);
+            window.cachedMembers = data;
+        } else {
+            window.cachedMembers = {};
+        }
+        globalMembers = window.cachedMembers;
+        if (typeof window.renderOwnerCustomerTable === 'function' && document.getElementById('owner-customer-tbody')) {
+            window.renderOwnerCustomerTable();
+        }
+        if (typeof window.updateOwnerMemberStats === 'function') {
+            window.updateOwnerMemberStats();
+        }
+    });
+
+    // 5I. Listener Database: Loyalty Rewards
+    onValue(ref(db, 'loyalty_rewards'), (snapshot) => {
+        window._loyaltyRewardsLoaded = true;
+        const deletedRewardKeys = JSON.parse(localStorage.getItem('mainstay_deleted_reward_keys') || '[]');
+        if (snapshot.exists() && Object.keys(snapshot.val() || {}).length > 0) {
+            const data = { ...snapshot.val() };
+            deletedRewardKeys.forEach(k => delete data[k]);
+            window.cachedLoyaltyRewards = data;
+        } else {
+            window.cachedLoyaltyRewards = {};
+        }
+        globalLoyaltyRewards = window.cachedLoyaltyRewards;
+        if (typeof window.renderLoyaltyRewardsCatalog === 'function' && document.getElementById('rewards-catalog-list')) {
+            window.renderLoyaltyRewardsCatalog();
+        }
+        if (typeof window.renderOwnerRewardTiers === 'function' && document.getElementById('owner-reward-tiers-tbody')) {
+            window.renderOwnerRewardTiers();
+        }
+        if (typeof window.updateOwnerMemberStats === 'function') {
+            window.updateOwnerMemberStats();
+        }
+    });
+
+    // 5J. Listener Database: Vouchers
+    onValue(ref(db, 'vouchers'), (snapshot) => {
+        window.cachedVouchers = snapshot.val() || {};
+        globalVouchers = window.cachedVouchers;
+        try { localStorage.setItem('mainstay_cached_vouchers', JSON.stringify(window.cachedVouchers)); } catch(e) {}
+    });
+
+    // Aktifkan listener berat (Orders, Staff, Inventory, Keuangan, Log) hanya jika sesi aktif bukan pelanggan biasa
+    const savedSessionRole = localStorage.getItem('mainstay_session_role');
+    const isKasirSession = localStorage.getItem('mainstay_is_kasir_open') === 'true';
+    const isMasterJump = localStorage.getItem('mainstay_master_owner_jump') === '1';
+    if (savedSessionRole === 'kasir' || savedSessionRole === 'owner' || isKasirSession || isMasterJump || currentRole !== 'customer') {
+        if (typeof window.initBackOfficeFirebaseListeners === 'function') {
+            window.initBackOfficeFirebaseListeners();
+        }
+    }
+};
+
+// Listener Back-Office (Staf, Kasir POS, Master Owner) - ditunda pada tampilan pelanggan agar loading ringan
+window.initBackOfficeFirebaseListeners = () => {
+    if (window._backOfficeListenersInitialized) return;
+    window._backOfficeListenersInitialized = true;
+
     let lastOrderCount = 0; // Tambahan untuk melacak pesanan baru
     let isInitialLoad = true; // Flag untuk mencegah toast saat load pertama
 
     // 5B. Listener Database Orders (SNAPSHOT STREAM REAL-TIME)
     onValue(ref(db, 'orders'), (snapshot) => {
+        window._ordersLoaded = true;
         const remoteData = snapshot.exists() ? (snapshot.val() || {}) : {};
         Object.keys(remoteData).forEach(k => {
             if (remoteData[k] && typeof remoteData[k] === 'object') {
@@ -6908,6 +7166,7 @@ const initFirebaseListeners = () => {
 
     // 5C2. Listener Database: Master Owner
     onValue(ref(db, 'master_owner'), (snapshot) => {
+        window._masterOwnerLoaded = true;
         if (snapshot.exists()) {
             globalMasterOwner = snapshot.val() || {};
         } else {
@@ -6938,73 +7197,6 @@ const initFirebaseListeners = () => {
 
         if (currentRole === 'owner' && document.getElementById('owner-inventory-list')) {
             window.renderPanelInventory();
-        }
-    });
-
-    // 5D-2. Listener Master Topping
-    onValue(ref(db, 'master_topping'), (snapshot) => {
-        if (snapshot.exists()) {
-            const data = snapshot.val();
-            window.masterTopping = Array.isArray(data)
-                ? data.filter(Boolean).map((item, idx) => (typeof item === 'object' ? { ...item, id: item.id || ('top_' + idx) } : { id: String(item), nama: String(item), harga: 0 }))
-                : Object.entries(data || {}).map(([k, v]) => (v && typeof v === 'object' ? { ...v, id: v.id || k } : { id: k, nama: String(v || k), harga: 0 }));
-            localStorage.setItem('master_topping', JSON.stringify(window.masterTopping));
-            if (typeof window.renderMasterTopping === 'function') window.renderMasterTopping();
-            if (typeof window.renderCheckboxTopping === 'function') window.renderCheckboxTopping();
-        } else if (!window.masterTopping || window.masterTopping.length === 0) {
-            if (typeof window.seedDefaultMasterData === 'function') window.seedDefaultMasterData();
-        }
-    });
-
-    // 5D-3. Listener Master Varian
-    onValue(ref(db, 'master_varian'), (snapshot) => {
-        if (snapshot.exists()) {
-            const data = snapshot.val();
-            window.masterVarian = Array.isArray(data)
-                ? data.filter(Boolean).map((item, idx) => (typeof item === 'object' ? { ...item, id: item.id || ('var_' + idx) } : { id: String(item), nama: String(item), opsi: [] }))
-                : Object.entries(data || {}).map(([k, v]) => (v && typeof v === 'object' ? { ...v, id: v.id || k } : { id: k, nama: String(v || k), opsi: [] }));
-            localStorage.setItem('master_varian', JSON.stringify(window.masterVarian));
-            if (typeof window.renderMasterVarian === 'function') window.renderMasterVarian();
-            if (typeof window.renderCheckboxVarian === 'function') window.renderCheckboxVarian();
-        } else if (!window.masterVarian || window.masterVarian.length === 0) {
-            if (typeof window.seedDefaultMasterData === 'function') window.seedDefaultMasterData();
-        }
-    });
-
-    // 5D-4. Listener Master Kategori & Categories
-    onValue(ref(db, 'master_kategori'), (snapshot) => {
-        if (snapshot.exists()) {
-            const data = snapshot.val();
-            const list = Array.isArray(data) ? data : Object.values(data);
-            const clean = list.map(k => typeof k === 'object' ? (k.name || k.nama || k.id) : k).filter(Boolean);
-            if (clean.length > 0) {
-                window.masterKategori = clean;
-                localStorage.setItem('master_kategori', JSON.stringify(clean));
-                if (typeof window.renderMasterKategori === 'function') window.renderMasterKategori();
-                if (typeof window.renderSelectKategori === 'function') window.renderSelectKategori();
-                if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
-                if (typeof window.renderKatalogPOS === 'function') window.renderKatalogPOS();
-            }
-        } else {
-            if (typeof window.sinkronkanSemuaKategori === 'function') {
-                window.sinkronkanSemuaKategori();
-            }
-        }
-    });
-
-    onValue(ref(db, 'categories'), (snapshot) => {
-        if (snapshot.exists()) {
-            const data = snapshot.val();
-            const listFromDb = Object.values(data).map(c => typeof c === 'object' ? (c.name || c.nama || c.id) : c).filter(Boolean);
-            if (listFromDb.length > 0) {
-                const combined = [...new Set([...(window.masterKategori || []), ...listFromDb])];
-                window.masterKategori = combined;
-                localStorage.setItem('master_kategori', JSON.stringify(combined));
-                if (typeof window.renderMasterKategori === 'function') window.renderMasterKategori();
-                if (typeof window.renderSelectKategori === 'function') window.renderSelectKategori();
-                if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
-                if (typeof window.renderKatalogPOS === 'function') window.renderKatalogPOS();
-            }
         }
     });
 
@@ -7126,137 +7318,6 @@ const initFirebaseListeners = () => {
         }
     });
 
-    // 5F. Listener Setelan Toko (Status Buka/Tutup & Indikator)
-    onValue(ref(db, 'store_settings'), (snapshot) => {
-        window._storeSettingsLoaded = true;
-        if (snapshot.exists()) {
-            const settings = snapshot.val();
-            window.storeSettings = settings;
-            try {
-                localStorage.setItem('mainstay_store_settings', JSON.stringify(settings));
-            } catch(e) {}
-            
-            // A. Update Variabel Global langsung dari server
-            isStoreOpen = settings.isStoreOpen !== false;
-            window.statusTokoRealtime = isStoreOpen;
-            try {
-                localStorage.setItem('mainstay_is_store_open', String(isStoreOpen));
-            } catch(e) {}
-
-        // --- TEMBAK LANGSUNG KE FISIK SAKELAR (GARANSI 100%) ---
-        setTimeout(() => {
-            if (typeof window.updateVisualToggle === 'function') {
-                window.updateVisualToggle(isStoreOpen);
-            }
-            document.querySelectorAll('.toggle-kedai').forEach(sakelar => {
-                sakelar.checked = isStoreOpen;
-            });
-        }, 300);
-
-            
-            // B. Deteksi dan Ubah Teks/Warna Indikator di Sebelah Jam
-            const clockEl = document.getElementById('live-clock');
-            if (clockEl && clockEl.nextElementSibling) {
-                const statusEl = clockEl.nextElementSibling;
-                if (isStoreOpen) {
-                    statusEl.className = "text-[9px] text-green-500 font-bold uppercase tracking-wider";
-                    statusEl.innerHTML = '<i class="fa-solid fa-circle text-[7px] animate-pulse"></i> Buka';
-                } else {
-                    statusEl.className = "text-[9px] text-red-500 font-bold uppercase tracking-wider";
-                    statusEl.innerHTML = '<i class="fa-solid fa-circle text-[7px]"></i> Tutup';
-                }
-            }
-            
-            // C. Tampilkan Banner Merah Melintang "Toko Tutup"
-            const bannerTutup = document.getElementById('store-closed-banner');
-            if (bannerTutup) {
-                isStoreOpen ? bannerTutup.classList.add('hidden') : bannerTutup.classList.remove('hidden');
-            }
-            if (currentRole === 'customer') {
-                if (typeof window.scheduleCustomerCatalogRender === 'function') window.scheduleCustomerCatalogRender();
-                else if (typeof window.renderKatalog === 'function') window.renderKatalog();
-            }
-            
-            // D. Sinkronisasi visual sakelar status operasional tanpa merusak form edit
-            if (typeof window.updateVisualToggle === 'function') {
-                window.updateVisualToggle(isStoreOpen);
-            }
-
-            // E. Sinkronisasi Pengaturan Member & Points Loyalty
-            window.loyaltyConfig = {
-                targetStamp: 5,
-                minSpend: 0,
-                expiryDays: 30,
-                waGroupLink: '',
-                welcomeMsg: 'Halo {nama}! Selamat telah bergabung menjadi Member Resmi Mainstay Drink. Kumpulkan Points setiap pembelian dan tukarkan hadiah menarik!',
-                rewardMsg: 'Selamat {nama}! Kamu telah mengumpulkan cukup Points. Silakan tukarkan minuman gratis atau voucher favoritmu di kedai Mainstay Drink!',
-                ...(settings.loyalty_config || {})
-            };
-            if (typeof window.populateLoyaltySettingsForm === 'function') {
-                window.populateLoyaltySettingsForm();
-            }
-            if (typeof window.renderOwnerCustomerTable === 'function' && document.getElementById('owner-customer-tbody')) {
-                window.renderOwnerCustomerTable();
-            }
-
-            // F. Sinkronisasi Identitas, Branding, Carousel & Footer Toko
-            if (typeof window.applyStoreSettingsToUI === 'function') {
-                window.applyStoreSettingsToUI(settings);
-            }
-
-            // G. Evaluasi Otomatis Jadwal Tutup Kedai Realtime (HANYA untuk staf/owner, bukan dari HP pelanggan!)
-            if (typeof window.evaluasiJamOperasionalToko === 'function' && currentRole !== 'customer') {
-                window.evaluasiJamOperasionalToko();
-            }
-            if (typeof window.updateLiveCashDrawer === 'function') {
-                window.updateLiveCashDrawer();
-            }
-        } else if (window.ACTIVE_BRANCH_ID && window.ACTIVE_BRANCH_ID !== 'pusat') {
-            const branchMeta = (window.globalBranches || {})[window.ACTIVE_BRANCH_ID] || {};
-            get(_firebaseRef(db, 'store_settings')).then((pusatSnap) => {
-                const ps = pusatSnap.exists() ? (pusatSnap.val() || {}) : {};
-                window.pusatStoreSettings = ps;
-                const fallbackSettings = {
-                    ...ps,
-                    store_logo: ps.store_logo || 'logo-192.png',
-                    receipt_logo: ps.receipt_logo || ps.store_logo || 'logo-192.png',
-                    store_title: ps.store_title || 'Mainstay Drink',
-                    store_tagline: ps.store_tagline || 'Sistem Kasir Terpadu',
-                    banner_location_label: branchMeta.name || 'Lokasi Cabang',
-                    banner_location_text: branchMeta.location || 'Alamat cabang belum diatur di Setting Toko',
-                    promo_marquee: branchMeta.marquee || ps.promo_marquee || 'Selamat datang di Mainstay Drink! Nikmati kesegaran minuman andalanmu hari ini.',
-                    carousel_slides: ps.carousel_slides || [],
-                    isStoreOpen: branchMeta.status !== 'inactive'
-                };
-                window.rawBranchStoreSettings = fallbackSettings;
-                window.storeSettings = fallbackSettings;
-                if (typeof window.applyStoreSettingsToUI === 'function') {
-                    window.applyStoreSettingsToUI(fallbackSettings);
-                }
-            }).catch(() => {});
-        }
-    });
-
-    // 5G. Listener Database: Members (Tanpa data dummy otomatis saat loading/kosong)
-    onValue(ref(db, 'members'), (snapshot) => {
-        window._membersLoaded = true;
-        const deletedCustomerKeys = JSON.parse(localStorage.getItem('mainstay_deleted_customer_keys') || '[]');
-        if (snapshot.exists() && Object.keys(snapshot.val() || {}).length > 0) {
-            const data = { ...snapshot.val() };
-            deletedCustomerKeys.forEach(k => delete data[k]);
-            window.cachedMembers = data;
-        } else {
-            window.cachedMembers = {};
-        }
-        globalMembers = window.cachedMembers;
-        if (typeof window.renderOwnerCustomerTable === 'function' && document.getElementById('owner-customer-tbody')) {
-            window.renderOwnerCustomerTable();
-        }
-        if (typeof window.updateOwnerMemberStats === 'function') {
-            window.updateOwnerMemberStats();
-        }
-    });
-
     // 5H. Listener Database: Non-Members (Tanpa data dummy otomatis saat loading/kosong)
     onValue(ref(db, 'non_members'), (snapshot) => {
         window._nonMembersLoaded = true;
@@ -7276,37 +7337,7 @@ const initFirebaseListeners = () => {
             window.updateOwnerMemberStats();
         }
     });
-
-    // 5I. Listener Database: Loyalty Rewards (Tanpa data dummy otomatis saat loading/kosong)
-    onValue(ref(db, 'loyalty_rewards'), (snapshot) => {
-        window._loyaltyRewardsLoaded = true;
-        const deletedRewardKeys = JSON.parse(localStorage.getItem('mainstay_deleted_reward_keys') || '[]');
-        if (snapshot.exists() && Object.keys(snapshot.val() || {}).length > 0) {
-            const data = { ...snapshot.val() };
-            deletedRewardKeys.forEach(k => delete data[k]);
-            window.cachedLoyaltyRewards = data;
-        } else {
-            window.cachedLoyaltyRewards = {};
-        }
-        globalLoyaltyRewards = window.cachedLoyaltyRewards;
-        if (typeof window.renderLoyaltyRewardsCatalog === 'function' && document.getElementById('rewards-catalog-list')) {
-            window.renderLoyaltyRewardsCatalog();
-        }
-        if (typeof window.renderOwnerRewardTiers === 'function' && document.getElementById('owner-reward-tiers-tbody')) {
-            window.renderOwnerRewardTiers();
-        }
-        if (typeof window.updateOwnerMemberStats === 'function') {
-            window.updateOwnerMemberStats();
-        }
-    });
-
-    // 5J. Listener Database: Vouchers
-    onValue(ref(db, 'vouchers'), (snapshot) => {
-        window.cachedVouchers = snapshot.val() || {};
-        globalVouchers = window.cachedVouchers;
-        try { localStorage.setItem('mainstay_cached_vouchers', JSON.stringify(window.cachedVouchers)); } catch(e) {}
-    });
-}; // <-- Kurung ini sangat penting untuk menutup fungsi utama initFirebaseListeners
+};
 
 // ==========================================
 // MODUL TOGGLE STATUS KEDAI (FINAL STABIL)
@@ -7578,14 +7609,12 @@ window.renderRecentSearches = () => {
     }
 
     container.classList.remove('hidden');
-    list.innerHTML = '';
-    recent.forEach(keyword => {
-        list.innerHTML += `
+    const chips = recent.map(keyword => `
             <button onclick="applyRecentSearch('${keyword}')" class="bg-white border border-slate-200 text-slate-600 px-3 py-1.5 rounded-full text-[10px] font-bold shadow-sm hover:bg-amber-50 hover:text-amber-600 hover:border-amber-200 transition-all active:scale-95">
                 ${keyword}
             </button>
-        `;
-    });
+        `);
+    list.innerHTML = chips.join('');
 };
 
 window.applyRecentSearch = (keyword) => {
@@ -7649,7 +7678,6 @@ window.renderPromoBestsellerCarousel = () => {
     }
 
     const menuKeys = Object.keys(globalMenus || {});
-    console.log(`[Carousel Diagnostic] Checking ${menuKeys.length} total menus in memory`);
 
     if (menuKeys.length === 0) {
         if (section) section.classList.add('hidden');
@@ -7687,12 +7715,9 @@ window.renderPromoBestsellerCarousel = () => {
         return isBS || isPr;
     });
 
-    console.log(`[Carousel Diagnostic] Found ${featuredKeys.length} featured (Best Seller/Promo) menus:`, featuredKeys);
-
     // Jika belum ada yang ditandai khusus di database, ambil 4 menu pertama
     if (featuredKeys.length === 0) {
         featuredKeys = menuKeys.filter(k => globalMenus[k] && globalMenus[k].isAvailable !== false).slice(0, 4);
-        console.log(`[Carousel Diagnostic] Fallback to first ${featuredKeys.length} available menus`);
     }
 
     if (featuredKeys.length === 0) {
@@ -7701,10 +7726,9 @@ window.renderPromoBestsellerCarousel = () => {
     }
 
     if (section) section.classList.remove('hidden');
-    container.innerHTML = '';
     const promoCards = [];
 
-    featuredKeys.forEach(key => {
+    featuredKeys.forEach((key, idx) => {
         const menu = globalMenus[key];
         const effPrice = window.getMenuEffectivePrice(menu);
         const hasDiscount = ((menu.isPromo === true || menu.isPromo === 'true') || effPrice < menu.price) && effPrice < menu.price;
@@ -7719,6 +7743,7 @@ window.renderPromoBestsellerCarousel = () => {
 
         const imgUrl = (menu.imageUrl && menu.imageUrl.trim() !== '') ? menu.imageUrl : 'logo-192.png';
         const clickAction = isClosed ? "window.tokoSedangTutupAlert()" : `bukaModalDetail('${key}')`;
+        const imgPriority = idx < 2 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
 
         let discountTag = '';
         if (hasDiscount) {
@@ -7750,10 +7775,10 @@ window.renderPromoBestsellerCarousel = () => {
         }
 
         const card = `
-            <div onclick="${clickAction}" class="w-48 sm:w-52 shrink-0 bg-white rounded-2xl p-2.5 shadow-sm border border-amber-100/90 flex flex-col justify-between cursor-pointer group hover:-translate-y-1 hover:shadow-md transition duration-200 select-none">
+            <div onclick="${clickAction}" class="w-48 sm:w-52 shrink-0 bg-white rounded-2xl p-2.5 shadow-sm border border-amber-100/90 flex flex-col justify-between cursor-pointer group hover:-translate-y-1 transition-transform duration-150 select-none">
                 <div>
                     <div class="w-full aspect-[4/3] bg-slate-100 rounded-xl overflow-hidden relative mb-2">
-                        <img src="${imgUrl}" alt="${menu.name}" loading="lazy" decoding="async" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" onerror="this.src='logo-192.png'">
+                        <img src="${imgUrl}" alt="${menu.name}" ${imgPriority} decoding="async" onload="this.classList.add('is-loaded')" onerror="this.src='logo-192.png';this.classList.add('is-loaded')" class="smooth-img w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
                         ${discountTag}
                         ${bestSellerTag}
                         ${isClosed ? '<span class="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center text-white text-[10px] font-black"><i class="fa-solid fa-lock mr-1"></i> Tutup</span>' : ''}
@@ -7775,7 +7800,14 @@ window.renderPromoBestsellerCarousel = () => {
         promoCards.push(card);
     });
 
-    container.innerHTML = promoCards.join('');
+    const promoHtml = promoCards.join('');
+    if (container._lastRenderedHtml !== promoHtml) {
+        container.innerHTML = promoHtml;
+        container._lastRenderedHtml = promoHtml;
+        container.querySelectorAll('img.smooth-img').forEach(img => {
+            if (img.complete) img.classList.add('is-loaded');
+        });
+    }
     window.initPromoCarouselAutoScroll();
 };
 
@@ -7798,8 +7830,12 @@ window.initPromoCarouselAutoScroll = () => {
     container.ontouchend = () => { setTimeout(() => { isHovered = false; }, 2500); };
 
     window._promoScrollInterval = setInterval(() => {
-        if (isHovered || !container || container.children.length <= 1) return;
+        if (document.hidden || isHovered || !container || container.children.length <= 1) return;
+        if (typeof currentRole !== 'undefined' && currentRole !== 'customer') return;
+        const rect = container.getBoundingClientRect();
+        if (rect.height === 0 || rect.bottom < 0 || rect.top > window.innerHeight) return;
         const maxScroll = container.scrollWidth - container.clientWidth;
+        if (maxScroll <= 0) return;
         if (container.scrollLeft >= maxScroll - 15) {
             container.scrollTo({ left: 0, behavior: 'smooth' });
         } else {
@@ -7833,7 +7869,6 @@ window.renderKatalog = () => {
 
     if (!grid) return;
 
-    grid.innerHTML = ''; // Kosongkan state loading
     let menuKeys = Object.keys(globalMenus || {});
 
     if (menuKeys.length === 0) {
@@ -7850,10 +7885,14 @@ window.renderKatalog = () => {
     }
 
     if (menuKeys.length === 0) {
-        grid.innerHTML = `
+        const emptyDbHtml = `
             <div class="col-span-full text-center py-10 text-gray-400 font-bold">
                 Belum ada menu di database.
             </div>`;
+        if (grid._lastRenderedHtml !== emptyDbHtml) {
+            grid.innerHTML = emptyDbHtml;
+            grid._lastRenderedHtml = emptyDbHtml;
+        }
         return;
     }
 
@@ -7862,7 +7901,7 @@ window.renderKatalog = () => {
     if (isClosed) {
         const s = window.storeSettings || {};
         const hoursText = s.store_hours || (s.jam_buka && s.jam_tutup ? `${s.hari_operasional || 'Setiap Hari'} (${s.jam_buka} - ${s.jam_tutup} ${s.zona_waktu || 'WIB'})` : 'Setiap Hari (10:00 - 22:00 WIB)');
-        grid.innerHTML = `
+        const closedHtml = `
             <div class="col-span-full py-12 px-6 bg-white rounded-3xl border border-rose-200 shadow-sm text-center flex flex-col items-center justify-center space-y-4 animate-fade-in my-2">
                 <div class="w-20 h-20 rounded-full bg-rose-50 border border-rose-200 text-rose-500 flex items-center justify-center text-3xl shadow-inner">
                     <i class="fa-solid fa-store-slash"></i>
@@ -7881,6 +7920,10 @@ window.renderKatalog = () => {
                 <p class="text-[11px] text-slate-400 font-medium">Silakan kunjungi kami kembali pada jam operasional kedai. Terima kasih!</p>
             </div>
         `;
+        if (grid._lastRenderedHtml !== closedHtml) {
+            grid.innerHTML = closedHtml;
+            grid._lastRenderedHtml = closedHtml;
+        }
 
         const cartBtn = document.getElementById('btn-cart-floating');
         if (cartBtn) cartBtn.classList.add('hidden');
@@ -7925,10 +7968,10 @@ window.menuHabisAlert = (namaMenu) => {
                 : `bukaModalDetail('${key}')`);
 
         const cardClass = isClosed 
-            ? "w-full bg-slate-50/95 rounded-2xl p-2 shadow-xs border border-slate-200 flex flex-col cursor-not-allowed opacity-65 filter grayscale-[0.4] relative select-none"
+            ? "menu-card-item w-full bg-slate-50/95 rounded-2xl p-2 shadow-xs border border-slate-200 flex flex-col cursor-not-allowed opacity-65 filter grayscale-[0.4] relative select-none"
             : (!isMenuAvailable
-                ? "w-full bg-slate-50/90 rounded-2xl p-2 shadow-xs border border-rose-200/60 flex flex-col cursor-pointer opacity-70 filter grayscale-[0.3] relative select-none group hover:border-rose-300 transition duration-200"
-                : "w-full bg-white rounded-2xl p-2 shadow-sm border border-gray-100 flex flex-col cursor-pointer group hover:-translate-y-1 active:scale-95 hover:shadow-md transition duration-200");
+                ? "menu-card-item w-full bg-slate-50/90 rounded-2xl p-2 shadow-xs border border-rose-200/60 flex flex-col cursor-pointer opacity-70 filter grayscale-[0.3] relative select-none group hover:border-rose-300 transition-transform duration-150"
+                : "menu-card-item w-full bg-white rounded-2xl p-2 shadow-sm border border-gray-100 flex flex-col cursor-pointer group hover:-translate-y-1 active:scale-95 transition-transform duration-150");
 
         // Hitung harga efektif setelah promo/diskon
         const effPrice = window.getMenuEffectivePrice(menu);
@@ -7953,11 +7996,13 @@ window.menuHabisAlert = (namaMenu) => {
             priceDisplay = `<span class="text-sm font-black ${isClosed || !isMenuAvailable ? 'text-slate-400' : 'text-amber-500'}">${formatRupiah(menu.price)}</span>`;
         }
 
-        // Rancang Card HTML Menu dengan lazy decoding
+        const imgPriority = cardsHtml.length < 4 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+
+        // Rancang Card HTML Menu dengan lazy/eager decoding & smooth reveal
         const cardHtml = `
             <div onclick="${clickAction}" class="${cardClass}">
                 <div class="w-full aspect-square bg-slate-100 rounded-xl overflow-hidden relative mb-2">
-                    <img src="${imgUrl}" alt="${menu.name}" loading="lazy" decoding="async" class="w-full h-full object-cover ${isClosed || !isMenuAvailable ? '' : 'group-hover:scale-105 transition duration-300'}" onerror="this.src='logo-192.png'">
+                    <img src="${imgUrl}" alt="${menu.name}" ${imgPriority} decoding="async" onload="this.classList.add('is-loaded')" onerror="this.src='logo-192.png';this.classList.add('is-loaded')" class="smooth-img w-full h-full object-cover ${isClosed || !isMenuAvailable ? '' : 'group-hover:scale-105 transition-transform duration-200'}">
                     ${menu.isBestSeller && !isClosed && isMenuAvailable ? '<span class="absolute top-2 left-2 bg-red-500 text-white text-[8px] font-black px-2 py-1 rounded-md shadow-sm z-10 flex items-center gap-0.5"><i class="fa-solid fa-fire text-[7px]"></i>BEST</span>' : ''}
                     ${promoBadge}
                     ${!isMenuAvailable ? '<span class="absolute inset-0 bg-slate-900/40 backdrop-blur-[0.5px] flex items-center justify-center z-10 rounded-xl"><span class="bg-rose-600 text-white text-[9px] font-black px-2.5 py-1 rounded-full shadow-md uppercase tracking-wider flex items-center gap-1"><i class="fa-solid fa-ban text-[8px]"></i> HABIS</span></span>' : ''}
@@ -7986,13 +8031,18 @@ window.menuHabisAlert = (namaMenu) => {
         cardsHtml.push(cardHtml);
     });
 
-    if (cardsHtml.length === 0) {
-        grid.innerHTML = `
-            <div class="col-span-full text-center py-10 text-gray-400 font-bold">
+    const finalHtml = cardsHtml.length === 0
+        ? `<div class="col-span-full text-center py-10 text-gray-400 font-bold">
                 Tidak ada menu yang sesuai dengan filter atau kata kunci pencarian.
-            </div>`;
-    } else {
-        grid.innerHTML = cardsHtml.join('');
+            </div>`
+        : cardsHtml.join('');
+
+    if (grid._lastRenderedHtml !== finalHtml) {
+        grid.innerHTML = finalHtml;
+        grid._lastRenderedHtml = finalHtml;
+        grid.querySelectorAll('img.smooth-img').forEach(img => {
+            if (img.complete) img.classList.add('is-loaded');
+        });
     }
 };
 // ---------------------------------------------------------
@@ -8359,8 +8409,43 @@ window.hapusItemKeranjang = (index) => {
 };
 
 // ==========================================
-// 1. MODAL CHECKOUT & RENDER KERANJANG
+// 1. MODAL CHECKOUT & RENDER KERANJANG (TERMASUK PRE-ORDER SELF-ORDER)
 // ==========================================
+window.toggleCoSubPayPreorder = () => {
+    // Sinkronisasi visual sub-metode bayar Pre-Order (Tunai / QRIS) via Tailwind peer-checked
+};
+
+window.togglePreOrderOptions = () => {
+    const selected = document.querySelector('input[name="co_payment"]:checked')?.value;
+    const container = document.getElementById('co-preorder-container');
+    if (!container) return;
+
+    if (selected === 'PreOrder') {
+        container.classList.remove('hidden');
+        const dateEl = document.getElementById('co-preorder-date');
+        const timeEl = document.getElementById('co-preorder-time');
+
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+        const maxDate = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+        const maxStr = `${maxDate.getFullYear()}-${pad(maxDate.getMonth() + 1)}-${pad(maxDate.getDate())}`;
+
+        if (dateEl) {
+            dateEl.min = todayStr;
+            dateEl.max = maxStr;
+            if (!dateEl.value || dateEl.value < todayStr || dateEl.value > maxStr) {
+                dateEl.value = todayStr;
+            }
+        }
+        if (timeEl && !timeEl.value) {
+            timeEl.value = '13:00';
+        }
+    } else {
+        container.classList.add('hidden');
+    }
+};
+
 window.bukaModalCheckout = () => {
     if (!navigator.onLine || window.isAppOnline === false) {
         alert("Mode Offline: Pemesanan mandiri tidak tersedia saat perangkat offline. Silakan lakukan pemesanan langsung di meja Kasir POS.");
@@ -8525,6 +8610,10 @@ window.bukaModalCheckout = () => {
     if (modal) {
         modal.classList.remove('hidden');
         modal.classList.add('flex');
+    }
+
+    if (typeof window.togglePreOrderOptions === 'function') {
+        window.togglePreOrderOptions();
     }
 
     // Periksa status member aktif di nomor WA checkout jika sudah terisi
@@ -8771,7 +8860,45 @@ window.prosesCheckout = async () => {
     const customerName = inputName ? inputName.trim() : 'Hamba Allah';
     const customerPhone = cleanPhone || '-';
     const rawPaymentVal = paymentRadio ? paymentRadio.value : 'Tunai';
-    const paymentMethod = rawPaymentVal === 'QRIS' ? window.formatMetodeBayar('QRIS') : window.formatMetodeBayar('Tunai');
+    const isPreOrder = rawPaymentVal === 'PreOrder';
+
+    let coPreDate = null;
+    let coPreTime = null;
+    let coPreSubPay = null;
+    let paymentMethod = rawPaymentVal === 'QRIS' ? window.formatMetodeBayar('QRIS') : window.formatMetodeBayar('Tunai');
+
+    if (isPreOrder) {
+        if (!cleanPhone || cleanPhone.length < 8) {
+            alert('Nomor WhatsApp aktif wajib diisi (minimal 8 digit) untuk konfirmasi & bukti pembayaran Pre-Order!');
+            document.getElementById('co-phone')?.focus();
+            return;
+        }
+        const dateEl = document.getElementById('co-preorder-date');
+        const timeEl = document.getElementById('co-preorder-time');
+        coPreDate = dateEl ? String(dateEl.value || '').trim() : '';
+        coPreTime = timeEl ? String(timeEl.value || '').trim() : '';
+
+        const nowLocal = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const todayStr = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}`;
+        const maxLocal = new Date(nowLocal.getTime() + 7 * 24 * 60 * 60 * 1000);
+        const maxStr = `${maxLocal.getFullYear()}-${pad(maxLocal.getMonth() + 1)}-${pad(maxLocal.getDate())}`;
+
+        if (!coPreDate || coPreDate < todayStr || coPreDate > maxStr) {
+            alert(`Pilih Tanggal Pengambilan Pre-Order yang valid (hari ini ${todayStr} s/d maksimal 7 hari ke depan).`);
+            dateEl?.focus();
+            return;
+        }
+        if (!coPreTime) {
+            alert('Pilih Jam Pengambilan Pre-Order terlebih dahulu!');
+            timeEl?.focus();
+            return;
+        }
+
+        const rawSubPay = document.querySelector('input[name="co_preorder_subpay"]:checked')?.value || 'Tunai';
+        coPreSubPay = rawSubPay === 'QRIS' ? window.formatMetodeBayar('QRIS') : window.formatMetodeBayar('Tunai');
+        paymentMethod = `PreOrder (${coPreSubPay})`;
+    }
 
     const grandTotal = cart.reduce((sum, item) => sum + item.total, 0);
 
@@ -8789,6 +8916,28 @@ window.prosesCheckout = async () => {
             diskonNominal = Math.min(grandTotal, diskonNominal);
             finalPayTotal = Math.max(0, grandTotal - diskonNominal);
         }
+    }
+
+    // Jika listener orders belum aktif (mode cepat pelanggan), ambil snapshot ringan sekali untuk akurasi urutan nomor harian
+    if (!window._ordersLoaded && navigator.onLine && typeof get === 'function' && typeof ref === 'function') {
+        try {
+            const ordSnap = await Promise.race([
+                get(ref(db, 'orders')),
+                new Promise(resolve => setTimeout(() => resolve(null), 1500))
+            ]);
+            if (ordSnap && ordSnap.exists()) {
+                const remoteData = ordSnap.val() || {};
+                Object.keys(remoteData).forEach(k => {
+                    if (remoteData[k] && typeof remoteData[k] === 'object') {
+                        remoteData[k].firebaseKey = k;
+                    }
+                });
+                globalOrders = { ...(globalOrders || {}), ...remoteData };
+                window.globalOrders = globalOrders;
+                window._latestOrdersSnapshot = globalOrders;
+                window._ordersLoaded = true;
+            }
+        } catch (e) {}
     }
 
     // Generate Order ID dengan format: CSH-DDMM-SEQ
@@ -8814,11 +8963,16 @@ window.prosesCheckout = async () => {
         voucher: window.appliedCheckoutVoucher ? (window.appliedCheckoutVoucher.kode || window.appliedCheckoutVoucher.code) : null,
         paymentMethod: paymentMethod,
         metode: paymentMethod,
-        status: 'pending',
-        isPreOrder: false,
-        isPaid: true,
-        paymentStatus: 'lunas',
-        preOrderPaymentConfirmed: true,
+        status: isPreOrder ? 'preorder' : 'pending',
+        isPreOrder: isPreOrder,
+        pickupDate: isPreOrder ? coPreDate : null,
+        preOrderDate: isPreOrder ? coPreDate : null,
+        pickupTime: isPreOrder ? coPreTime : null,
+        preOrderTime: isPreOrder ? coPreTime : null,
+        preOrderSubPay: isPreOrder ? coPreSubPay : null,
+        isPaid: !isPreOrder,
+        paymentStatus: isPreOrder ? 'menunggu_konfirmasi' : 'lunas',
+        preOrderPaymentConfirmed: !isPreOrder,
         timestamp: Date.now(),
         waktu: nowTimeStr,
         tanggal: nowDateStr,
@@ -8829,7 +8983,7 @@ window.prosesCheckout = async () => {
         table: (typeof window.isQrMejaFeatureEnabled === 'function' && window.isQrMejaFeatureEnabled())
             ? (String(window.activeCustomerTable || '').trim() || null)
             : null,
-        tipePesanan: 'csh',
+        tipePesanan: isPreOrder ? 'preorder' : 'csh',
         channel: 'csh',
         kasir: localStorage.getItem('mainstay_staff_name') || 'Self Order'
     };
@@ -8900,7 +9054,14 @@ window.prosesCheckout = async () => {
             }
         } else if (!isMember && standardPhone.length >= 8 && customerName && customerName.toLowerCase() !== 'hamba allah') {
             // Pelanggan mencantumkan Nama + No. WA namun TIDAK daftar member -> otomatis catat ke Non-Member
-            const prevNonMember = (window.cachedNonMembers && (window.cachedNonMembers[standardPhone] || window.cachedNonMembers[cleanPhone])) || {};
+            let prevNonMember = (window.cachedNonMembers && (window.cachedNonMembers[standardPhone] || window.cachedNonMembers[cleanPhone])) || null;
+            if (!prevNonMember && !window._nonMembersLoaded && navigator.onLine && typeof get === 'function') {
+                try {
+                    const nmSnap = await get(ref(db, `non_members/${standardPhone}`));
+                    if (nmSnap.exists()) prevNonMember = nmSnap.val() || {};
+                } catch (e) {}
+            }
+            prevNonMember = prevNonMember || {};
             nonMemberPayload = {
                 id: standardPhone,
                 phone: standardPhone,
@@ -8972,6 +9133,14 @@ window.prosesCheckout = async () => {
         if (waGateBox) waGateBox.classList.add('hidden');
         const joinContainer = document.getElementById('co-member-join-container');
         if (joinContainer) joinContainer.classList.remove('hidden');
+
+        const tunaiRadio = document.querySelector('input[name="co_payment"][value="Tunai"]');
+        if (tunaiRadio) tunaiRadio.checked = true;
+        const subTunaiRadio = document.querySelector('input[name="co_preorder_subpay"][value="Tunai"]');
+        if (subTunaiRadio) subTunaiRadio.checked = true;
+        if (document.getElementById('co-preorder-date')) document.getElementById('co-preorder-date').value = '';
+        if (document.getElementById('co-preorder-time')) document.getElementById('co-preorder-time').value = '13:00';
+        if (typeof window.togglePreOrderOptions === 'function') window.togglePreOrderOptions();
         
         window.updateCartBadge();
         window.closeModalCheckout();
@@ -9021,6 +9190,9 @@ window.switchRoleView = (role) => {
             btnBgm.classList.remove('hidden');
         }
     } else if (role === 'kasir') {
+        if (typeof window.initBackOfficeFirebaseListeners === 'function') {
+            window.initBackOfficeFirebaseListeners();
+        }
         document.documentElement.classList.remove('app-role-owner');
         document.documentElement.classList.add('app-role-kasir');
         localStorage.setItem('mainstay_session_role', 'kasir');
@@ -9042,6 +9214,9 @@ window.switchRoleView = (role) => {
             }
         }
     } else if (role === 'owner') {
+        if (typeof window.initBackOfficeFirebaseListeners === 'function') {
+            window.initBackOfficeFirebaseListeners();
+        }
         document.documentElement.classList.remove('app-role-kasir', 'app-pos-open');
         document.documentElement.classList.add('app-role-owner');
         localStorage.setItem('mainstay_session_role', 'owner');
@@ -9137,6 +9312,9 @@ window.switchRoleView = (role) => {
 };
 
 window.bukaModalLogin = () => {
+    if (typeof window.initBackOfficeFirebaseListeners === 'function') {
+        window.initBackOfficeFirebaseListeners();
+    }
     window.currentPinInput = "";
     window._pendingPinAuth = null;
     window._isValidatingPin = false;
@@ -9196,6 +9374,14 @@ window.prosesLogin = async () => {
         // 1. Cek Master PIN Owner (Bypass Database / Hardcoded 888888 atau Database Master Owner)
         let isOwnerLogin = (pin === MASTER_PIN || pin === "888888");
         let ownerSessionName = "Owner";
+        if (!isOwnerLogin && !window._masterOwnerLoaded) {
+            try {
+                const moSnap = await get(ref(db, 'master_owner'));
+                globalMasterOwner = moSnap.exists() ? (moSnap.val() || {}) : {};
+                window.globalMasterOwner = globalMasterOwner;
+                window._masterOwnerLoaded = true;
+            } catch (e) {}
+        }
         if (!isOwnerLogin && typeof globalMasterOwner !== 'undefined' && globalMasterOwner) {
             for (const k in globalMasterOwner) {
                 if (String(globalMasterOwner[k]?.pin) === String(pin)) {
@@ -23796,6 +23982,7 @@ window.renderVoucherList = () => {
         }
 
         const dataVoucher = snapshot.val();
+        const voucherCards = [];
         
         Object.keys(dataVoucher).reverse().forEach(id => {
             if (!id || id === 'undefined' || id === 'null' || !dataVoucher[id]) return;
@@ -23832,7 +24019,7 @@ window.renderVoucherList = () => {
             const rawUrl = v.urlLink || v.qrData || `${appBaseUrl}?voucher=${encodeURIComponent(kode)}`;
             const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(rawUrl)}`;
 
-            wadah.innerHTML += `
+            voucherCards.push(`
                 <div class="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm relative overflow-hidden space-y-3 transition hover:shadow-md">
                     <div class="absolute left-0 top-0 bottom-0 w-1.5 ${isAktif ? 'bg-emerald-500' : 'bg-rose-400'}"></div>
                     
@@ -23850,7 +24037,7 @@ window.renderVoucherList = () => {
 
                         <!-- Thumbnail QR Code Voucher -->
                         <div class="relative group cursor-pointer shrink-0" onclick="window.bukaModalQRVoucher('${id}')" title="Klik untuk Cetak / Lihat QR Penuh">
-                            <img src="${qrImageUrl}" alt="QR ${kode}" class="w-16 h-16 shrink-0 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs group-hover:scale-105 transition-transform">
+                            <img src="${qrImageUrl}" alt="QR ${kode}" loading="lazy" decoding="async" class="w-16 h-16 shrink-0 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs group-hover:scale-105 transition-transform">
                             <span class="absolute inset-0 bg-black/40 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-[10px] font-black">
                                 <i class="fa-solid fa-expand"></i>
                             </span>
@@ -23893,8 +24080,9 @@ window.renderVoucherList = () => {
                         </button>
                     </div>
                 </div>
-            `;
+            `);
         });
+        wadah.innerHTML = voucherCards.join('');
     });
 };
 
@@ -27497,7 +27685,7 @@ window.cekStampMember = async () => {
                         window._syncTierSliderIndicators(bestIdx);
                     }
                 }, 70);
-            });
+            }, { passive: true });
         }
     }
 
@@ -31066,6 +31254,7 @@ window.mainstayBackupEngine = {
     DAILY_STATUS_KEY: 'mainstay_daily_backup_status_v1',
     DRIVE_FAILURE_KEY: 'mainstay_drive_daily_failure_v1',
     LAST_SUCCESS_KEY: 'mainstay_backup_last_success_v1',
+    SYNC_LOG_KEY: 'mainstay_drive_sync_log_v1',
 
     isAutoEnabled() {
         return localStorage.getItem(this.AUTO_ENABLED_KEY) !== 'false';
@@ -31079,6 +31268,61 @@ window.mainstayBackupEngine = {
         if (typeof window.renderPanelDatabase === 'function' && document.getElementById('db-backup-history-list')) {
             window.renderPanelDatabase();
         }
+    },
+
+    getSyncLogs(limit = 5) {
+        try {
+            const raw = JSON.parse(localStorage.getItem(this.SYNC_LOG_KEY) || '[]');
+            if (!Array.isArray(raw)) return [];
+            return raw
+                .filter(item => item && typeof item === 'object')
+                .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0))
+                .slice(0, limit);
+        } catch (e) {
+            return [];
+        }
+    },
+
+    recordSyncLog({ id = '', status = 'pending', source = 'manual', target = 'both', detail = '', timestamp = Date.now() } = {}) {
+        const entryId = id || `synclog_${timestamp}_${Math.random().toString(36).slice(2, 7)}`;
+        const entry = {
+            id: entryId,
+            timestamp: Number(timestamp || Date.now()),
+            status: ['success', 'failed', 'pending'].includes(status) ? status : 'pending',
+            source: String(source || 'manual'),
+            target: String(target || 'both'),
+            detail: String(detail || '')
+        };
+        try {
+            const list = this.getSyncLogs(5).filter(item => item.id !== entryId);
+            list.unshift(entry);
+            localStorage.setItem(this.SYNC_LOG_KEY, JSON.stringify(list.slice(0, 5)));
+        } catch (e) {}
+        if (typeof window.renderDriveSyncLogTable === 'function') {
+            window.renderDriveSyncLogTable();
+        }
+        return entryId;
+    },
+
+    updateSyncLog(id, patch = {}) {
+        if (!id) return null;
+        try {
+            const list = this.getSyncLogs(5);
+            const idx = list.findIndex(item => item.id === id);
+            if (idx === -1) {
+                return this.recordSyncLog({ id, ...patch });
+            }
+            list[idx] = {
+                ...list[idx],
+                ...patch,
+                timestamp: Number(patch.timestamp || list[idx].timestamp || Date.now())
+            };
+            localStorage.setItem(this.SYNC_LOG_KEY, JSON.stringify(list.slice(0, 5)));
+        } catch (e) {}
+        if (typeof window.renderDriveSyncLogTable === 'function') {
+            window.renderDriveSyncLogTable();
+        }
+        return id;
     },
 
     getLastSuccessStats() {
@@ -31160,6 +31404,61 @@ window.mainstayBackupEngine = {
         }
     },
 
+    async triggerInstantBackupNow(btnEl = null) {
+        if (_driveSyncInProgress) return false;
+        const origHtml = btnEl ? btnEl.innerHTML : '';
+        if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> <span>Syncing...</span>';
+        }
+        _driveSyncInProgress = true;
+        const logId = this.recordSyncLog({
+            status: 'pending',
+            source: 'instant_backup',
+            target: 'both',
+            detail: 'Menyiapkan snapshot & koneksi Google Drive...'
+        });
+        if (typeof window._refreshBackupJobsDashboard === 'function') window._refreshBackupJobsDashboard();
+        if (typeof window.renderGoogleDriveBackupSection === 'function') window.renderGoogleDriveBackupSection();
+
+        try {
+            if (window.googleDriveAuth && !window.googleDriveAuth.isConnected()) {
+                await window.googleDriveAuth.connect();
+            }
+            const res = await this.saveBackup({
+                source: 'instant_backup',
+                target: 'both',
+                silent: false,
+                interactiveDrive: true,
+                logId
+            });
+            if (!res.driveSaved) {
+                throw new Error(res.driveError || 'Upload backup ke Google Drive belum berhasil.');
+            }
+            return true;
+        } catch (err) {
+            const msg = err?.message || 'Backup instan Google Drive gagal dijalankan.';
+            this.updateSyncLog(logId, {
+                status: 'failed',
+                timestamp: Date.now(),
+                detail: msg
+            });
+            this.recordDriveFailure(msg, { source: 'instant_backup', target: 'drive' });
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi(msg, 'error');
+            }
+            return false;
+        } finally {
+            _driveSyncInProgress = false;
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.innerHTML = origHtml;
+            }
+            if (typeof window._refreshBackupJobsDashboard === 'function') window._refreshBackupJobsDashboard();
+            if (typeof window.renderGoogleDriveBackupSection === 'function') window.renderGoogleDriveBackupSection();
+        }
+    },
+
     async retryDriveDailyBackup(btnEl = null) {
         const origHtml = btnEl ? btnEl.innerHTML : '';
         if (btnEl) {
@@ -31167,6 +31466,12 @@ window.mainstayBackupEngine = {
             btnEl.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Mencoba Ulang...';
         }
         _driveSyncInProgress = true;
+        const logId = this.recordSyncLog({
+            status: 'pending',
+            source: 'retry',
+            target: 'drive',
+            detail: 'Mencoba ulang unggah backup ke Google Drive...'
+        });
         if (typeof window._refreshBackupJobsDashboard === 'function') window._refreshBackupJobsDashboard();
         if (typeof window.renderGoogleDriveBackupSection === 'function') window.renderGoogleDriveBackupSection();
 
@@ -31176,10 +31481,11 @@ window.mainstayBackupEngine = {
                 throw new Error('Login akun Google Drive dibatalkan atau token belum diperoleh.');
             }
             const res = await this.saveBackup({
-                source: 'daily_schedule',
+                source: 'retry',
                 target: 'drive',
                 silent: false,
-                interactiveDrive: true
+                interactiveDrive: true,
+                logId
             });
             if (!res.driveSaved) {
                 throw new Error(res.driveError || 'Upload backup ke Google Drive belum berhasil.');
@@ -31202,6 +31508,11 @@ window.mainstayBackupEngine = {
             return true;
         } catch (err) {
             const msg = err?.message || 'Percobaan ulang backup Google Drive gagal.';
+            this.updateSyncLog(logId, {
+                status: 'failed',
+                timestamp: Date.now(),
+                detail: msg
+            });
             this.recordDriveFailure(msg, { source: 'daily_schedule', target: 'drive' });
             if (typeof window.tampilkanNotifikasi === 'function') {
                 window.tampilkanNotifikasi(msg, 'error');
@@ -31419,104 +31730,158 @@ window.mainstayBackupEngine = {
         }
     },
 
-    async saveBackup({ source = 'manual', target = 'all', silent = false, interactiveDrive = false } = {}) {
-        const snapshot = await this.collectSnapshot();
-        const backupId = `bkp_${new Date().toISOString().replace(/[:.]/g, '-')}`;
-        const jsonString = JSON.stringify(snapshot);
-        const record = {
-            id: backupId,
-            source,
-            createdAt: snapshot.exportedAt,
-            timestamp: snapshot.timestamp,
-            stats: snapshot.stats,
-            payloadJson: jsonString
-        };
-
-        // 1. Simpan ke penyimpanan lokal (maksimal 5 salinan terbaru)
-        let localSaved = false;
-        try {
-            let list = this.getLocalBackups();
-            list.unshift(record);
-            while (list.length > 5) list.pop();
-            let saved = false;
-            while (list.length > 0 && !saved) {
-                try {
-                    localStorage.setItem(this.LOCAL_KEY, JSON.stringify(list));
-                    saved = true;
-                    localSaved = true;
-                } catch (quotaErr) {
-                    list.pop();
-                }
-            }
-        } catch (e) {}
-
-        // 2. Simpan ke Cloud Storage Firebase (/backups)
-        let cloudSaved = false;
-        if (target === 'all' || target === 'both' || target === 'cloud') {
-            try {
-                await set(ref(db, `backups/${backupId}`), {
-                    id: backupId,
-                    source,
-                    createdAt: snapshot.exportedAt,
-                    timestamp: snapshot.timestamp,
-                    stats: snapshot.stats,
-                    data: snapshot.data
-                });
-                cloudSaved = true;
-            } catch (e) {
-                console.warn('Cloud backup skipped:', e);
-            }
-        }
-
-        // 3. Simpan ke Google Drive jika diminta atau sudah terhubung
-        let driveSaved = false;
-        let driveError = '';
+    async saveBackup({ source = 'manual', target = 'all', silent = false, interactiveDrive = false, logId = '' } = {}) {
         const shouldAttemptDrive = target === 'drive' || target === 'both' || (target === 'all' && window.googleDriveAuth?.isConnected());
-        if (shouldAttemptDrive && window.mainstayDriveBackup) {
+        const prevSyncState = _driveSyncInProgress;
+        if (shouldAttemptDrive && !_driveSyncInProgress) {
+            _driveSyncInProgress = true;
+            if (typeof window._refreshBackupJobsDashboard === 'function') window._refreshBackupJobsDashboard();
+            if (typeof window.renderGoogleDriveBackupSection === 'function') window.renderGoogleDriveBackupSection();
+        }
+        const activeLogId = logId || this.recordSyncLog({
+            status: 'pending',
+            source,
+            target,
+            detail: shouldAttemptDrive ? 'Mengumpulkan data & menyinkronkan ke Drive...' : 'Menyimpan snapshot backup...'
+        });
+
+        try {
+            const snapshot = await this.collectSnapshot();
+            const backupId = `bkp_${new Date().toISOString().replace(/[:.]/g, '-')}`;
+            const jsonString = JSON.stringify(snapshot);
+            const record = {
+                id: backupId,
+                source,
+                createdAt: snapshot.exportedAt,
+                timestamp: snapshot.timestamp,
+                stats: snapshot.stats,
+                payloadJson: jsonString
+            };
+
+            // 1. Simpan ke penyimpanan lokal (maksimal 5 salinan terbaru)
+            let localSaved = false;
             try {
-                const token = await window.googleDriveAuth.ensureValidToken({ interactive: interactiveDrive && target === 'drive' });
-                if (token) {
-                    const dateTag = new Date().toISOString().slice(0, 10);
-                    const fileName = `Mainstay_Backup_${dateTag}_${backupId.slice(-8)}.json`;
-                    await window.mainstayDriveBackup.uploadBackupJson(fileName, JSON.stringify(snapshot, null, 2), { interactive: interactiveDrive });
-                    driveSaved = true;
-                } else {
-                    driveError = 'Sesi Google Drive belum aktif atau perlu login ulang.';
+                let list = this.getLocalBackups();
+                list.unshift(record);
+                while (list.length > 5) list.pop();
+                let saved = false;
+                while (list.length > 0 && !saved) {
+                    try {
+                        localStorage.setItem(this.LOCAL_KEY, JSON.stringify(list));
+                        saved = true;
+                        localSaved = true;
+                    } catch (quotaErr) {
+                        list.pop();
+                    }
                 }
-            } catch (e) {
-                driveError = e.message || 'Gagal mengunggah ke Google Drive.';
+            } catch (e) {}
+
+            // 2. Simpan ke Cloud Storage Firebase (/backups)
+            let cloudSaved = false;
+            if (target === 'all' || target === 'both' || target === 'cloud') {
+                try {
+                    await set(ref(db, `backups/${backupId}`), {
+                        id: backupId,
+                        source,
+                        createdAt: snapshot.exportedAt,
+                        timestamp: snapshot.timestamp,
+                        stats: snapshot.stats,
+                        data: snapshot.data
+                    });
+                    cloudSaved = true;
+                } catch (e) {
+                    console.warn('Cloud backup skipped:', e);
+                }
+            }
+
+            // 3. Simpan ke Google Drive jika diminta atau sudah terhubung
+            let driveSaved = false;
+            let driveError = '';
+            let uploadedFileName = '';
+            if (shouldAttemptDrive && window.mainstayDriveBackup) {
+                try {
+                    const token = await window.googleDriveAuth.ensureValidToken({ interactive: interactiveDrive && target === 'drive' });
+                    if (token) {
+                        const dateTag = new Date().toISOString().slice(0, 10);
+                        const fileName = `Mainstay_Backup_${dateTag}_${backupId.slice(-8)}.json`;
+                        const uploaded = await window.mainstayDriveBackup.uploadBackupJson(fileName, JSON.stringify(snapshot, null, 2), { interactive: interactiveDrive });
+                        uploadedFileName = uploaded?.name || fileName;
+                        driveSaved = true;
+                    } else {
+                        driveError = 'Sesi Google Drive belum aktif atau perlu login ulang.';
+                    }
+                } catch (e) {
+                    driveError = e.message || 'Gagal mengunggah ke Google Drive.';
+                }
+            }
+
+            localStorage.setItem(this.LAST_AUTO_KEY, String(Date.now()));
+            this.recordSuccess({ cloudSaved, driveSaved, localSaved, source });
+
+            if (driveSaved) {
+                this.clearDriveFailure();
+            } else if (source === 'daily_schedule' && (target === 'drive' || target === 'both') && driveError) {
+                this.recordDriveFailure(driveError, { source, target });
+            }
+
+            const targetIsDriveRequired = (target === 'drive' || target === 'both' || shouldAttemptDrive);
+            const logStatus = targetIsDriveRequired
+                ? (driveSaved ? 'success' : 'failed')
+                : ((cloudSaved || localSaved) ? 'success' : 'failed');
+            const logDetail = targetIsDriveRequired
+                ? (driveSaved
+                    ? `${uploadedFileName || 'Backup Drive'}${cloudSaved ? ' (+ Cloud)' : ''} • ${snapshot.stats.ordersCount} transaksi`
+                    : (driveError || 'Gagal sinkron ke Google Drive'))
+                : ((cloudSaved || localSaved)
+                    ? `${cloudSaved ? 'Cloud Storage' : 'Lokal'} • ${snapshot.stats.ordersCount} transaksi`
+                    : 'Gagal menyimpan snapshot backup');
+
+            this.updateSyncLog(activeLogId, {
+                timestamp: Date.now(),
+                status: logStatus,
+                source,
+                target,
+                detail: logDetail
+            });
+
+            if (!silent) {
+                const targetMsg = [
+                    driveSaved ? 'Google Drive' : null,
+                    cloudSaved ? 'Cloud Storage' : null,
+                    localSaved ? 'Penyimpanan Lokal' : null
+                ].filter(Boolean).join(', ') || 'Perangkat';
+                if (typeof window.tampilkanNotifikasi === 'function') {
+                    window.tampilkanNotifikasi(
+                        `Backup tersimpan ke ${targetMsg} (${snapshot.stats.ordersCount} transaksi).${driveError && (target === 'drive' || target === 'both') ? ' Catatan Drive: ' + driveError : ''}`,
+                        (driveSaved || cloudSaved || localSaved) ? 'success' : 'error'
+                    );
+                }
+            }
+            if (typeof window._refreshBackupJobsDashboard === 'function') {
+                window._refreshBackupJobsDashboard();
+            }
+            if (typeof window.renderPanelDatabase === 'function' && document.getElementById('db-backup-history-list')) {
+                window.renderPanelDatabase();
+            }
+            return { backupId, cloudSaved, localSaved, driveSaved, driveError, snapshot };
+        } catch (err) {
+            this.updateSyncLog(activeLogId, {
+                timestamp: Date.now(),
+                status: 'failed',
+                source,
+                target,
+                detail: err?.message || 'Terjadi kesalahan saat memproses backup.'
+            });
+            throw err;
+        } finally {
+            _driveSyncInProgress = prevSyncState;
+            if (typeof window._refreshBackupJobsDashboard === 'function') {
+                window._refreshBackupJobsDashboard();
+            }
+            if (typeof window.renderGoogleDriveBackupSection === 'function') {
+                window.renderGoogleDriveBackupSection();
             }
         }
-
-        localStorage.setItem(this.LAST_AUTO_KEY, String(Date.now()));
-        this.recordSuccess({ cloudSaved, driveSaved, localSaved, source });
-
-        if (driveSaved) {
-            this.clearDriveFailure();
-        } else if (source === 'daily_schedule' && (target === 'drive' || target === 'both') && driveError) {
-            this.recordDriveFailure(driveError, { source, target });
-        }
-
-        if (!silent) {
-            const targetMsg = [
-                driveSaved ? 'Google Drive' : null,
-                cloudSaved ? 'Cloud Storage' : null,
-                localSaved ? 'Penyimpanan Lokal' : null
-            ].filter(Boolean).join(', ') || 'Perangkat';
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi(
-                    `Backup tersimpan ke ${targetMsg} (${snapshot.stats.ordersCount} transaksi).${driveError && (target === 'drive' || target === 'both') ? ' Catatan Drive: ' + driveError : ''}`,
-                    (driveSaved || cloudSaved || localSaved) ? 'success' : 'error'
-                );
-            }
-        }
-        if (typeof window._refreshBackupJobsDashboard === 'function') {
-            window._refreshBackupJobsDashboard();
-        }
-        if (typeof window.renderPanelDatabase === 'function' && document.getElementById('db-backup-history-list')) {
-            window.renderPanelDatabase();
-        }
-        return { backupId, cloudSaved, localSaved, driveSaved, driveError, snapshot };
     },
 
     async runScheduledDailyBackupNow() {
@@ -31528,6 +31893,12 @@ window.mainstayBackupEngine = {
                 await window.googleDriveAuth.connect();
             } catch (e) {
                 const errMsg = e?.message || 'Login Google Drive diperlukan untuk backup harian ke Drive.';
+                this.recordSyncLog({
+                    status: 'failed',
+                    source: 'daily_schedule',
+                    target,
+                    detail: errMsg
+                });
                 this.recordDriveFailure(errMsg, { source: 'daily_schedule', target });
                 if (target === 'drive') {
                     if (typeof window.tampilkanNotifikasi === 'function') {
@@ -31765,10 +32136,11 @@ window.getGoogleDriveSyncHealth = () => {
     if (_driveSyncInProgress || _driveLoadingState) {
         return {
             state: 'pending',
+            isSyncing: true,
             label: 'Sedang Menyinkronkan...',
             shortLabel: 'Menyinkronkan',
             detail: 'Mengunggah atau memuat data Google Drive',
-            badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
+            badgeClass: 'bg-amber-100 text-amber-800 border-amber-300 drive-sync-pulse-badge',
             dotClass: 'bg-amber-500 animate-pulse'
         };
     }
@@ -31928,11 +32300,15 @@ window._refreshBackupJobsDashboard = () => {
                 </div>
             </div>
             <div class="flex items-center gap-2 shrink-0 flex-wrap">
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-black ${health.badgeClass}">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-black transition-all duration-300 ${health.badgeClass}">
                     <span class="w-2 h-2 rounded-full ${health.dotClass}"></span>
                     <span>Drive: ${health.label}</span>
                 </span>
-                <button type="button" onclick="window._refreshBackupJobsDashboard(); window.renderGoogleDriveBackupSection();" class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center text-[11px] cursor-pointer transition" title="Segarkan Status Real-Time">
+                <button type="button" id="btn-dashboard-backup-now" onclick="window.mainstayBackupEngine.triggerInstantBackupNow(this)" ${_driveSyncInProgress ? 'disabled' : ''} class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-wait active:scale-95 text-white rounded-xl text-[10px] font-black shadow-xs transition flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap" title="Jalankan Backup Instan ke Google Drive & Cloud">
+                    <i class="fa-solid ${_driveSyncInProgress ? 'fa-circle-notch fa-spin' : 'fa-cloud-arrow-up'}"></i>
+                    <span>${_driveSyncInProgress ? 'Syncing...' : 'Backup Now'}</span>
+                </button>
+                <button type="button" onclick="window._refreshBackupJobsDashboard(); window.renderGoogleDriveBackupSection(); window.renderDriveSyncLogTable?.();" class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center text-[11px] cursor-pointer transition" title="Segarkan Status Real-Time">
                     <i class="fa-solid fa-rotate"></i>
                 </button>
             </div>
@@ -32003,6 +32379,109 @@ window._refreshBackupJobsDashboard = () => {
                     </div>
                 </div>
             `).join('')}
+        </div>
+    `;
+
+    if (typeof window.renderDriveSyncLogTable === 'function') {
+        window.renderDriveSyncLogTable();
+    }
+};
+
+window.renderDriveSyncLogTable = () => {
+    const hostEl = document.getElementById('db-sync-log-card');
+    if (!hostEl) return;
+
+    const logs = window.mainstayBackupEngine?.getSyncLogs?.(5) || [];
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const formatSource = (src) => {
+        if (src === 'instant_backup') return 'Backup Now';
+        if (src === 'daily_schedule') return 'Jadwal Harian';
+        if (src === 'retry') return 'Retry Drive';
+        if (src === 'manual_drive') return 'Drive Manual';
+        if (src === 'auto') return 'Auto 6 Jam';
+        return 'Backup Manual';
+    };
+    const formatTarget = (tgt) => {
+        if (tgt === 'drive') return 'Google Drive';
+        if (tgt === 'cloud') return 'Cloud Storage';
+        if (tgt === 'both') return 'Drive + Cloud';
+        return 'Semua Target';
+    };
+
+    const rowsHtml = logs.length === 0
+        ? `
+            <tr>
+                <td colspan="4" class="px-3 py-5 text-center text-[11px] font-bold text-slate-400 italic">
+                    Belum ada log percobaan sinkronisasi. Klik <span class="text-blue-600 font-black">Backup Now</span> untuk memulai backup pertama.
+                </td>
+            </tr>
+        `
+        : logs.map((entry) => {
+            const dt = entry.timestamp ? new Date(entry.timestamp) : null;
+            const dateStr = dt && !isNaN(dt.getTime())
+                ? dt.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })
+                : '-';
+            const timeStr = dt && !isNaN(dt.getTime())
+                ? dt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                : '-';
+
+            let statusPill = '';
+            if (entry.status === 'success') {
+                statusPill = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[9.5px] font-black whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Berhasil</span>`;
+            } else if (entry.status === 'pending') {
+                statusPill = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[9.5px] font-black whitespace-nowrap drive-sync-pulse-badge"><span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>Proses</span>`;
+            } else {
+                statusPill = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 text-[9.5px] font-black whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Gagal</span>`;
+            }
+
+            return `
+                <tr class="border-b border-slate-100 last:border-b-0 hover:bg-slate-50/80 transition">
+                    <td class="px-3 py-2.5 align-top whitespace-nowrap tabular-nums">
+                        <p class="text-[10.5px] font-black text-slate-800">${esc(timeStr)}</p>
+                        <p class="text-[9px] font-bold text-slate-400">${esc(dateStr)}</p>
+                    </td>
+                    <td class="px-3 py-2.5 align-top whitespace-nowrap">
+                        <p class="text-[10.5px] font-black text-slate-800">${esc(formatSource(entry.source))}</p>
+                        <p class="text-[9px] font-bold text-slate-500">${esc(formatTarget(entry.target))}</p>
+                    </td>
+                    <td class="px-3 py-2.5 align-top whitespace-nowrap">
+                        ${statusPill}
+                    </td>
+                    <td class="px-3 py-2.5 align-top min-w-[160px] max-w-[260px]">
+                        <p class="text-[10px] font-semibold ${entry.status === 'failed' ? 'text-rose-700' : 'text-slate-600'} break-words leading-snug">${esc(entry.detail || '-')}</p>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+
+    hostEl.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-xs shrink-0 border border-blue-100">
+                    <i class="fa-solid fa-table-list"></i>
+                </span>
+                <div class="min-w-0">
+                    <h3 class="text-xs font-black text-slate-900 uppercase tracking-wider truncate">Log Riwayat Sinkronisasi Drive</h3>
+                    <p class="text-[10px] font-bold text-slate-500 truncate">Menampilkan 5 percobaan backup & sinkronisasi terakhir</p>
+                </div>
+            </div>
+            <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[9.5px] font-black tabular-nums shrink-0">${logs.length}/5 Log</span>
+        </div>
+
+        <div class="max-h-52 overflow-y-auto overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table class="w-full text-left border-collapse">
+                <thead class="sticky top-0 bg-slate-50 z-10 border-b border-slate-200">
+                    <tr class="text-[9.5px] font-black uppercase tracking-wider text-slate-500">
+                        <th class="px-3 py-2 whitespace-nowrap">Waktu</th>
+                        <th class="px-3 py-2 whitespace-nowrap">Aktivitas</th>
+                        <th class="px-3 py-2 whitespace-nowrap">Status</th>
+                        <th class="px-3 py-2 whitespace-nowrap">Keterangan / File</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    ${rowsHtml}
+                </tbody>
+            </table>
         </div>
     `;
 };
@@ -32208,6 +32687,9 @@ window.renderPanelDatabase = async () => {
                 <!-- DASBOR STATUS REAL-TIME BACKUP JOBS & SYNC HEALTH -->
                 <div id="db-jobs-dashboard" class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3"></div>
 
+                <!-- TABEL LOG RIWAYAT SINKRONISASI GOOGLE DRIVE (5 PERCOBAAN TERAKHIR) -->
+                <div id="db-sync-log-card" class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-2.5"></div>
+
                 <!-- Jadwal Backup Harian Otomatis (Google Drive / Cloud Storage) -->
                 <div class="bg-white p-4 rounded-2xl border border-indigo-200/80 shadow-xs space-y-3.5">
                     <div class="flex items-center justify-between gap-3">
@@ -32335,9 +32817,10 @@ window.renderPanelDatabase = async () => {
         </div>
     `;
 
-    // Render Notifikasi Kegagalan, Dasbor Jobs Real-Time & panel Google Drive
+    // Render Notifikasi Kegagalan, Dasbor Jobs Real-Time, Tabel Log Sinkronisasi & panel Google Drive
     window.renderOwnerBackupFailureNotification();
     window._refreshBackupJobsDashboard();
+    window.renderDriveSyncLogTable();
     window.renderGoogleDriveBackupSection();
     if (window.googleDriveAuth?.isConnected()) {
         window.mainstayDriveBackup.listBackups({ interactive: false }).catch(() => {});
@@ -37493,7 +37976,7 @@ window.bukaStruk = async (orderKey) => {
 
     // 3. Render daftar menu sesuai yang dibeli (support Array atau object map Firebase)
     const itemsContainer = document.getElementById('struk-items');
-    if (itemsContainer) itemsContainer.innerHTML = '';
+    const strukItemRows = [];
     const rawItems = Array.isArray(orderAktif.items)
         ? orderAktif.items.filter(Boolean)
         : (orderAktif.items && typeof orderAktif.items === 'object' ? Object.values(orderAktif.items).filter(Boolean) : []);
@@ -37552,7 +38035,7 @@ window.bukaStruk = async (orderKey) => {
         }
 
         if (itemsContainer) {
-            itemsContainer.innerHTML += `
+            strukItemRows.push(`
                 <div class="py-1 border-b border-dashed border-slate-100 last:border-0">
                     <div class="flex justify-between font-bold text-xs text-slate-800">
                         <span>${itemQty}x ${cleanName}</span>
@@ -37560,9 +38043,10 @@ window.bukaStruk = async (orderKey) => {
                     </div>
                     ${noteHtml}
                 </div>
-            `;
+            `);
         }
     });
+    if (itemsContainer) itemsContainer.innerHTML = strukItemRows.join('');
 
     // 4. Suntikkan Total Harga, Subtotal & Potongan Diskon
     const diskonNominal = Number(orderAktif.diskonVoucher || orderAktif.diskonNominal || orderAktif.discount || 0);
@@ -39335,7 +39819,7 @@ window.downloadStrukLangsungTanpaPreview = async (orderKey, btnEl) => {
         qSet('#struk-kasir-role', kasirProfile.role || 'Self-Order');
 
         const itemsContainer = cloneEl.querySelector('#struk-items');
-        if (itemsContainer) itemsContainer.innerHTML = '';
+        const cloneItemRows = [];
         const rawItems = Array.isArray(fetchedOrder.items)
             ? fetchedOrder.items.filter(Boolean)
             : (fetchedOrder.items && typeof fetchedOrder.items === 'object' ? Object.values(fetchedOrder.items).filter(Boolean) : []);
@@ -39375,7 +39859,7 @@ window.downloadStrukLangsungTanpaPreview = async (orderKey, btnEl) => {
                 ? `<span class="text-[9px] text-slate-500 font-normal italic block mt-0.5">${finalNoteParts.join(' + ')}</span>`
                 : '';
             if (itemsContainer) {
-                itemsContainer.innerHTML += `
+                cloneItemRows.push(`
                     <div class="py-1 border-b border-dashed border-slate-100 last:border-0">
                         <div class="flex justify-between font-bold text-xs text-slate-800">
                             <span>${itemQty}x ${cleanName}</span>
@@ -39383,9 +39867,10 @@ window.downloadStrukLangsungTanpaPreview = async (orderKey, btnEl) => {
                         </div>
                         ${noteHtml}
                     </div>
-                `;
+                `);
             }
         });
+        if (itemsContainer) itemsContainer.innerHTML = cloneItemRows.join('');
 
         const diskonNominal = Number(fetchedOrder.diskonVoucher || fetchedOrder.diskonNominal || fetchedOrder.discount || 0);
         const voucherNama = fetchedOrder.voucher || fetchedOrder.kodeVoucher || fetchedOrder.namaDiskon || 'Voucher';
@@ -42769,15 +43254,20 @@ window.renderKategoriPOS = (daftarMenu) => {
         });
     }
 
-    kontainerKat.innerHTML = '';
+    const katBtns = [];
     setKategori.forEach(kat => {
         const aktif = kategoriAktifPOS.toLowerCase() === kat.toLowerCase();
-        kontainerKat.innerHTML += `
+        katBtns.push(`
             <button onclick="pilihKategoriPOS('${kat}')" class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all active:scale-95 active:opacity-75 ${aktif ? 'bg-indigo-600 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
                 ${kat}
             </button>
-        `;
+        `);
     });
+    const katHtml = katBtns.join('');
+    if (kontainerKat._lastRenderedHtml !== katHtml) {
+        kontainerKat.innerHTML = katHtml;
+        kontainerKat._lastRenderedHtml = katHtml;
+    }
 };
 
 window.pilihKategoriPOS = (kat) => {
@@ -42788,10 +43278,10 @@ window.pilihKategoriPOS = (kat) => {
 window.renderKatalogPOS = () => {
     const wadah = document.getElementById('pos-katalog-menu');
     if (!wadah) return;
-    wadah.innerHTML = '';
     
     if (typeof globalMenus === 'undefined' || !globalMenus) {
         wadah.innerHTML = `<p class="text-xs text-red-400 col-span-full text-center">Database menu tidak ditemukan!</p>`;
+        wadah._lastRenderedHtml = '';
         return;
     }
 
@@ -42801,6 +43291,7 @@ window.renderKatalogPOS = () => {
 
     if (daftarMenu.length === 0) {
         wadah.innerHTML = `<p class="text-xs text-slate-400 col-span-full text-center">Belum ada menu di katalog.</p>`;
+        wadah._lastRenderedHtml = '';
         return;
     }
 
@@ -42814,9 +43305,11 @@ window.renderKatalogPOS = () => {
 
     if (menuTampil.length === 0) {
         wadah.innerHTML = `<p class="text-xs text-slate-400 col-span-full text-center">Tidak ada menu dalam kategori ini.</p>`;
+        wadah._lastRenderedHtml = '';
         return;
     }
 
+    const posCards = [];
     menuTampil.forEach((menu, index) => {
         const keyUnik = menu.key !== undefined ? menu.key : index;
         const namaMenu = menu.nama || menu.title || menu.name || "Menu Tanpa Nama";
@@ -42840,11 +43333,12 @@ window.renderKatalogPOS = () => {
         }
 
         const isAvail = menu.isAvailable !== false;
+        const imgPriority = index < 12 ? 'loading="eager"' : 'loading="lazy"';
         const elemenVisual = gambarMenu 
-            ? `<div class="relative w-12 h-12 shrink-0"><img src="${gambarMenu}" onerror="this.onerror=null; this.src='logo-192.png';" alt="${namaMenu}" class="w-12 h-12 shrink-0 object-cover rounded-md bg-slate-100 border border-slate-200 ${!isAvail ? 'filter grayscale-[0.5]' : ''}">${!isAvail ? '<span class="absolute inset-0 bg-slate-900/60 rounded-md flex items-center justify-center text-[8px] font-black text-white">HABIS</span>' : ''}</div>`
+            ? `<div class="relative w-12 h-12 shrink-0"><img src="${gambarMenu}" ${imgPriority} decoding="async" onerror="this.onerror=null; this.src='logo-192.png';" alt="${namaMenu}" class="w-12 h-12 shrink-0 object-cover rounded-md bg-slate-100 border border-slate-200 ${!isAvail ? 'filter grayscale-[0.5]' : ''}">${!isAvail ? '<span class="absolute inset-0 bg-slate-900/60 rounded-md flex items-center justify-center text-[8px] font-black text-white">HABIS</span>' : ''}</div>`
             : `<div class="w-12 h-12 rounded-md bg-indigo-50 text-indigo-500 flex items-center justify-center shrink-0 border border-indigo-100"><i class="fa-solid fa-utensils text-sm"></i></div>`;
 
-        wadah.innerHTML += `
+        posCards.push(`
             <div onclick="klikMenuPOS('${keyUnik}', this)" class="pos-menu-card min-h-[66px] ${!isAvail ? 'bg-slate-100/90 border-rose-200 opacity-75' : (hasDiscPOS ? 'bg-emerald-50/40 border-emerald-300' : 'bg-slate-50 border-slate-200')} border p-2 rounded-xl cursor-pointer hover:bg-indigo-50 hover:border-indigo-300 hover:shadow-md transition-all duration-200 ease-out flex items-center gap-2.5 shadow-sm active:scale-[0.94] active:shadow-sm select-none min-w-0">
                 ${elemenVisual}
                 <div class="flex flex-col justify-center min-w-0 flex-1">
@@ -42858,8 +43352,13 @@ window.renderKatalogPOS = () => {
                     </div>
                 </div>
             </div>
-        `;
+        `);
     });
+    const posHtml = posCards.join('');
+    if (wadah._lastRenderedHtml !== posHtml) {
+        wadah.innerHTML = posHtml;
+        wadah._lastRenderedHtml = posHtml;
+    }
 };
 
 window.bukaModalRiwayatHargaMenu = (key) => {
@@ -43771,7 +44270,7 @@ window.renderKeranjangPOS = () => {
     let discountedItemCount = 0;
     let subtotalOriginalMurni = 0;
 
-    wadah.innerHTML = '';
+    const cartRows = [];
     posKeranjang.forEach((item, i) => {
         let hargaFinalItem = Math.round((item.harga * pengaliHarga) / 100) * 100;
         let subtotalItem = hargaFinalItem * item.qty;
@@ -43810,7 +44309,7 @@ window.renderKeranjangPOS = () => {
         let varianDisplay = String(item.varian || item.notes || '').trim();
         if (varianDisplay.toLowerCase() === 'normal') varianDisplay = '';
 
-        wadah.innerHTML += `
+        cartRows.push(`
             <div class="border ${hasItemDiscount ? 'bg-emerald-50/35 border-emerald-300' : 'bg-white border-slate-200'} p-2.5 rounded-xl shadow-xs mb-2 min-w-0 transition">
                 <div class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 mb-2">
                     <div class="min-w-0">
@@ -43850,7 +44349,7 @@ window.renderKeranjangPOS = () => {
                     </div>
                 </div>
             </div>
-        `;
+        `);
     });
 
     // Hitung potongan diskon voucher jika ada yang aktif
@@ -43873,7 +44372,7 @@ window.renderKeranjangPOS = () => {
 
     // Render kartu diskon voucher di keranjang jika ada potongan
     if (diskonVoucher > 0 && window.posAppliedVoucher) {
-        wadah.innerHTML += `
+        cartRows.push(`
             <div class="bg-emerald-50 border border-emerald-300 p-2.5 rounded-xl shadow-2xs mb-2 flex items-center justify-between gap-2 animate-fade-in">
                 <div class="flex items-center gap-2 min-w-0 flex-1">
                     <span class="w-6 h-6 shrink-0 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-black">
@@ -43889,8 +44388,9 @@ window.renderKeranjangPOS = () => {
                     <button type="button" onclick="window.hapusVoucherPOS()" class="block ml-auto text-[9px] text-red-500 font-bold hover:underline">Hapus</button>
                 </div>
             </div>
-        `;
+        `);
     }
+    wadah.innerHTML = cartRows.join('');
 
     posTotalTagihan = Math.max(0, subtotalMurni - diskonVoucher);
 
@@ -49038,41 +49538,59 @@ window.cetakQrDisplayProduk = () => {
 // =========================================================================
 (function initRollOnTopButton() {
     let activeScrolledTarget = null;
+    let scrollRafId = null;
+    let lastCheckedTarget = null;
+    let lastCheckedEligible = false;
+    let lastVisible = null;
+    let lastAboveBgm = null;
 
     const isEligibleScrollContainer = (el) => {
         if (!el || el === document || el === window) return false;
-        if (el.closest && el.closest('#view-customer, #view-kasir, #view-owner, #ruang-kerja-kasir, #panel-kasir-manual, #owner-inner-panels-container')) {
-            return el.classList && el.classList.contains('overflow-y-auto') && el.scrollHeight > el.clientHeight + 200;
+        if (el === lastCheckedTarget) return lastCheckedEligible;
+        lastCheckedTarget = el;
+        let eligible = false;
+        if (el.classList && el.classList.contains('overflow-y-auto') && el.closest && el.closest('#view-customer, #view-kasir, #view-owner, #ruang-kerja-kasir, #panel-kasir-manual, #owner-inner-panels-container')) {
+            eligible = el.scrollHeight > el.clientHeight + 200;
         }
-        return false;
+        lastCheckedEligible = eligible;
+        return eligible;
     };
 
     const updateRollBtnVisibility = (scrollEl) => {
         const btn = document.getElementById('btn-roll-on-top');
         if (!btn) return;
 
-        const winScrollY = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+        const winScrollY = window.scrollY || document.documentElement.scrollTop || 0;
         const containerScrollY = (scrollEl && scrollEl.scrollTop) ? scrollEl.scrollTop : 0;
-        const activeScrollY = Math.max(winScrollY, containerScrollY);
+        const activeScrollY = winScrollY > containerScrollY ? winScrollY : containerScrollY;
 
-        // Sesuaikan jarak bawah agar rapi di atas #btn-bgm saat mode customer, atau bottom-5 saat #btn-bgm tersembunyi
+        const isCustomerMode = (typeof currentRole === 'undefined' || currentRole === 'customer');
         const bgmBtn = document.getElementById('btn-bgm');
-        const isBgmVisible = bgmBtn && bgmBtn.offsetParent !== null && !bgmBtn.classList.contains('hidden');
-        if (isBgmVisible) {
-            btn.classList.add('bottom-16');
-            btn.classList.remove('bottom-5');
-        } else {
-            btn.classList.add('bottom-5');
-            btn.classList.remove('bottom-16');
+        const isBgmVisible = Boolean(isCustomerMode && bgmBtn && !bgmBtn.classList.contains('hidden'));
+        if (isBgmVisible !== lastAboveBgm) {
+            lastAboveBgm = isBgmVisible;
+            btn.classList.toggle('bottom-16', isBgmVisible);
+            btn.classList.toggle('bottom-5', !isBgmVisible);
         }
 
-        if (activeScrollY > 240) {
-            btn.classList.remove('opacity-0', 'translate-y-3', 'pointer-events-none');
-            btn.classList.add('opacity-100', 'translate-y-0', 'pointer-events-auto');
-        } else {
-            btn.classList.add('opacity-0', 'translate-y-3', 'pointer-events-none');
-            btn.classList.remove('opacity-100', 'translate-y-0', 'pointer-events-auto');
+        const shouldShow = activeScrollY > 240;
+        if (shouldShow !== lastVisible) {
+            lastVisible = shouldShow;
+            btn.classList.toggle('opacity-0', !shouldShow);
+            btn.classList.toggle('translate-y-3', !shouldShow);
+            btn.classList.toggle('pointer-events-none', !shouldShow);
+            btn.classList.toggle('opacity-100', shouldShow);
+            btn.classList.toggle('translate-y-0', shouldShow);
+            btn.classList.toggle('pointer-events-auto', shouldShow);
         }
+    };
+
+    const scheduleUpdate = (scrollEl) => {
+        if (scrollRafId !== null) return;
+        scrollRafId = window.requestAnimationFrame(() => {
+            scrollRafId = null;
+            updateRollBtnVisibility(scrollEl);
+        });
     };
 
     window.rollToTop = () => {
@@ -49091,14 +49609,14 @@ window.cetakQrDisplayProduk = () => {
     };
 
     window.addEventListener('scroll', () => {
-        updateRollBtnVisibility(activeScrolledTarget);
+        scheduleUpdate(activeScrolledTarget);
     }, { passive: true });
 
     document.addEventListener('scroll', (ev) => {
         const target = ev.target;
-        if (isEligibleScrollContainer(target)) {
+        if (target && target !== document && target.classList && target.classList.contains('overflow-y-auto') && isEligibleScrollContainer(target)) {
             activeScrolledTarget = target;
-            updateRollBtnVisibility(target);
+            scheduleUpdate(target);
         }
     }, { capture: true, passive: true });
 })();

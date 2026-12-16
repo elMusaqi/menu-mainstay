@@ -20,6 +20,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="dns-prefetch" href="https://cdn.tailwindcss.com">
+    <link rel="modulepreload" href="./app.js">
     <script>
     window.onerror = function(pesan, sumber, baris) {
         console.error("Global JS notice di baris: " + baris + " | Pesan: " + pesan);
@@ -898,8 +899,7 @@
         #panel-kasir-manual button,
         #panel-kasir-manual .pos-menu-card,
         #ruang-kerja-kasir button {
-            transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
-            will-change: transform;
+            transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, border-color 0.16s ease;
         }
         #panel-kasir-manual button:active,
         #panel-kasir-manual .pos-menu-card:active,
@@ -1540,6 +1540,103 @@
             image-rendering: crisp-edges;
         }
     }
+
+        /* ========================================================= */
+        /* SMOOTH SCROLL, LIGHTWEIGHT GPU COMPOSITING & FAST LOADING */
+        /* ========================================================= */
+        html {
+            scroll-behavior: smooth;
+        }
+        body {
+            overscroll-behavior-y: contain;
+        }
+        button, a, label, [role="button"], [onclick] {
+            touch-action: manipulation;
+        }
+        .overflow-y-auto,
+        .overflow-x-auto {
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+        }
+        #app-container > header {
+            transform: translate3d(0, 0, 0);
+            backface-visibility: hidden;
+        }
+        #customer-sticky-bar {
+            contain: layout style;
+        }
+        #menu-grid,
+        #pos-katalog-menu,
+        #kasir-orders-container,
+        #container-promo-bestseller {
+            contain: layout style;
+        }
+        #menu-grid > .menu-card-item {
+            content-visibility: auto;
+            contain-intrinsic-size: auto 248px;
+        }
+        #pos-katalog-menu > .pos-menu-card {
+            content-visibility: auto;
+            contain-intrinsic-size: auto 66px;
+        }
+        #kasir-orders-container > div {
+            content-visibility: auto;
+            contain-intrinsic-size: auto 185px;
+        }
+        #customer-footer {
+            content-visibility: auto;
+            contain-intrinsic-size: auto 420px;
+        }
+        html.app-role-kasir .promo-marquee-track,
+        html.app-role-owner .promo-marquee-track {
+            animation-play-state: paused !important;
+        }
+        @keyframes mainstayShimmer {
+            0% { background-position: -200% 0; }
+            100% { background-position: 200% 0; }
+        }
+        .skeleton-shimmer {
+            background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+            background-size: 200% 100%;
+            animation: mainstayShimmer 1.35s ease-in-out infinite;
+        }
+        img.smooth-img {
+            opacity: 0;
+            transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        img.smooth-img.is-loaded {
+            opacity: 1;
+        }
+        @keyframes driveSyncBadgePulse {
+            0%, 100% {
+                transform: scale(1);
+                box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45);
+                opacity: 1;
+            }
+            50% {
+                transform: scale(1.03);
+                box-shadow: 0 0 0 6px rgba(245, 158, 11, 0);
+                opacity: 0.86;
+            }
+        }
+        .drive-sync-pulse-badge {
+            animation: driveSyncBadgePulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+            will-change: transform, box-shadow, opacity;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            html {
+                scroll-behavior: auto;
+            }
+            .skeleton-shimmer,
+            .drive-sync-pulse-badge,
+            .promo-marquee-track {
+                animation: none !important;
+            }
+            img.smooth-img {
+                opacity: 1 !important;
+                transition: none !important;
+            }
+        }
     </style>
 
     <!-- Suntikan Antibodi JavaScript (Mencegah Crash pada NodeList) -->
@@ -1745,7 +1842,7 @@
         <div class="w-10 h-10 shrink-0 bg-amber-100 rounded-xl flex items-center justify-center text-amber-600 overflow-hidden shadow-sm relative">
             <!-- Fallback Icon jika gambar logo tidak ada -->
             <i id="header-logo-icon" class="fa-solid fa-mug-hot text-xl"></i>
-            <img id="header-logo-img" src="logo-192.png" alt="Mainstay Logo" class="w-full h-full object-cover hidden" onerror="this.classList.add('hidden'); document.getElementById('header-logo-icon').classList.remove('hidden');">
+            <img id="header-logo-img" src="logo-192.png" alt="Mainstay Logo" fetchpriority="high" decoding="async" class="w-full h-full object-cover hidden" onerror="this.classList.add('hidden'); document.getElementById('header-logo-icon').classList.remove('hidden');">
         </div>
         <div class="min-w-0 flex-1">
             <h1 id="header-store-title" class="font-black text-gray-900 text-base sm:text-lg leading-none tracking-tight truncate">Mainstay Drink</h1>
@@ -1836,7 +1933,7 @@
 
                     <!-- SLIDE 1: Promo Spesial Mainstay Drink -->
                     <div class="carousel-slide absolute inset-0 transition-opacity duration-500 opacity-100 pointer-events-auto z-10" data-slide-index="0">
-                        <img id="carousel-img-1" src="banner2-mainstay.png" class="w-full h-full object-cover object-center" alt="Banner Promo Mainstay">
+                        <img id="carousel-img-1" src="banner2-mainstay.png" fetchpriority="high" decoding="async" class="w-full h-full object-cover object-center" alt="Banner Promo Mainstay">
                         <div class="carousel-overlay-content">
                             <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500 text-white font-black text-[9px] uppercase tracking-wider mb-1.5 w-fit shadow-xs">
                                 <i class="fa-solid fa-fire text-amber-200"></i> Menu Andalan Hari Ini
@@ -1902,15 +1999,15 @@
                     </div>
 
                     <!-- Left & Right Arrow Buttons -->
-                    <button type="button" onclick="window.prevCarouselSlide()" aria-label="Slide Sebelumnya" class="absolute left-2 sm:left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/50 hover:bg-black/80 text-white flex items-center justify-center text-xs backdrop-blur-xs transition active:scale-90 z-30 cursor-pointer">
+                    <button type="button" onclick="window.prevCarouselSlide()" aria-label="Slide Sebelumnya" class="absolute left-2 sm:left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center text-xs transition active:scale-90 z-30 cursor-pointer">
                         <i class="fa-solid fa-chevron-left"></i>
                     </button>
-                    <button type="button" onclick="window.nextCarouselSlide()" aria-label="Slide Selanjutnya" class="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/50 hover:bg-black/80 text-white flex items-center justify-center text-xs backdrop-blur-xs transition active:scale-90 z-30 cursor-pointer">
+                    <button type="button" onclick="window.nextCarouselSlide()" aria-label="Slide Selanjutnya" class="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center text-xs transition active:scale-90 z-30 cursor-pointer">
                         <i class="fa-solid fa-chevron-right"></i>
                     </button>
 
                     <!-- Indicators (Dots) -->
-                    <div class="absolute bottom-2.5 right-4 z-30 flex items-center gap-1.5 bg-black/40 backdrop-blur-xs px-2.5 py-1 rounded-full">
+                    <div class="absolute bottom-2.5 right-4 z-30 flex items-center gap-1.5 bg-black/45 px-2.5 py-1 rounded-full">
                         <button type="button" onclick="window.setCarouselSlide(0)" class="carousel-dot w-6 h-2 bg-amber-400 rounded-full transition-all duration-300 cursor-pointer" aria-label="Slide 1"></button>
                         <button type="button" onclick="window.setCarouselSlide(1)" class="carousel-dot w-2 h-2 bg-white/60 hover:bg-white rounded-full transition-all duration-300 cursor-pointer" aria-label="Slide 2"></button>
                         <button type="button" onclick="window.setCarouselSlide(2)" class="carousel-dot w-2 h-2 bg-white/60 hover:bg-white rounded-full transition-all duration-300 cursor-pointer" aria-label="Slide 3"></button>
@@ -1939,7 +2036,7 @@
             </div>
 
             <!-- Search & Filter Kategori -->
-            <div class="px-5 py-3 sticky top-[73px] bg-slate-50/95 backdrop-blur-md z-20 border-b border-gray-100/50">
+            <div id="customer-sticky-bar" class="px-5 py-3 sticky top-[73px] bg-slate-50/[0.98] z-20 border-b border-gray-100/80 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
                 <div class="relative mb-3">
                     <i class="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
                     <input type="text" id="search-menu" onkeyup="window.debouncedRenderKatalog ? window.debouncedRenderKatalog() : renderKatalog(); cekEnterSearch(event)" placeholder="Cari minuman, cemilan..." class="w-full bg-white border border-gray-200 rounded-2xl py-3 pl-10 pr-4 text-sm font-bold focus:outline-none focus:border-amber-500 shadow-sm transition">
@@ -1989,26 +2086,70 @@
                 </div>
                 
                 <div id="container-promo-bestseller" class="flex gap-3 overflow-x-auto pb-3 pt-1 scrollbar-none scroll-smooth">
-                    <!-- Kartu-kartu promo/best seller di-render di sini secara dinamis -->
+                    <!-- Placeholder Skeleton Shimmer Instan Sebelum Data Hadir -->
+                    <div class="w-48 sm:w-52 shrink-0 bg-white rounded-2xl p-2.5 shadow-sm border border-slate-100 flex flex-col gap-2" aria-hidden="true">
+                        <div class="w-full aspect-[4/3] rounded-xl skeleton-shimmer"></div>
+                        <div class="h-2.5 w-16 rounded skeleton-shimmer"></div>
+                        <div class="h-3.5 w-36 rounded skeleton-shimmer"></div>
+                        <div class="h-6 w-full rounded-lg skeleton-shimmer mt-1"></div>
+                    </div>
+                    <div class="w-48 sm:w-52 shrink-0 bg-white rounded-2xl p-2.5 shadow-sm border border-slate-100 flex flex-col gap-2" aria-hidden="true">
+                        <div class="w-full aspect-[4/3] rounded-xl skeleton-shimmer"></div>
+                        <div class="h-2.5 w-14 rounded skeleton-shimmer"></div>
+                        <div class="h-3.5 w-32 rounded skeleton-shimmer"></div>
+                        <div class="h-6 w-full rounded-lg skeleton-shimmer mt-1"></div>
+                    </div>
+                    <div class="w-48 sm:w-52 shrink-0 bg-white rounded-2xl p-2.5 shadow-sm border border-slate-100 flex flex-col gap-2" aria-hidden="true">
+                        <div class="w-full aspect-[4/3] rounded-xl skeleton-shimmer"></div>
+                        <div class="h-2.5 w-20 rounded skeleton-shimmer"></div>
+                        <div class="h-3.5 w-28 rounded skeleton-shimmer"></div>
+                        <div class="h-6 w-full rounded-lg skeleton-shimmer mt-1"></div>
+                    </div>
                 </div>
             </div>
 
             <!-- Katalog Grid Menu (Instant Hydration) -->
 <div class="px-5 pt-3 pb-8">
     <div id="menu-grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-4 p-3 md:p-6">
+        <div class="w-full bg-white rounded-2xl p-2 shadow-sm border border-slate-100 flex flex-col gap-2" aria-hidden="true">
+            <div class="w-full aspect-square rounded-xl skeleton-shimmer"></div>
+            <div class="h-3.5 w-3/4 rounded skeleton-shimmer"></div>
+            <div class="h-2.5 w-full rounded skeleton-shimmer"></div>
+            <div class="flex justify-between items-center mt-1"><div class="h-4 w-20 rounded skeleton-shimmer"></div><div class="w-6 h-6 rounded-full skeleton-shimmer"></div></div>
+        </div>
+        <div class="w-full bg-white rounded-2xl p-2 shadow-sm border border-slate-100 flex flex-col gap-2" aria-hidden="true">
+            <div class="w-full aspect-square rounded-xl skeleton-shimmer"></div>
+            <div class="h-3.5 w-2/3 rounded skeleton-shimmer"></div>
+            <div class="h-2.5 w-5/6 rounded skeleton-shimmer"></div>
+            <div class="flex justify-between items-center mt-1"><div class="h-4 w-20 rounded skeleton-shimmer"></div><div class="w-6 h-6 rounded-full skeleton-shimmer"></div></div>
+        </div>
+        <div class="w-full bg-white rounded-2xl p-2 shadow-sm border border-slate-100 flex flex-col gap-2" aria-hidden="true">
+            <div class="w-full aspect-square rounded-xl skeleton-shimmer"></div>
+            <div class="h-3.5 w-4/5 rounded skeleton-shimmer"></div>
+            <div class="h-2.5 w-full rounded skeleton-shimmer"></div>
+            <div class="flex justify-between items-center mt-1"><div class="h-4 w-20 rounded skeleton-shimmer"></div><div class="w-6 h-6 rounded-full skeleton-shimmer"></div></div>
+        </div>
+        <div class="w-full bg-white rounded-2xl p-2 shadow-sm border border-slate-100 flex flex-col gap-2" aria-hidden="true">
+            <div class="w-full aspect-square rounded-xl skeleton-shimmer"></div>
+            <div class="h-3.5 w-3/5 rounded skeleton-shimmer"></div>
+            <div class="h-2.5 w-4/5 rounded skeleton-shimmer"></div>
+            <div class="flex justify-between items-center mt-1"><div class="h-4 w-20 rounded skeleton-shimmer"></div><div class="w-6 h-6 rounded-full skeleton-shimmer"></div></div>
+        </div>
     </div>
     <!-- Script Hidrasi Instan Self-Order (Memuat Menu dalam < 20ms dari Cache Lokal) -->
     <script>
     (function() {
         try {
+            if (localStorage.getItem('mainstay_is_store_open') === 'false') return;
             var raw = localStorage.getItem('mainstay_cached_menus');
             if (!raw) return;
             var menus = JSON.parse(raw);
             var keys = Object.keys(menus || {});
             if (keys.length === 0) return;
             var grid = document.getElementById('menu-grid');
-            if (!grid || grid.children.length > 0) return;
+            if (!grid) return;
             var cards = [];
+            var renderedIdx = 0;
             for (var i = 0; i < keys.length; i++) {
                 var k = keys[i];
                 var m = menus[k];
@@ -2016,10 +2157,12 @@
                 var img = (m.imageUrl && m.imageUrl.trim()) ? m.imageUrl : 'logo-192.png';
                 var prc = Number(m.price || 0).toLocaleString('id-ID');
                 var bs = m.isBestSeller ? '<span class="absolute top-2 left-2 bg-red-500 text-white text-[8px] font-black px-2 py-1 rounded-md shadow-sm z-10 flex items-center gap-0.5"><i class="fa-solid fa-fire text-[7px]"></i>BEST</span>' : '';
+                var imgPriority = renderedIdx < 4 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+                renderedIdx++;
                 cards.push(
-                    '<div onclick="window.bukaModalDetail(\'' + k + '\')" class="w-full bg-white rounded-2xl p-2 shadow-sm border border-gray-100 flex flex-col cursor-pointer group hover:-translate-y-1 active:scale-95 hover:shadow-md transition duration-200">' +
+                    '<div onclick="window.bukaModalDetail(\'' + k + '\')" class="menu-card-item w-full bg-white rounded-2xl p-2 shadow-sm border border-gray-100 flex flex-col cursor-pointer group hover:-translate-y-0.5 active:scale-95 transition-transform duration-150">' +
                         '<div class="w-full aspect-square bg-slate-100 rounded-xl overflow-hidden relative mb-2">' +
-                            '<img src="' + img + '" alt="' + (m.name || 'Menu') + '" loading="lazy" decoding="async" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" onerror="this.src=\'logo-192.png\'">' +
+                            '<img src="' + img + '" alt="' + (m.name || 'Menu') + '" ' + imgPriority + ' decoding="async" onload="this.classList.add(\'is-loaded\')" onerror="this.src=\'logo-192.png\';this.classList.add(\'is-loaded\')" class="smooth-img w-full h-full object-cover group-hover:scale-105 transition duration-300">' +
                             bs +
                         '</div>' +
                         '<div class="px-1 flex-1 flex flex-col justify-between">' +
@@ -2036,7 +2179,13 @@
                 );
             }
             if (cards.length > 0) {
-                grid.innerHTML = cards.join('');
+                var html = cards.join('');
+                grid.innerHTML = html;
+                grid._lastRenderedHtml = html;
+                var imgs = grid.querySelectorAll('img.smooth-img');
+                for (var j = 0; j < imgs.length; j++) {
+                    if (imgs[j].complete) imgs[j].classList.add('is-loaded');
+                }
             }
         } catch(e) {}
     })();
@@ -2180,13 +2329,13 @@
             </audio>
 
             <!-- Tombol Speaker Musik Melayang (Hanya di View Customer) -->
-            <button id="btn-bgm" onclick="window.toggleBGM()" class="fixed bottom-6 left-5 z-30 w-8 h-8 bg-white/90 backdrop-blur-md border border-slate-200 rounded-full flex items-center justify-center shadow-sm transition active:scale-95" title="Musik Latar">
+            <button id="btn-bgm" onclick="window.toggleBGM()" class="fixed bottom-6 left-5 z-30 w-8 h-8 bg-white/95 border border-slate-200 rounded-full flex items-center justify-center shadow-sm transition-transform active:scale-95" title="Musik Latar">
                 <i id="icon-bgm" class="fa-solid fa-volume-xmark text-slate-400 text-xs"></i>
             </button>
         </section>
 
         <!-- Floating Action Button: Quick QR Scanner (Kartu Member & Voucher) Pelanggan -->
-        <button onclick="window.bukaModalScannerCustomer()" id="btn-customer-qr-scanner" type="button" title="Scan QR Kartu Member & Voucher Hadiah" class="fixed bottom-6 right-5 z-30 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 active:scale-95 text-slate-950 font-black rounded-full shadow-[0_8px_25px_rgba(245,158,11,0.4)] flex items-center gap-2 px-3.5 sm:px-4 py-2.5 sm:py-3 border-2 border-white transition-all transform hover:scale-105 group">
+        <button onclick="window.bukaModalScannerCustomer()" id="btn-customer-qr-scanner" type="button" title="Scan QR Kartu Member & Voucher Hadiah" class="fixed bottom-6 right-5 z-30 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 active:scale-95 text-slate-950 font-black rounded-full shadow-[0_8px_20px_rgba(245,158,11,0.35)] flex items-center gap-2 px-3.5 sm:px-4 py-2.5 sm:py-3 border-2 border-white transition-transform hover:scale-105 group">
             <div class="w-7 h-7 shrink-0 rounded-full bg-slate-900 text-amber-400 flex items-center justify-center text-sm shadow-xs group-hover:rotate-12 transition-transform">
                 <i class="fa-solid fa-qrcode"></i>
             </div>
@@ -2195,13 +2344,13 @@
         </button>
 
         <!-- Floating Cart Button (Tersembunyi jika keranjang kosong) -->
-        <button onclick="bukaModalCheckout()" id="btn-cart-floating" class="fixed bottom-24 right-5 bg-gray-900 text-white w-14 h-14 rounded-full shadow-[0_10px_25px_rgba(0,0,0,0.3)] hidden items-center justify-center text-xl hover:bg-black transition border-2 border-white z-30 group animate-bounce hover:animate-none">
+        <button onclick="bukaModalCheckout()" id="btn-cart-floating" class="fixed bottom-24 right-5 bg-gray-900 text-white w-14 h-14 rounded-full shadow-[0_10px_22px_rgba(0,0,0,0.28)] hidden items-center justify-center text-xl hover:bg-black active:scale-95 transition-transform border-2 border-white z-30 group">
             <i class="fa-solid fa-basket-shopping group-hover:scale-110 transition-transform"></i>
             <span id="cart-badge" class="cart-badge-transition absolute -top-2 -right-2 bg-amber-500 text-white text-[10px] font-black w-6 h-6 rounded-full flex items-center justify-center border-2 border-white shadow-sm">0</span>
         </button>
 
         <!-- Tombol Kecil Roll-On-Top (Kembali ke Atas) -->
-        <button type="button" id="btn-roll-on-top" onclick="window.rollToTop()" title="Kembali ke Atas" aria-label="Kembali ke Atas" class="fixed bottom-16 left-5 z-[35] w-9 h-9 rounded-full bg-slate-900/90 hover:bg-slate-950 text-amber-400 border border-white/25 shadow-lg backdrop-blur-md flex items-center justify-center transition-all duration-200 opacity-0 translate-y-3 pointer-events-none active:scale-90 touch-manipulation cursor-pointer print:hidden">
+        <button type="button" id="btn-roll-on-top" onclick="window.rollToTop()" title="Kembali ke Atas" aria-label="Kembali ke Atas" class="fixed bottom-16 left-5 z-[35] w-9 h-9 rounded-full bg-slate-900/95 hover:bg-slate-950 text-amber-400 border border-white/25 shadow-lg flex items-center justify-center transition-all duration-200 opacity-0 translate-y-3 pointer-events-none active:scale-90 touch-manipulation cursor-pointer print:hidden">
             <i class="fa-solid fa-arrow-up text-xs"></i>
         </button>
         <!-- ========================================== -->
@@ -2339,23 +2488,65 @@
                     </div>
 
                     <!-- Metode Pembayaran -->
-                    <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
+                    <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 mt-4">
                         <h3 class="text-xs font-black text-gray-900 mb-3 uppercase tracking-wider border-b border-gray-100 pb-2">Metode Pembayaran</h3>
-                        <div class="grid grid-cols-2 gap-2.5">
+                        <div class="grid grid-cols-3 gap-2">
                             <label class="relative cursor-pointer">
-                                <input type="radio" name="co_payment" value="Tunai" class="peer sr-only" checked>
+                                <input type="radio" name="co_payment" value="Tunai" class="peer sr-only" checked onchange="window.togglePreOrderOptions && window.togglePreOrderOptions()">
                                 <div class="p-3 border-2 border-gray-200 rounded-xl text-center peer-checked:border-green-500 peer-checked:bg-green-50 transition flex flex-col items-center gap-1">
                                     <i class="fa-solid fa-money-bill-wave text-base text-gray-400 peer-checked:text-green-500"></i>
                                     <p class="text-[11px] font-black text-gray-800 leading-tight">Tunai</p>
                                 </div>
                             </label>
                             <label class="relative cursor-pointer">
-                                <input type="radio" name="co_payment" value="QRIS" class="peer sr-only">
+                                <input type="radio" name="co_payment" value="QRIS" class="peer sr-only" onchange="window.togglePreOrderOptions && window.togglePreOrderOptions()">
                                 <div class="p-3 border-2 border-gray-200 rounded-xl text-center peer-checked:border-blue-500 peer-checked:bg-blue-50 transition flex flex-col items-center gap-1">
                                     <i class="fa-solid fa-qrcode text-base text-gray-400 peer-checked:text-blue-500"></i>
                                     <p class="text-[11px] font-black text-gray-800 leading-tight">QRIS</p>
                                 </div>
                             </label>
+                            <label class="relative cursor-pointer">
+                                <input type="radio" name="co_payment" value="PreOrder" class="peer sr-only" onchange="window.togglePreOrderOptions && window.togglePreOrderOptions()">
+                                <div class="p-3 border-2 border-gray-200 rounded-xl text-center peer-checked:border-amber-500 peer-checked:bg-amber-50 transition flex flex-col items-center gap-1">
+                                    <i class="fa-solid fa-calendar-check text-base text-gray-400 peer-checked:text-amber-500"></i>
+                                    <p class="text-[11px] font-black text-gray-800 leading-tight">Pre-Order</p>
+                                </div>
+                            </label>
+                        </div>
+
+                        <!-- Pengaturan Jadwal & Pembayaran Pre-Order Self-Order -->
+                        <div id="co-preorder-container" class="hidden mt-3 p-3.5 bg-amber-50/90 border border-amber-300 rounded-xl space-y-3 text-left">
+                            <div class="flex items-center gap-2 text-amber-900">
+                                <i class="fa-solid fa-clock-rotate-left text-amber-600 text-sm"></i>
+                                <span class="text-xs font-black uppercase">Jadwal Pengambilan Pre-Order</span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div class="min-w-0">
+                                    <label for="co-preorder-date" class="block text-[10px] font-bold text-slate-600 mb-1">Tanggal Ambil (Maks 1 Minggu)</label>
+                                    <input type="date" id="co-preorder-date" class="w-full min-h-[40px] bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
+                                </div>
+                                <div class="min-w-0">
+                                    <label for="co-preorder-time" class="block text-[10px] font-bold text-slate-600 mb-1">Jam Ambil</label>
+                                    <input type="time" id="co-preorder-time" value="13:00" class="w-full min-h-[40px] bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold text-slate-600 mb-1">Pilih Metode Bayar Pre-Order:</label>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <label class="min-h-[40px] flex items-center justify-center gap-2 p-2 bg-white border border-slate-200 rounded-lg cursor-pointer">
+                                        <input type="radio" name="co_preorder_subpay" value="Tunai" checked class="text-amber-600 shrink-0" onchange="window.toggleCoSubPayPreorder && window.toggleCoSubPayPreorder()">
+                                        <span class="text-xs font-bold text-slate-800 whitespace-nowrap">💵 Tunai</span>
+                                    </label>
+                                    <label class="min-h-[40px] flex items-center justify-center gap-2 p-2 bg-white border border-slate-200 rounded-lg cursor-pointer">
+                                        <input type="radio" name="co_preorder_subpay" value="QRIS" class="text-amber-600 shrink-0" onchange="window.toggleCoSubPayPreorder && window.toggleCoSubPayPreorder()">
+                                        <span class="text-xs font-bold text-slate-800 whitespace-nowrap">📱 QRIS</span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-[10px] font-bold text-rose-800 flex items-start gap-1.5 leading-snug">
+                                <i class="fa-solid fa-circle-exclamation text-rose-600 text-xs mt-0.5 shrink-0"></i>
+                                <span>Pesanan Pre-Order <b>wajib bayar LUNAS 100% di awal</b> (tidak menerima DP) dan wajib mengisi <b>Nomor WhatsApp aktif</b> untuk konfirmasi &amp; bukti pengambilan.</span>
+                            </div>
                         </div>
                     </div>
                 </div>
