@@ -189,8 +189,8 @@ self.addEventListener('message', (event) => {
     const title = payload.title || '📊 Laporan Harian 23:59 Siap Dikirim ke WA Owner';
     const options = {
       body: payload.body || 'Klik untuk membuka WhatsApp dan mengirimkan rekap omzet, stok, dan absensi hari ini ke Owner.',
-      icon: '/logo-192.png',
-      badge: '/logo-192.png',
+      icon: './logo-192.png',
+      badge: './logo-192.png',
       tag: 'mainstay-daily-report-2359',
       renotify: true,
       requireInteraction: true,
@@ -235,7 +235,7 @@ self.addEventListener('notificationclick', (event) => {
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow('/');
+        return self.clients.openWindow((self.registration && self.registration.scope) ? self.registration.scope : './');
       }
     })
   );

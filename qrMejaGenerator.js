@@ -855,16 +855,23 @@ window.setQrMejaNomorCustom = (val) => {
 
 window.getQrMejaTargetUrl = (tableNo) => {
     const table = tableNo !== undefined ? tableNo : (window.qrMejaState.nomorMeja || '01');
-    const origin = window.location.origin || (window.location.protocol + '//' + window.location.host);
+    const baseUrl = typeof window.getAppBaseUrl === 'function'
+        ? window.getAppBaseUrl()
+        : (() => {
+            const origin = window.location.origin || (window.location.protocol + '//' + window.location.host);
+            let pathname = window.location.pathname || '/';
+            if (!pathname.endsWith('/')) pathname = pathname.replace(/\/[^/]*$/, '/') || '/';
+            return origin + pathname;
+        })();
     const isNoTable = window.isQrMejaNoTable(table);
     const bid = (window.ACTIVE_BRANCH_ID && window.ACTIVE_BRANCH_ID !== 'pusat') ? window.ACTIVE_BRANCH_ID : '';
 
     if (isNoTable) {
-        return bid ? `${origin}/?cabang=${encodeURIComponent(bid)}` : `${origin}/`;
+        return bid ? `${baseUrl}?cabang=${encodeURIComponent(bid)}` : `${baseUrl}`;
     }
     return bid
-        ? `${origin}/?cabang=${encodeURIComponent(bid)}&meja=${encodeURIComponent(table)}`
-        : `${origin}/?meja=${encodeURIComponent(table)}`;
+        ? `${baseUrl}?cabang=${encodeURIComponent(bid)}&meja=${encodeURIComponent(table)}`
+        : `${baseUrl}?meja=${encodeURIComponent(table)}`;
 };
 
 // ============================================================================
@@ -900,7 +907,7 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                     <div class="flex items-center justify-between gap-2 mb-1.5">
                         <div class="flex items-center gap-2.5 min-w-0">
                             <div class="w-9 h-9 rounded-xl bg-white p-1 shadow-sm shrink-0 flex items-center justify-center">
-                                <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain rounded-lg" onerror="this.src='/logo-192.png';">
+                                <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain rounded-lg" onerror="this.src='./logo-192.png';">
                             </div>
                             <div class="min-w-0">
                                 <span class="text-[9px] font-black uppercase tracking-widest opacity-90 block leading-none truncate">${storeTitle}</span>
@@ -981,7 +988,7 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                 <div class="qr-meja-card-header px-4 py-2.5 flex items-center justify-between gap-2" style="background-color:${c.primary}; color:${c.onPrimary};">
                     <div class="flex items-center gap-2 min-w-0">
                         <div class="w-8 h-8 rounded-xl bg-white p-1 shrink-0 flex items-center justify-center">
-                            <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='/logo-192.png';">
+                            <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
                         </div>
                         <span class="text-[10px] font-black uppercase tracking-wider truncate">${storeTitle}</span>
                     </div>
@@ -1055,7 +1062,7 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                         style="background-color:${headerCardBg}; border-color:${_hexAlpha(c.primary, 0.3)};">
                         <div class="flex items-center gap-2 min-w-0">
                             <div class="w-9 h-9 rounded-xl bg-white p-1 shadow-xs border shrink-0 flex items-center justify-center" style="border-color:${_hexAlpha(c.primary, 0.3)};">
-                                <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='/logo-192.png';">
+                                <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
                             </div>
                             <div class="min-w-0">
                                 <h3 class="qr-meja-headline font-black text-base sm:text-lg leading-none uppercase tracking-tight truncate" style="color:${c.primary};">
@@ -1138,7 +1145,7 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                 <div class="qr-meja-card-header rounded-t-[22px] rounded-b-xl p-2.5 text-center shadow-sm relative overflow-hidden" style="background-color:${c.primary}; color:${c.onPrimary};">
                     <div class="flex items-center justify-center gap-2 mb-1">
                         <div class="w-7 h-7 rounded-full bg-white p-0.5 shrink-0 flex items-center justify-center shadow-xs">
-                            <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain rounded-full" onerror="this.src='/logo-192.png';">
+                            <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain rounded-full" onerror="this.src='./logo-192.png';">
                         </div>
                         <span class="text-[10px] font-black uppercase tracking-widest truncate">${storeTitle}</span>
                     </div>
@@ -1202,7 +1209,7 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                 <div class="qr-meja-card-header flex items-center justify-between gap-2 pb-2 border-b" style="border-color:${_hexAlpha(c.primary, 0.35)};">
                     <div class="flex items-center gap-2 min-w-0">
                         <div class="w-9 h-9 rounded-xl bg-white p-1 shrink-0 shadow-md flex items-center justify-center border-2" style="border-color:${c.primary};">
-                            <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='/logo-192.png';">
+                            <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
                         </div>
                         <div class="min-w-0">
                             <h3 class="qr-meja-headline font-black text-base sm:text-lg leading-none uppercase tracking-tight truncate" style="color:${c.primary};">${headline}</h3>
@@ -1272,7 +1279,7 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                 <div class="w-full h-full border-2 border-dashed rounded-[18px] p-2.5 flex flex-col justify-between" style="border-color:${c.primary};">
                     <div class="qr-meja-card-header text-center border-b-2 pb-1.5" style="border-color:${_hexAlpha(c.primary, 0.35)};">
                         <div class="flex items-center justify-center gap-1.5 mb-0.5">
-                            <img src="${storeLogo}" alt="Logo" class="w-6 h-6 rounded-md bg-white p-0.5 object-contain border" style="border-color:${c.primary};" onerror="this.src='/logo-192.png';">
+                            <img src="${storeLogo}" alt="Logo" class="w-6 h-6 rounded-md bg-white p-0.5 object-contain border" style="border-color:${c.primary};" onerror="this.src='./logo-192.png';">
                             <span class="text-[9px] font-black uppercase tracking-widest" style="color:${c.primary};">${storeTitle}</span>
                         </div>
                         <h3 class="qr-meja-headline font-black text-xl leading-none uppercase tracking-tight" style="color:${c.ink};">${headline}</h3>
@@ -1330,7 +1337,7 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                     <div>
                         <div class="flex items-center gap-2 mb-1.5">
                             <div class="w-8 h-8 rounded-xl bg-white p-1 shrink-0 shadow-sm flex items-center justify-center">
-                                <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='/logo-192.png';">
+                                <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
                             </div>
                             <span class="text-[9px] font-black uppercase tracking-wider leading-tight truncate">${storeTitle}</span>
                         </div>
@@ -1400,7 +1407,7 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                 </div>
 
                 <div class="qr-meja-logo-box w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white p-1.5 shadow-sm border flex items-center justify-center shrink-0" style="border-color:${c.accent};">
-                    <img src="${storeLogo}" alt="Mainstay Logo" class="w-full h-full object-contain" onerror="this.src='/logo-192.png';">
+                    <img src="${storeLogo}" alt="Mainstay Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
                 </div>
             </div>
 
@@ -1890,7 +1897,7 @@ window.unduhGambarQrMeja = async () => {
             _loadCanvasImg(qrDataUrl),
             _loadCanvasImg(storeLogoSrc)
         ]);
-        const logoImg = logoImgRaw || await _loadCanvasImg('/logo-192.png');
+        const logoImg = logoImgRaw || await _loadCanvasImg('./logo-192.png');
 
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');

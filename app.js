@@ -197,9 +197,18 @@ window.closeModalLogin = window.tutupMenuAbsen = window.closeModalLogin || funct
     window.IS_BRANCH_OUTLET = detectedBranch !== 'pusat';
     window.globalBranches = window.globalBranches || {};
 
+    window.getAppBaseUrl = () => {
+        const origin = window.location.origin || (window.location.protocol + '//' + window.location.host);
+        let pathname = window.location.pathname || '/';
+        if (!pathname.endsWith('/')) {
+            pathname = pathname.replace(/\/[^/]*$/, '/') || '/';
+        }
+        return origin + pathname;
+    };
+
     window.getBranchUrl = (branchId) => {
         const cleanId = normalizeBranchSlug(branchId);
-        const base = window.location.origin + window.location.pathname;
+        const base = window.getAppBaseUrl();
         if (cleanId === 'pusat') return base;
         return `${base}?cabang=${encodeURIComponent(cleanId)}`;
     };
@@ -2032,7 +2041,7 @@ setInterval(async () => {
         isPwaProbing = true;
         try {
             // Probe nyata ke server untuk memverifikasi paket data benar-benar bisa lewat
-            const res = await fetch('/logo-192.png?probe=' + Date.now(), { method: 'HEAD', cache: 'no-store' });
+            const res = await fetch('./logo-192.png?probe=' + Date.now(), { method: 'HEAD', cache: 'no-store' });
             if (res.ok) {
                 if (!window._lastDeviceOnlineStatus) {
                     window._lastDeviceOnlineStatus = true;
@@ -5577,7 +5586,7 @@ window.defaultDemoStaff = {
         status: 'Pegawai Tetap',
         shiftIn: '10:00',
         shiftOut: '09:15',
-        photo: '/assets/aistudio/elmusaqi_avatar.jpg'
+        photo: './assets/aistudio/elmusaqi_avatar.jpg'
     },
     'staff_ihsan': {
         id: 'staff_ihsan',
@@ -5589,7 +5598,7 @@ window.defaultDemoStaff = {
         status: 'Pegawai Tetap',
         shiftIn: '10:00',
         shiftOut: '09:15',
-        photo: '/assets/aistudio/ihsan_avatar.jpg'
+        photo: './assets/aistudio/ihsan_avatar.jpg'
     },
     'staff_owner_demo': {
         id: 'staff_owner_demo',
@@ -11495,7 +11504,7 @@ window.playOrderNotificationSound = () => {
     
     // Bunyikan juga file audio notif MP3 jika didukung browser
     try {
-        const notifSound = new Audio('/notif-mainstay.mp3');
+        const notifSound = new Audio('./notif-mainstay.mp3');
         notifSound.volume = 0.8;
         notifSound.play().catch(() => {});
     } catch (e) {}
@@ -23877,7 +23886,8 @@ window.renderVoucherList = () => {
             const tgl = new Date(v.berlakuHingga || v.validUntil || Date.now());
             const formatTgl = isNaN(tgl.getTime()) ? '-' : `${tgl.getDate()} ${tgl.toLocaleString('id-ID', {month:'short'})} ${tgl.getFullYear()}`;
             const minBeli = Number(v.minPembelian ?? v.minPurchase ?? 0);
-            const rawUrl = v.urlLink || v.qrData || `${window.location.origin}/?voucher=${encodeURIComponent(kode)}`;
+            const appBaseUrl = typeof window.getAppBaseUrl === 'function' ? window.getAppBaseUrl() : (window.location.origin + '/');
+            const rawUrl = v.urlLink || v.qrData || `${appBaseUrl}?voucher=${encodeURIComponent(kode)}`;
             const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(rawUrl)}`;
 
             wadah.innerHTML += `
@@ -37885,7 +37895,7 @@ window._buildUniversalStandaloneDoc = ({ title = 'Struk Mainstay POS', htmlConte
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<base href="${window.location.origin}/">
+<base href="${typeof window.getAppBaseUrl === 'function' ? window.getAppBaseUrl() : (window.location.origin + '/')}">
 <title>${String(title || 'Cetak Struk').replace(/</g, '&lt;')}</title>
 ${tailwindTag}
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
@@ -38923,7 +38933,8 @@ window.eksekusiShareSheetAksi = async (action) => {
     }
 
     if (action === 'telegram') {
-        const tgUrl = `https://t.me/share/url?url=${encodeURIComponent(window.location.origin)}&text=${encodeURIComponent(d.textSummary || d.title || 'Mainstay POS')}`;
+        const shareBaseUrl = typeof window.getAppBaseUrl === 'function' ? window.getAppBaseUrl() : window.location.origin;
+        const tgUrl = `https://t.me/share/url?url=${encodeURIComponent(shareBaseUrl)}&text=${encodeURIComponent(d.textSummary || d.title || 'Mainstay POS')}`;
         window._openExternalLinkSafe(tgUrl);
         return;
     }
@@ -46658,9 +46669,9 @@ window.tampilkanSidePopupStaffBelumAbsen = (list) => {
         let photoSrc = s.photo || s.foto || s.faceData;
         if (!photoSrc) {
             if (staffName.toLowerCase().includes('ihsan')) {
-                photoSrc = '/assets/aistudio/ihsan_avatar.jpg';
+                photoSrc = './assets/aistudio/ihsan_avatar.jpg';
             } else if (staffName.toLowerCase().includes('elmusaqi')) {
-                photoSrc = '/assets/aistudio/elmusaqi_avatar.jpg';
+                photoSrc = './assets/aistudio/elmusaqi_avatar.jpg';
             }
         }
         const initial = (staffName.length >= 2 ? staffName.slice(0, 2) : staffName).toUpperCase();
@@ -46676,7 +46687,7 @@ window.tampilkanSidePopupStaffBelumAbsen = (list) => {
 
         const avatarHtml = photoSrc 
             ? `<div class="w-11 h-11 rounded-full overflow-hidden border-2 border-purple-300 shadow-sm shrink-0 bg-slate-100 flex items-center justify-center">
-                 <img src="${photoSrc}" class="w-full h-full object-cover" onerror="this.onerror=null; this.src='/assets/aistudio/ihsan_avatar.jpg';">
+                 <img src="${photoSrc}" class="w-full h-full object-cover" onerror="this.onerror=null; this.src='./assets/aistudio/ihsan_avatar.jpg';">
                </div>`
             : `<div class="w-11 h-11 rounded-full bg-gradient-to-tr from-purple-500 to-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-sm shrink-0 border-2 border-purple-200">${initial}</div>`;
 
@@ -48580,8 +48591,8 @@ window.bukaModalQrProduk = async (menuKey) => {
     const menuCategory = m.category || m.kategori || 'Minuman';
     const theme = window.getMenuQrThemePalette(m);
 
-    const origin = window.location.origin || (window.location.protocol + '//' + window.location.host);
-    const productUrl = `${origin}/?menu=${encodeURIComponent(menuKey)}`;
+    const appBaseUrl = typeof window.getAppBaseUrl === 'function' ? window.getAppBaseUrl() : ((window.location.origin || (window.location.protocol + '//' + window.location.host)) + '/');
+    const productUrl = `${appBaseUrl}?menu=${encodeURIComponent(menuKey)}`;
 
     let qrImageUrl = '';
     try {

@@ -1,7 +1,15 @@
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig({
+export default defineConfig(({ command }) => {
+  const rawBase =
+    command === 'serve'
+      ? '/'
+      : (process.env.VITE_BASE_PATH || (process.env.GITHUB_ACTIONS ? '/menu-mainstay/' : '/'));
+  const basePath = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+
+  return {
+  base: basePath,
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
@@ -32,9 +40,9 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
-        navigateFallback: '/index.html',
+        navigateFallback: `${basePath}index.html`,
         navigateFallbackDenylist: [/^\/api\//],
-        importScripts: ['/sw-custom.js'],
+        importScripts: [`${basePath}sw-custom.js`],
         runtimeCaching: [
           {
             urlPattern: ({ url }) =>
@@ -143,4 +151,5 @@ export default defineConfig({
       }
     }
   }
+  };
 });
