@@ -451,10 +451,32 @@
                 }
             }
 
+            function applyEarlyQrMeja() {
+                try {
+                    var sRaw = localStorage.getItem('mainstay_store_settings');
+                    var sObj = sRaw ? JSON.parse(sRaw) : {};
+                    var mejaOn = !(sObj && sObj.qr_meja_enabled === false);
+                    var gridEl = document.getElementById('pos-nama-meja-grid');
+                    var inputEl = document.getElementById('pos-meja-input');
+                    var wrapEl = document.getElementById('pos-active-table-wrap');
+                    if (inputEl) {
+                        inputEl.classList.toggle('hidden', !mejaOn);
+                        inputEl.style.display = mejaOn ? '' : 'none';
+                        if (!mejaOn) inputEl.value = '';
+                    }
+                    if (gridEl) {
+                        gridEl.classList.remove('grid', 'grid-cols-[minmax(0,1fr)_88px]', 'grid-cols-1');
+                        gridEl.classList.add('flex', 'items-center', 'gap-2');
+                    }
+                    if (wrapEl && !mejaOn) wrapEl.classList.add('hidden');
+                } catch(e) {}
+            }
+
             if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', applyRoleView);
+                document.addEventListener('DOMContentLoaded', function() { applyRoleView(); applyEarlyQrMeja(); });
             } else {
                 applyRoleView();
+                applyEarlyQrMeja();
             }
         } catch(e) {}
     })();
@@ -488,6 +510,9 @@
             if (btnBgm) {
                 btnBgm.classList.add('hidden');
                 btnBgm.style.display = 'none';
+            }
+            if (typeof window.applyQrMejaVisibility === 'function') {
+                window.applyQrMejaVisibility();
             }
             if (typeof window.renderKatalogPOS === 'function') {
                 window.renderKatalogPOS();
@@ -526,6 +551,110 @@
     };
     var bukaPanelKasirManual = window.bukaPanelKasirManual;
     var tutupPanelKasirManual = window.tutupPanelKasirManual;
+
+    // EARLY POS PEMBAYARAN & PRE-ORDER BOOTSTRAP (Mencegah ReferenceError sebelum modul app.js selesai dimuat)
+    window.toggleSubPayPosPreorder = window.toggleSubPayPosPreorder || function() {
+        var subPayEl = document.querySelector('input[name="pos_preorder_subpay"]:checked');
+        var subPay = subPayEl ? subPayEl.value : 'Tunai';
+        var wadahQris = document.getElementById('pos-qris-container');
+        var inputUang = document.getElementById('pos-uang-diterima');
+        var totalTagihan = Number(window.posTotalTagihan || 0);
+        if (subPay === 'QRIS') {
+            if (wadahQris) wadahQris.classList.remove('hidden');
+            if (inputUang) {
+                inputUang.value = totalTagihan;
+                inputUang.disabled = true;
+            }
+            if (typeof window.hitungKembalian === 'function') window.hitungKembalian();
+        } else {
+            if (wadahQris) wadahQris.classList.add('hidden');
+            if (inputUang) inputUang.disabled = false;
+        }
+    };
+    window.toggleMetodeBayarPOS = window.toggleMetodeBayarPOS || function() {
+        var metodeRadio = document.querySelector('input[name="pos_metode_bayar"]:checked');
+        var metode = metodeRadio ? metodeRadio.value : 'Tunai';
+        var wadahQris = document.getElementById('pos-qris-container');
+        var inputUang = document.getElementById('pos-uang-diterima');
+        var posPreorderSec = document.getElementById('pos-preorder-container');
+        var totalTagihan = Number(window.posTotalTagihan || 0);
+
+        if (metode === 'PreOrder') {
+            if (posPreorderSec) {
+                posPreorderSec.classList.remove('hidden', 'preorder-slide-in');
+                void posPreorderSec.offsetWidth;
+                posPreorderSec.classList.add('preorder-slide-in');
+                var dateInput = document.getElementById('pos-preorder-date');
+                if (dateInput) {
+                    var today = new Date();
+                    var pad = function(n) { return String(n).padStart(2, '0'); };
+                    var todayStr = today.getFullYear() + '-' + pad(today.getMonth() + 1) + '-' + pad(today.getDate());
+                    var maxDate = new Date(today.getTime() + 7 * 24 * 60 * 60 * 1000);
+                    var maxStr = maxDate.getFullYear() + '-' + pad(maxDate.getMonth() + 1) + '-' + pad(maxDate.getDate());
+                    dateInput.min = todayStr;
+                    dateInput.max = maxStr;
+                    if (!dateInput.value || dateInput.value < todayStr || dateInput.value > maxStr) {
+                        dateInput.value = todayStr;
+                    }
+                }
+            }
+            if (typeof window.toggleSubPayPosPreorder === 'function') window.toggleSubPayPosPreorder();
+        } else {
+            if (posPreorderSec) posPreorderSec.classList.add('hidden');
+            if (metode === 'QRIS') {
+                if (wadahQris) wadahQris.classList.remove('hidden');
+                if (inputUang) {
+                    inputUang.value = totalTagihan;
+                    inputUang.disabled = true;
+                }
+                if (typeof window.hitungKembalian === 'function') window.hitungKembalian();
+            } else {
+                if (wadahQris) wadahQris.classList.add('hidden');
+                if (inputUang) inputUang.disabled = false;
+            }
+        }
+    };
+    window.hitungKembalian = window.hitungKembalian || function() {
+        var inputEl = document.getElementById('pos-uang-diterima');
+        var nominalUang = parseInt(inputEl ? inputEl.value : '0', 10) || 0;
+        var totalTagihan = Number(window.posTotalTagihan || 0);
+        var kembalian = nominalUang - totalTagihan;
+        var teksKembalian = document.getElementById('pos-teks-kembalian');
+        if (!teksKembalian) return;
+        if (totalTagihan === 0 || nominalUang === 0) {
+            teksKembalian.innerText = 'Rp 0';
+            teksKembalian.className = 'text-3xl font-black text-emerald-400';
+        } else if (kembalian < 0) {
+            teksKembalian.innerText = 'Uang Kurang!';
+            teksKembalian.className = 'text-3xl font-black text-rose-500';
+        } else {
+            teksKembalian.innerText = 'Rp ' + kembalian.toLocaleString('id-ID');
+            teksKembalian.className = 'text-3xl font-black text-emerald-400';
+        }
+    };
+    window.setUangCepat = window.setUangCepat || function(nominal) {
+        var inputUang = document.getElementById('pos-uang-diterima');
+        if (!inputUang) return;
+        if (nominal === 'pas') inputUang.value = Number(window.posTotalTagihan || 0);
+        else if (nominal === 'clear') inputUang.value = '';
+        else inputUang.value = nominal;
+        window.hitungKembalian();
+    };
+    window.togglePreOrderOptions = window.togglePreOrderOptions || function() {
+        var sel = document.querySelector('input[name="co_payment"]:checked');
+        var container = document.getElementById('co-preorder-container');
+        if (!container) return;
+        if (sel && sel.value === 'PreOrder') {
+            container.classList.remove('hidden');
+        } else {
+            container.classList.add('hidden');
+        }
+    };
+    var toggleSubPayPosPreorder = window.toggleSubPayPosPreorder;
+    var toggleMetodeBayarPOS = window.toggleMetodeBayarPOS;
+    var hitungKembalian = window.hitungKembalian;
+    var setUangCepat = window.setUangCepat;
+    var togglePreOrderOptions = window.togglePreOrderOptions;
     </script>
     <style id="early-session-style">
         /* Peran Kasir */
@@ -1553,10 +1682,25 @@
         button, a, label, [role="button"], [onclick] {
             touch-action: manipulation;
         }
-        .overflow-y-auto,
-        .overflow-x-auto {
+        .overflow-y-auto {
             -webkit-overflow-scrolling: touch;
-            overscroll-behavior: contain;
+            overscroll-behavior-y: contain;
+        }
+        .overflow-x-auto:not(.overflow-y-auto) {
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior-x: contain;
+            overscroll-behavior-y: auto;
+        }
+        #modal-stamp-scroll-body {
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior-y: contain;
+            touch-action: pan-y;
+        }
+        #member-tier-card-carousel,
+        #member-tier-stepper {
+            overflow-y: visible !important;
+            overscroll-behavior-y: auto !important;
+            touch-action: pan-x pan-y;
         }
         #app-container > header {
             transform: translate3d(0, 0, 0);
@@ -1623,12 +1767,51 @@
             animation: driveSyncBadgePulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
             will-change: transform, box-shadow, opacity;
         }
+        @keyframes preorderSlideIn {
+            0% {
+                opacity: 0;
+                transform: translate3d(0, 14px, 0) scale(0.985);
+            }
+            100% {
+                opacity: 1;
+                transform: translate3d(0, 0, 0) scale(1);
+            }
+        }
+        @keyframes preorderPolicySlideIn {
+            0% {
+                opacity: 0;
+                transform: translate3d(-12px, 6px, 0);
+            }
+            100% {
+                opacity: 1;
+                transform: translate3d(0, 0, 0);
+            }
+        }
+        .preorder-slide-in {
+            animation: preorderSlideIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+            will-change: transform, opacity;
+        }
+        .preorder-policy-slide {
+            animation: preorderPolicySlideIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+            will-change: transform, opacity;
+        }
+        .preorder-delay-1 {
+            animation-delay: 55ms;
+        }
+        .preorder-delay-2 {
+            animation-delay: 110ms;
+        }
+        .preorder-delay-3 {
+            animation-delay: 165ms;
+        }
         @media (prefers-reduced-motion: reduce) {
             html {
                 scroll-behavior: auto;
             }
             .skeleton-shimmer,
             .drive-sync-pulse-badge,
+            .preorder-slide-in,
+            .preorder-policy-slide,
             .promo-marquee-track {
                 animation: none !important;
             }
@@ -2515,37 +2698,62 @@
                         </div>
 
                         <!-- Pengaturan Jadwal & Pembayaran Pre-Order Self-Order -->
-                        <div id="co-preorder-container" class="hidden mt-3 p-3.5 bg-amber-50/90 border border-amber-300 rounded-xl space-y-3 text-left">
-                            <div class="flex items-center gap-2 text-amber-900">
-                                <i class="fa-solid fa-clock-rotate-left text-amber-600 text-sm"></i>
-                                <span class="text-xs font-black uppercase">Jadwal Pengambilan Pre-Order</span>
+                        <div id="co-preorder-container" class="hidden mt-3 p-3.5 bg-amber-50/90 border border-amber-300 rounded-xl space-y-3 text-left preorder-slide-in">
+                            <div class="flex items-center justify-between gap-2 text-amber-900">
+                                <div class="flex items-center gap-2">
+                                    <i class="fa-solid fa-calendar-days text-amber-600 text-sm"></i>
+                                    <span class="text-xs font-black uppercase">Jadwal Pengambilan Pre-Order</span>
+                                </div>
+                                <button type="button" onclick="window.bukaKalenderPreOrderCustomer && window.bukaKalenderPreOrderCustomer()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-black flex items-center gap-1 shadow-2xs transition active:scale-95 cursor-pointer">
+                                    <i class="fa-regular fa-calendar text-amber-600"></i>
+                                    <span>Kalender</span>
+                                </button>
                             </div>
+
+                            <!-- Pilihan Kalender Cepat 8 Hari (Hari Ini s/d +7 Hari) -->
+                            <div class="space-y-1.5">
+                                <div class="flex items-center justify-between text-[10px] font-bold text-slate-600">
+                                    <span>Pilih Tanggal Pengambilan (Maks. 7 Hari ke Depan):</span>
+                                </div>
+                                <div id="co-preorder-calendar-grid" class="grid grid-cols-4 gap-1.5">
+                                    <!-- Diisi otomatis via JS renderCoPreOrderCalendarGrid -->
+                                </div>
+                            </div>
+
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                 <div class="min-w-0">
-                                    <label for="co-preorder-date" class="block text-[10px] font-bold text-slate-600 mb-1">Tanggal Ambil (Maks 1 Minggu)</label>
-                                    <input type="date" id="co-preorder-date" class="w-full min-h-[40px] bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
+                                    <label for="co-preorder-date" class="block text-[10px] font-bold text-slate-600 mb-1">Tanggal Ambil (Atau Ketuk Kalender)</label>
+                                    <div class="flex items-center gap-1.5">
+                                        <input type="date" id="co-preorder-date" onchange="window.onCoPreOrderDateChanged && window.onCoPreOrderDateChanged(this.value)" class="w-full min-h-[40px] bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
+                                    </div>
                                 </div>
                                 <div class="min-w-0">
                                     <label for="co-preorder-time" class="block text-[10px] font-bold text-slate-600 mb-1">Jam Ambil</label>
-                                    <input type="time" id="co-preorder-time" value="13:00" class="w-full min-h-[40px] bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
+                                    <input type="time" id="co-preorder-time" value="13:00" onchange="window.updateCoPreOrderSummary && window.updateCoPreOrderSummary()" class="w-full min-h-[40px] bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
                                 </div>
                             </div>
+
+                            <!-- Ringkasan Tanggal Terpilih & Batas Pembatalan H-1 -->
+                            <div id="co-preorder-selected-summary" class="p-2.5 rounded-xl bg-white border border-amber-200 text-[11px] font-bold text-slate-800 space-y-1 preorder-policy-slide">
+                                <!-- Diisi dinamis via updateCoPreOrderSummary -->
+                            </div>
+
                             <div>
                                 <label class="block text-[10px] font-bold text-slate-600 mb-1">Pilih Metode Bayar Pre-Order:</label>
                                 <div class="grid grid-cols-2 gap-2">
-                                    <label class="min-h-[40px] flex items-center justify-center gap-2 p-2 bg-white border border-slate-200 rounded-lg cursor-pointer">
+                                    <label class="min-h-[40px] flex items-center justify-center gap-2 p-2 bg-white border border-slate-200 rounded-lg cursor-pointer has-[:checked]:border-amber-500 has-[:checked]:bg-amber-50 transition">
                                         <input type="radio" name="co_preorder_subpay" value="Tunai" checked class="text-amber-600 shrink-0" onchange="window.toggleCoSubPayPreorder && window.toggleCoSubPayPreorder()">
                                         <span class="text-xs font-bold text-slate-800 whitespace-nowrap">💵 Tunai</span>
                                     </label>
-                                    <label class="min-h-[40px] flex items-center justify-center gap-2 p-2 bg-white border border-slate-200 rounded-lg cursor-pointer">
+                                    <label class="min-h-[40px] flex items-center justify-center gap-2 p-2 bg-white border border-slate-200 rounded-lg cursor-pointer has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50 transition">
                                         <input type="radio" name="co_preorder_subpay" value="QRIS" class="text-amber-600 shrink-0" onchange="window.toggleCoSubPayPreorder && window.toggleCoSubPayPreorder()">
                                         <span class="text-xs font-bold text-slate-800 whitespace-nowrap">📱 QRIS</span>
                                     </label>
                                 </div>
                             </div>
-                            <div class="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-[10px] font-bold text-rose-800 flex items-start gap-1.5 leading-snug">
+                            <div id="co-preorder-policy-box" class="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-[10px] font-bold text-rose-800 flex items-start gap-1.5 leading-snug preorder-policy-slide preorder-delay-1">
                                 <i class="fa-solid fa-circle-exclamation text-rose-600 text-xs mt-0.5 shrink-0"></i>
-                                <span>Pesanan Pre-Order <b>wajib bayar LUNAS 100% di awal</b> (tidak menerima DP) dan wajib mengisi <b>Nomor WhatsApp aktif</b> untuk konfirmasi &amp; bukti pengambilan.</span>
+                                <span>Pesanan Pre-Order <b>wajib bayar LUNAS 100% di awal</b> (masuk pencatatan pada hari pemesanan) &amp; wajib mengisi <b>Nomor WhatsApp aktif</b>. Pembatalan maksimal <b>H-1 sebelum jadwal ambil pada jam kerja toko</b> (refund melalui <b>Cash di toko</b> atau <b>Non-Tunai</b>).</span>
                             </div>
                         </div>
                     </div>
@@ -2568,8 +2776,8 @@
         </div>
 
         <!-- 3. Modal Public Rewards Catalog & Loyalty Points Member -->
-        <div id="modal-stamp" onclick="if(event.target===this) window.closeModalStamp()" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-[600] hidden items-center justify-center fade-in pb-safe px-4">
-            <div class="bg-white w-full max-w-md rounded-[2rem] shadow-2xl relative max-h-[90vh] flex flex-col overflow-hidden border border-slate-100">
+        <div id="modal-stamp" onclick="if(event.target===this) window.closeModalStamp()" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-[600] hidden items-center justify-center fade-in pb-safe px-4 py-4">
+            <div class="bg-white w-full max-w-md rounded-[2rem] shadow-2xl relative max-h-[90dvh] min-h-0 flex flex-col overflow-hidden border border-slate-100">
                 <!-- Header -->
                 <div class="bg-gray-900 text-white p-4 sm:p-5 flex items-center justify-between shrink-0 shadow-md">
                     <div class="flex items-center gap-3 min-w-0">
@@ -2600,7 +2808,7 @@
                 </div>
 
                 <!-- Tab Contents (Scrollable) -->
-                <div class="flex-1 overflow-y-auto p-5 hide-scrollbar bg-slate-50 space-y-4">
+                <div id="modal-stamp-scroll-body" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y p-5 hide-scrollbar bg-slate-50 space-y-4">
                     <!-- Tab 1: Katalog Hadiah Loyalty -->
                     <div id="tab-content-rewards-catalog" class="space-y-3">
                         <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-start gap-3">
@@ -2674,7 +2882,7 @@
 
                             <!-- Unified Carousel: Kartu Member Persegi Panjang + Perbedaan & Keunggulan Tier Slide Bareng -->
                             <div id="member-tier-unified-carousel-shell" class="space-y-2">
-                                <div id="member-tier-card-carousel" class="flex flex-nowrap gap-3 overflow-x-auto snap-x snap-mandatory hide-scrollbar scroll-smooth pb-0.5">
+                                <div id="member-tier-card-carousel" class="flex flex-nowrap gap-3 overflow-x-auto snap-x snap-mandatory hide-scrollbar scroll-smooth pb-0.5 touch-pan-x touch-pan-y">
                                     <!-- Slide per tier (Kartu Persegi Panjang + Panel Perbedaan & Keunggulan) diisi oleh cekStampMember() -->
                                 </div>
 
@@ -3131,12 +3339,12 @@
                         <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">Log<br>Absen</span>
                     </button>
 
-                    <!-- Panel 10: Rekap Ojol & Multi-Channel -->
-                    <button onclick="openPanel('panel-ojol')" class="flex flex-col items-center gap-2 group">
-                        <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-orange-500 text-xl group-hover:bg-orange-50 group-hover:border-orange-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300">
-                            <i class="fa-solid fa-motorcycle"></i>
+                    <!-- Panel 10: Analitik Penggunaan Aplikasi -->
+                    <button onclick="openPanel('panel-analitik')" class="flex flex-col items-center gap-2 group">
+                        <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-sky-600 text-xl group-hover:bg-sky-50 group-hover:border-sky-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300">
+                            <i class="fa-solid fa-chart-line"></i>
                         </div>
-                        <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">Rekap<br>Ojol</span>
+                        <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">Analitik<br>Aplikasi</span>
                     </button>
 
                     <!-- Panel 11: Cetak QR Meja & Self Order Standee -->
@@ -3838,6 +4046,12 @@
     <!-- Daftar Pesanan -->
     <div id="struk-items" class="border-b-2 border-dashed pb-2 mb-2 text-[11px]">
         <!-- Item struk dinamis -->
+    </div>
+
+    <!-- Catatan Pesanan Keseluruhan -->
+    <div id="struk-catatan-wrap" class="hidden border-b-2 border-dashed border-slate-200 pb-2 mb-2 text-[10px] text-slate-700">
+        <span class="font-bold uppercase tracking-wide text-[9px] text-slate-500">Catatan:</span>
+        <span id="struk-catatan-text" class="italic font-semibold break-words"></span>
     </div>
     
     <!-- Total & Metode & Diskon -->
@@ -4654,12 +4868,6 @@
                             <span class="text-[9px] font-bold text-slate-400 shrink-0">Kasir / POS</span>
                         </div>
 
-                        <!-- Tombol Pemindai QR Member, Produk, Meja & Voucher -->
-                        <button type="button" onclick="window.bukaModalScannerPOS()" class="w-full min-h-[44px] py-2.5 px-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-[0.98] text-white rounded-xl text-xs font-black shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 transition group cursor-pointer">
-                            <i class="fa-solid fa-qrcode text-base group-hover:scale-110 transition-transform"></i>
-                            <span>Scan QR (Member / Produk / Meja / Voucher)</span>
-                        </button>
-
                         <!-- Nomor Meja Terdeteksi di Kasir POS (Otomatis dari Scan QR Meja atau Ketik Manual) -->
                         <div id="pos-active-table-wrap" class="hidden p-2 bg-slate-900 text-white rounded-xl flex items-center justify-between gap-2 text-xs">
                             <div class="flex items-center gap-2 min-w-0">
@@ -4675,9 +4883,9 @@
                         <div id="pos-scanned-member-card" class="hidden p-2.5 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300 rounded-xl space-y-2"></div>
 
                         <div class="space-y-2.5">
-                            <div class="grid grid-cols-[minmax(0,1fr)_88px] gap-2">
-                                <input type="text" id="pos-nama" class="w-full min-h-[42px] bg-slate-50 border border-gray-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-slate-800 outline-none focus:border-blue-500" placeholder="Nama Pelanggan (Kosong = Hamba Allah)">
-                                <input type="text" id="pos-meja-input" oninput="window.setPosActiveTable(this.value, true)" class="w-full min-h-[42px] bg-slate-50 border border-gray-200 rounded-xl px-2.5 py-2 text-xs font-black text-center text-slate-800 outline-none focus:border-blue-500 uppercase" placeholder="No. Meja">
+                            <div id="pos-nama-meja-grid" class="flex items-center gap-2">
+                                <input type="text" id="pos-nama" class="flex-1 min-w-0 w-full min-h-[42px] bg-slate-50 border border-gray-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-slate-800 outline-none focus:border-blue-500" placeholder="Nama Pelanggan (Kosong = Hamba Allah)">
+                                <input type="text" id="pos-meja-input" oninput="window.setPosActiveTable(this.value, true)" class="w-[88px] shrink-0 min-h-[42px] bg-slate-50 border border-gray-200 rounded-xl px-2.5 py-2 text-xs font-black text-center text-slate-800 outline-none focus:border-blue-500 uppercase" placeholder="No. Meja">
                             </div>
                             
                             <div class="relative">
@@ -4709,13 +4917,10 @@
                                 <div id="pos-active-voucher-banner" class="hidden p-2 bg-emerald-50 border border-emerald-300 rounded-lg flex items-center justify-between gap-2 text-xs mt-1.5"></div>
                             </div>
 
-                            <!-- Quick Access Kasir: Cek Member & Katalog Hadiah -->
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                            <!-- Quick Access Kasir: Cek Points & Hadiah -->
+                            <div class="grid grid-cols-1 gap-2 pt-0.5">
                                 <button type="button" onclick="window.bukaModalKatalogLoyalty('check')" class="w-full min-h-[42px] py-2 px-2.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-xl text-[11px] font-black transition flex items-center justify-center gap-1.5 shadow-2xs active:scale-95 whitespace-nowrap">
                                     <i class="fa-solid fa-crown text-amber-600"></i> <span>Cek Points &amp; Hadiah</span>
-                                </button>
-                                <button type="button" onclick="if(typeof window.bukaPanelMemberPOS==='function'){window.bukaPanelMemberPOS();}else{var m=document.getElementById('modal-member-pos');if(m){m.classList.remove('hidden');m.classList.add('flex');}}" class="w-full min-h-[42px] py-2 px-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-[11px] font-black transition flex items-center justify-center gap-1.5 shadow-2xs border border-blue-100 active:scale-95 whitespace-nowrap">
-                                    <i class="fa-solid fa-users text-blue-600"></i> <span>Panel Member</span>
                                 </button>
                             </div>
                         </div>
@@ -4751,7 +4956,7 @@
                                 <p class="text-xs text-slate-500 font-medium">Keranjang masih kosong</p>
                             </div>
                         </div>
-                        
+
                         <!-- Total Tagihan -->
                         <div class="mt-3 bg-slate-900 text-white p-3.5 rounded-2xl shadow-sm space-y-1.5 tabular-nums">
                             <div id="pos-discount-summary" class="hidden pb-1.5 border-b border-slate-700/80 space-y-0.5 text-[11px]">
@@ -4769,6 +4974,15 @@
                                 <span id="pos-total-tagihan" class="text-lg sm:text-xl font-black text-amber-400">Rp 0</span>
                             </div>
                         </div>
+
+                        <!-- Catatan Keseluruhan Pesanan (Di Bawah Keranjang Pesanan) -->
+                        <div class="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+                            <label for="pos-catatan-pesanan" class="text-[10px] font-black uppercase text-slate-700 flex items-center gap-1.5">
+                                <i class="fa-regular fa-note-sticky text-emerald-600"></i>
+                                <span>Catatan Pesanan (Opsional)</span>
+                            </label>
+                            <textarea id="pos-catatan-pesanan" rows="2" placeholder="Tulis catatan pesanan di sini (mis: Es dipisah, less sugar, tanpa sedotan)..." class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-blue-500 resize-none transition"></textarea>
+                        </div>
                     </div>
                     
                     <!-- 4. Pembayaran & Hitung Cepat -->
@@ -4782,22 +4996,22 @@
                             <label class="text-xs font-bold text-slate-700 block mb-2">Metode Bayar &amp; Tipe</label>
                             <div class="grid grid-cols-3 gap-2">
                                 <label class="min-h-[44px] flex items-center justify-center gap-1.5 px-1.5 py-2 border border-slate-200 rounded-xl cursor-pointer hover:bg-blue-50 transition-all">
-                                    <input type="radio" name="pos_metode_bayar" value="Tunai" checked class="text-blue-600 shrink-0" onchange="toggleMetodeBayarPOS()">
+                                    <input type="radio" name="pos_metode_bayar" value="Tunai" checked class="text-blue-600 shrink-0" onchange="window.toggleMetodeBayarPOS()">
                                     <span class="text-[11px] sm:text-xs font-bold text-slate-700 whitespace-nowrap">💵 Tunai</span>
                                 </label>
                                 <label class="min-h-[44px] flex items-center justify-center gap-1.5 px-1.5 py-2 border border-slate-200 rounded-xl cursor-pointer hover:bg-blue-50 transition-all">
-                                    <input type="radio" name="pos_metode_bayar" value="QRIS" class="text-blue-600 shrink-0" onchange="toggleMetodeBayarPOS()">
+                                    <input type="radio" name="pos_metode_bayar" value="QRIS" class="text-blue-600 shrink-0" onchange="window.toggleMetodeBayarPOS()">
                                     <span class="text-[11px] sm:text-xs font-bold text-slate-700 whitespace-nowrap">📱 QRIS</span>
                                 </label>
                                 <label class="min-h-[44px] flex items-center justify-center gap-1.5 px-1.5 py-2 border border-slate-200 rounded-xl cursor-pointer hover:bg-amber-50 transition-all">
-                                    <input type="radio" name="pos_metode_bayar" value="PreOrder" class="text-amber-600 shrink-0" onchange="toggleMetodeBayarPOS()">
+                                    <input type="radio" name="pos_metode_bayar" value="PreOrder" class="text-amber-600 shrink-0" onchange="window.toggleMetodeBayarPOS()">
                                     <span class="text-[11px] sm:text-xs font-bold text-slate-700 whitespace-nowrap">📦 Pre-Order</span>
                                 </label>
                             </div>
                         </div>
 
                         <!-- Kontainer Pengaturan Pre-Order POS Kasir -->
-                        <div id="pos-preorder-container" class="hidden text-left p-3 bg-amber-50/90 rounded-xl border border-amber-300 mb-3 space-y-2.5">
+                        <div id="pos-preorder-container" class="hidden text-left p-3 bg-amber-50/90 rounded-xl border border-amber-300 mb-3 space-y-2.5 preorder-slide-in">
                             <div class="flex items-center gap-2 text-amber-900">
                                 <i class="fa-solid fa-clock-rotate-left text-amber-600 text-sm"></i>
                                 <span class="text-xs font-black uppercase">Jadwal Pengambilan Pre-Order</span>
@@ -4829,9 +5043,9 @@
                                 <input type="checkbox" id="pos-preorder-confirmed" class="w-4 h-4 rounded text-emerald-600 border-emerald-400 focus:ring-emerald-500 shrink-0">
                                 <span class="text-[11px] font-black text-emerald-900">Konfirmasi Pembayaran Pre-Order Sudah Diterima (Lunas 100%)</span>
                             </label>
-                            <div class="p-2 bg-rose-50 border border-rose-300 rounded-lg text-[10px] font-bold text-rose-800 flex items-start gap-1.5">
+                            <div class="p-2 bg-rose-50 border border-rose-300 rounded-lg text-[10px] font-bold text-rose-800 flex items-start gap-1.5 preorder-policy-slide preorder-delay-1">
                                 <i class="fa-solid fa-circle-exclamation text-rose-600 text-xs mt-0.5 shrink-0"></i>
-                                <span>Wajib bayar <b>LUNAS DI AWAL (100%)</b>, tidak menerima DP. Jika belum dicentang, pesanan ditandai <b>Menunggu Konfirmasi Pembayaran</b>.</span>
+                                <span>Wajib bayar <b>LUNAS DI AWAL (100%)</b> dan langsung tercatat pada hari pemesanan. Pembatalan paling lambat <b>H-1 di jam kerja toko</b> dengan opsi refund <b>Cash Toko</b> atau <b>Non-Tunai</b>.</span>
                             </div>
                         </div>
 
@@ -5028,18 +5242,14 @@
                         <p id="waste-stock-info" class="text-[11px] font-bold text-slate-500 mt-1 tabular-nums">Sisa stok saat ini: -</p>
                     </div>
 
-                    <!-- Jumlah Waste Cepat -->
+                    <!-- Jumlah / Berat Waste Manual -->
                     <div>
-                        <label class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">Jumlah Rusak / Terbuang *</label>
-                        <div class="flex items-center gap-2">
-                            <div class="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl p-1 flex-1">
-                                <button type="button" onclick="window.ubahWasteQty(-1)" class="w-9 h-9 rounded-lg bg-white border border-slate-200 text-slate-700 font-black hover:bg-slate-100 active:scale-95 transition">-</button>
-                                <input type="number" id="waste-qty-input" value="1" min="0.01" step="any" oninput="window.onWasteItemSelectChange()" class="flex-1 min-w-0 text-center bg-transparent font-black text-sm text-slate-900 outline-none tabular-nums">
-                                <button type="button" onclick="window.ubahWasteQty(1)" class="w-9 h-9 rounded-lg bg-white border border-slate-200 text-rose-600 font-black hover:bg-rose-50 active:scale-95 transition">+</button>
-                            </div>
-                            <button type="button" onclick="window.setWasteQtyValue(2)" class="min-h-[42px] px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs rounded-xl transition cursor-pointer tabular-nums">2</button>
-                            <button type="button" onclick="window.setWasteQtyValue(5)" class="min-h-[42px] px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs rounded-xl transition cursor-pointer tabular-nums">5</button>
+                        <label for="waste-qty-input" class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">Jumlah / Berat Rusak / Terbuang *</label>
+                        <div class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 focus-within:border-rose-500 focus-within:bg-white transition">
+                            <input type="number" id="waste-qty-input" value="1" min="0.01" step="any" inputmode="decimal" oninput="window.onWasteItemSelectChange()" placeholder="Ketik manual (cth: 2, 0.5, 250)" class="flex-1 min-w-0 min-h-[38px] bg-transparent font-black text-sm text-slate-900 outline-none tabular-nums">
+                            <span id="waste-qty-unit-badge" class="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 text-xs font-black uppercase shrink-0">Pcs</span>
                         </div>
+                        <p class="text-[10px] text-slate-400 font-semibold mt-1">Tulis angka manual sesuai satuan (pcs, gram, kg, ml, liter, dll &mdash; mendukung desimal).</p>
                     </div>
 
                     <!-- Alasan Waste -->
@@ -5727,7 +5937,7 @@
             <div class="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                 <span id="label-preorder-total" class="text-xs font-black text-slate-700">0 Pesanan Pre-Order</span>
                 <span class="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full">
-                    Jadwal Maks 7 Hari
+                    Batal Maks H-1 Jam Kerja
                 </span>
             </div>
 
