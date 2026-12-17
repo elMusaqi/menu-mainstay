@@ -220,10 +220,21 @@ window.closeModalLogin = window.tutupMenuAbsen = window.closeModalLogin || funct
             'mainstay_last_bt_printer',
             'mainstay_master_owner_jump'
         ]);
+        const tabSessionKeys = window.__MAINSTAY_TAB_SESSION_KEYS || {
+            mainstay_session_role: true,
+            mainstay_is_kasir_open: true,
+            mainstay_active_panel: true,
+            mainstay_session_staff: true
+        };
         const prefix = `__branch_${detectedBranch}`;
-        const origGet = Storage.prototype.getItem;
-        const origSet = Storage.prototype.setItem;
-        const origRemove = Storage.prototype.removeItem;
+        const rawStore = window.__MAINSTAY_RAW_STORAGE || {
+            getItem: Storage.prototype.getItem,
+            setItem: Storage.prototype.setItem,
+            removeItem: Storage.prototype.removeItem
+        };
+        const origGet = rawStore.getItem;
+        const origSet = rawStore.setItem;
+        const origRemove = rawStore.removeItem;
 
         const scopeKey = (k) => {
             const keyStr = String(k || '');
@@ -232,22 +243,34 @@ window.closeModalLogin = window.tutupMenuAbsen = window.closeModalLogin || funct
         };
 
         Storage.prototype.getItem = function(key) {
+            const keyStr = String(key || '');
             if (this === window.localStorage) {
-                return origGet.call(this, scopeKey(key));
+                if (tabSessionKeys[keyStr]) {
+                    return origGet.call(window.sessionStorage, `${keyStr}${prefix}`);
+                }
+                return origGet.call(this, scopeKey(keyStr));
             }
-            return origGet.call(this, key);
+            return origGet.call(this, keyStr);
         };
         Storage.prototype.setItem = function(key, val) {
+            const keyStr = String(key || '');
             if (this === window.localStorage) {
-                return origSet.call(this, scopeKey(key), val);
+                if (tabSessionKeys[keyStr]) {
+                    return origSet.call(window.sessionStorage, `${keyStr}${prefix}`, val);
+                }
+                return origSet.call(this, scopeKey(keyStr), val);
             }
-            return origSet.call(this, key, val);
+            return origSet.call(this, keyStr, val);
         };
         Storage.prototype.removeItem = function(key) {
+            const keyStr = String(key || '');
             if (this === window.localStorage) {
-                return origRemove.call(this, scopeKey(key));
+                if (tabSessionKeys[keyStr]) {
+                    return origRemove.call(window.sessionStorage, `${keyStr}${prefix}`);
+                }
+                return origRemove.call(this, scopeKey(keyStr));
             }
-            return origRemove.call(this, key);
+            return origRemove.call(this, keyStr);
         };
     }
 })();
@@ -25800,6 +25823,9 @@ window.applyStoreSettingsToUI = (settings) => {
     if (typeof window.applyOjolMarkupToPosUI === 'function') {
         window.applyOjolMarkupToPosUI();
     }
+    if (Array.isArray(effective?.owner_panel_order) && typeof window.applyOwnerPanelOrder === 'function') {
+        window.applyOwnerPanelOrder(effective.owner_panel_order);
+    }
 
     // 1. Logo Toko
     const logoUrl = settings.store_logo;
@@ -34085,6 +34111,12 @@ const initApp = () => {
         if (typeof window.applyOjolMarkupToPosUI === 'function') {
             window.applyOjolMarkupToPosUI();
         }
+        if (typeof window.initPosAudioFeedback === 'function') {
+            window.initPosAudioFeedback();
+        }
+        if (typeof window.initOwnerPanelGridReorder === 'function') {
+            window.initOwnerPanelGridReorder();
+        }
         if (typeof window.trackAppUsageVisit === 'function') {
             setTimeout(() => window.trackAppUsageVisit(localStorage.getItem('mainstay_session_role') || 'customer'), 1000);
         }
@@ -38943,13 +38975,18 @@ window.bukaStruk = async (orderKey) => {
     }
 
     if (modalStruk) {
-        modalStruk.classList.remove('hidden');
+        modalStruk.classList.remove('hidden', 'struk-modal-open');
+        void modalStruk.offsetWidth;
+        modalStruk.classList.add('struk-modal-open');
         const scrollWrap = modalStruk.querySelector('.overflow-y-auto');
         if (scrollWrap) scrollWrap.scrollTop = 0;
     }
     if (loadingState) loadingState.classList.remove('hidden');
     if (errorState) errorState.classList.add('hidden');
-    if (kertasStruk) kertasStruk.classList.add('hidden');
+    if (kertasStruk) {
+        kertasStruk.classList.add('hidden');
+        kertasStruk.classList.remove('struk-paper-enter');
+    }
     setStrukActionButtonsDisabled(true);
 
     // Beri jeda render singkat agar indikator loading tampil responsif sebelum format & verifikasi data
@@ -39208,11 +39245,18 @@ window.bukaStruk = async (orderKey) => {
     // 5. Sembunyikan loading & tampilkan kertas struk yang sudah terformat
     if (loadingState) loadingState.classList.add('hidden');
     if (errorState) errorState.classList.add('hidden');
-    if (kertasStruk) kertasStruk.classList.remove('hidden');
+    if (kertasStruk) {
+        kertasStruk.classList.remove('hidden', 'struk-paper-enter');
+        void kertasStruk.offsetWidth;
+        kertasStruk.classList.add('struk-paper-enter');
+    }
     setStrukActionButtonsDisabled(false);
 
     if (modalStruk) {
         modalStruk.classList.remove('hidden');
+        if (!modalStruk.classList.contains('struk-modal-open')) {
+            modalStruk.classList.add('struk-modal-open');
+        }
         const scrollWrap = modalStruk.querySelector('.overflow-y-auto');
         if (scrollWrap) scrollWrap.scrollTop = 0;
     }
@@ -39238,14 +39282,19 @@ window.bukaStruk = async (orderKey) => {
 window.tutupStruk = () => {
     window._strukLoadSeq++;
     const modalStruk = document.getElementById('modal-struk');
-    if (modalStruk) modalStruk.classList.add('hidden');
+    if (modalStruk) {
+        modalStruk.classList.add('hidden');
+        modalStruk.classList.remove('struk-modal-open');
+    }
 
     const loadingState = document.getElementById('struk-loading-state');
     const errorState = document.getElementById('struk-error-state');
     const kertasStruk = document.getElementById('kertas-struk');
     if (loadingState) loadingState.classList.add('hidden');
     if (errorState) errorState.classList.add('hidden');
-    if (kertasStruk) kertasStruk.classList.remove('hidden');
+    if (kertasStruk) {
+        kertasStruk.classList.remove('hidden', 'struk-paper-enter');
+    }
 
     const wadahManual = document.getElementById('wadah-wa-manual');
     if (wadahManual) {
@@ -46370,6 +46419,309 @@ window.playScannerBeep = (type = 'success') => {
     } catch (e) {
         // Audio context muted / autoplay policy
     }
+};
+
+// Umpan Balik Audio Halus Saat Tombol POS Kasir Diklik
+window.playPosClickSound = (tone = 'tap') => {
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!window._posFeedbackAudioCtx || window._posFeedbackAudioCtx.state === 'closed') {
+            window._posFeedbackAudioCtx = new AudioCtx();
+        }
+        const ctx = window._posFeedbackAudioCtx;
+        if (ctx.state === 'suspended') {
+            ctx.resume().catch(() => {});
+        }
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        if (tone === 'confirm') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(720, now);
+            osc.frequency.exponentialRampToValueAtTime(980, now + 0.045);
+            gain.gain.setValueAtTime(0.055, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+            osc.start(now);
+            osc.stop(now + 0.06);
+        } else if (tone === 'clear') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(340, now);
+            osc.frequency.exponentialRampToValueAtTime(210, now + 0.035);
+            gain.gain.setValueAtTime(0.045, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+            osc.start(now);
+            osc.stop(now + 0.05);
+        } else {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(660, now);
+            osc.frequency.exponentialRampToValueAtTime(460, now + 0.025);
+            gain.gain.setValueAtTime(0.04, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+            osc.start(now);
+            osc.stop(now + 0.035);
+        }
+    } catch (e) {}
+};
+
+window.initPosAudioFeedback = () => {
+    if (window._posAudioFeedbackInitialized) return;
+    window._posAudioFeedbackInitialized = true;
+    let lastSoundTs = 0;
+
+    document.addEventListener('pointerdown', (e) => {
+        if (!e || e.isTrusted === false) return;
+        if (typeof e.button === 'number' && e.button !== 0 && e.pointerType === 'mouse') return;
+
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+
+        const posContainer = target.closest('#panel-kasir-manual, #view-kasir, #modal-varian-pos, #modal-kasir-waste, #modal-struk, #modal-struk-dapur');
+        if (!posContainer) return;
+
+        const isKasirContext = posContainer.id === 'panel-kasir-manual'
+            || posContainer.id === 'view-kasir'
+            || posContainer.id === 'modal-varian-pos'
+            || posContainer.id === 'modal-kasir-waste'
+            || (typeof currentRole !== 'undefined' && currentRole === 'kasir')
+            || localStorage.getItem('mainstay_is_kasir_open') === 'true';
+        if (!isKasirContext) return;
+
+        const actionable = target.closest('button, [role="button"], label, .pos-menu-card');
+        if (!actionable || actionable.disabled || actionable.getAttribute('aria-disabled') === 'true') return;
+
+        const nowMs = Date.now();
+        if (nowMs - lastSoundTs < 35) return;
+        lastSoundTs = nowMs;
+
+        const onclickStr = String(actionable.getAttribute('onclick') || '').toLowerCase();
+        const txt = String(actionable.innerText || actionable.title || '').toLowerCase();
+        const cls = String(actionable.className || '');
+
+        let tone = 'tap';
+        if (/prosesorderanpos|konfirmasitambahvarian|simpanwaste|cetak|kirimstruk/.test(onclickStr) || actionable.id === 'btn-konfirmasi-varian' || txt.includes('uang pas') || txt.includes('proses orderan')) {
+            tone = 'confirm';
+        } else if (/kosongkan|tutup|batal|hapus/.test(onclickStr) || /kosongkan|hapus|batal|tutup/.test(txt) || /bg-red-|text-rose-|bg-rose-/.test(cls)) {
+            tone = 'clear';
+        }
+
+        window.playPosClickSound(tone);
+    }, { passive: true });
+};
+
+// Reorder Panel Master Owner dengan Tekan & Tahan (Long-Press Drag & Drop)
+window.DEFAULT_OWNER_PANEL_ORDER = [
+    'panel-menu', 'panel-hrd', 'panel-inventory', 'panel-laporan',
+    'panel-promo', 'panel-settings', 'panel-member', 'panel-database',
+    'panel-log-absen', 'panel-analitik', 'panel-qr-meja', 'panel-aktivitas'
+];
+
+window.applyOwnerPanelOrder = (orderArr) => {
+    const grid = document.getElementById('owner-master-panels-grid');
+    if (!grid) return;
+
+    let order = Array.isArray(orderArr) ? orderArr.filter(Boolean) : null;
+    if (!order || order.length === 0) {
+        try {
+            const raw = localStorage.getItem('mainstay_owner_panel_order_v1');
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed) && parsed.length > 0) order = parsed;
+            }
+        } catch (e) {}
+    }
+
+    const tiles = Array.from(grid.querySelectorAll('[data-owner-tile-id]'));
+    if (tiles.length === 0) return;
+
+    if (order && order.length > 0) {
+        const tileMap = new Map(tiles.map(t => [t.getAttribute('data-owner-tile-id'), t]));
+        order.forEach(id => {
+            const el = tileMap.get(id);
+            if (el) {
+                grid.appendChild(el);
+                tileMap.delete(id);
+            }
+        });
+        tileMap.forEach(el => grid.appendChild(el));
+    }
+
+    const currentIds = Array.from(grid.querySelectorAll('[data-owner-tile-id]')).map(el => el.getAttribute('data-owner-tile-id'));
+    const isCustom = JSON.stringify(currentIds) !== JSON.stringify(window.DEFAULT_OWNER_PANEL_ORDER);
+    const resetBtn = document.getElementById('btn-reset-owner-panel-order');
+    if (resetBtn) resetBtn.classList.toggle('hidden', !isCustom);
+};
+
+window.saveOwnerPanelOrder = async (orderArr) => {
+    const cleanOrder = Array.isArray(orderArr) ? orderArr.filter(Boolean) : [];
+    if (cleanOrder.length === 0) return;
+    try {
+        localStorage.setItem('mainstay_owner_panel_order_v1', JSON.stringify(cleanOrder));
+    } catch (e) {}
+    const resetBtn = document.getElementById('btn-reset-owner-panel-order');
+    const isCustom = JSON.stringify(cleanOrder) !== JSON.stringify(window.DEFAULT_OWNER_PANEL_ORDER);
+    if (resetBtn) resetBtn.classList.toggle('hidden', !isCustom);
+
+    try {
+        await update(ref(db, 'store_settings'), { owner_panel_order: cleanOrder });
+    } catch (err) {
+        console.warn('Sync owner_panel_order notice:', err);
+    }
+};
+
+window.resetOwnerPanelOrder = async () => {
+    try {
+        localStorage.removeItem('mainstay_owner_panel_order_v1');
+    } catch (e) {}
+    window.applyOwnerPanelOrder(window.DEFAULT_OWNER_PANEL_ORDER);
+    await window.saveOwnerPanelOrder(window.DEFAULT_OWNER_PANEL_ORDER);
+    if (typeof window.tampilkanNotifikasi === 'function') {
+        window.tampilkanNotifikasi('Urutan panel Master Owner dikembalikan ke default.', 'info');
+    }
+};
+
+window.initOwnerPanelGridReorder = () => {
+    const grid = document.getElementById('owner-master-panels-grid');
+    if (!grid || grid.dataset.reorderInitialized === '1') return;
+    grid.dataset.reorderInitialized = '1';
+
+    const cachedOrder = window.storeSettings?.owner_panel_order;
+    window.applyOwnerPanelOrder(Array.isArray(cachedOrder) ? cachedOrder : null);
+
+    let holdTimer = null;
+    let activeDrag = null;
+    let suppressNextClickUntil = 0;
+
+    const cleanupDrag = (commit) => {
+        if (holdTimer) {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+        }
+        if (!activeDrag) return;
+        const { tile, ghost, initialOrder } = activeDrag;
+        tile.classList.remove('owner-tile-placeholder');
+        grid.classList.remove('owner-grid-reordering');
+        if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+        activeDrag = null;
+
+        if (commit) {
+            suppressNextClickUntil = Date.now() + 450;
+            const newOrder = Array.from(grid.querySelectorAll('[data-owner-tile-id]')).map(el => el.getAttribute('data-owner-tile-id'));
+            if (JSON.stringify(newOrder) !== JSON.stringify(initialOrder)) {
+                window.saveOwnerPanelOrder(newOrder);
+                if (typeof window.tampilkanNotifikasi === 'function') {
+                    window.tampilkanNotifikasi('Tata letak panel Master Owner disimpan.', 'success', 2000);
+                }
+            }
+        }
+    };
+
+    const startDragging = (tile, clientX, clientY) => {
+        const rect = tile.getBoundingClientRect();
+        const ghost = tile.cloneNode(true);
+        ghost.removeAttribute('id');
+        ghost.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+        ghost.classList.add('owner-tile-drag-ghost');
+        ghost.style.width = `${rect.width}px`;
+        ghost.style.height = `${rect.height}px`;
+        ghost.style.left = `${rect.left}px`;
+        ghost.style.top = `${rect.top}px`;
+        document.body.appendChild(ghost);
+
+        const initialOrder = Array.from(grid.querySelectorAll('[data-owner-tile-id]')).map(el => el.getAttribute('data-owner-tile-id'));
+        tile.classList.add('owner-tile-placeholder');
+        grid.classList.add('owner-grid-reordering');
+        if (navigator.vibrate) {
+            try { navigator.vibrate(20); } catch (e) {}
+        }
+        if (typeof window.playPosClickSound === 'function') {
+            window.playPosClickSound('tap');
+        }
+
+        activeDrag = {
+            tile,
+            ghost,
+            offsetX: clientX - rect.left,
+            offsetY: clientY - rect.top,
+            initialOrder
+        };
+    };
+
+    grid.addEventListener('click', (e) => {
+        if (Date.now() < suppressNextClickUntil) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    }, true);
+
+    grid.addEventListener('contextmenu', (e) => {
+        if (e.target && e.target.closest && e.target.closest('[data-owner-tile-id]')) {
+            e.preventDefault();
+        }
+    });
+
+    grid.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        const tile = e.target && e.target.closest ? e.target.closest('[data-owner-tile-id]') : null;
+        if (!tile) return;
+
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const pointerId = e.pointerId;
+
+        if (holdTimer) clearTimeout(holdTimer);
+        holdTimer = setTimeout(() => {
+            holdTimer = null;
+            startDragging(tile, startX, startY);
+            try { tile.setPointerCapture(pointerId); } catch (err) {}
+        }, 380);
+
+        const onMove = (ev) => {
+            if (activeDrag) {
+                ev.preventDefault();
+                activeDrag.ghost.style.left = `${ev.clientX - activeDrag.offsetX}px`;
+                activeDrag.ghost.style.top = `${ev.clientY - activeDrag.offsetY}px`;
+
+                const hovered = document.elementsFromPoint(ev.clientX, ev.clientY)
+                    .map(el => (el && el.closest) ? el.closest('[data-owner-tile-id]') : null)
+                    .find(el => el && el !== activeDrag.tile && el.parentElement === grid);
+
+                if (hovered) {
+                    const children = Array.from(grid.children);
+                    const dragIdx = children.indexOf(activeDrag.tile);
+                    const targetIdx = children.indexOf(hovered);
+                    if (dragIdx !== -1 && targetIdx !== -1 && dragIdx !== targetIdx) {
+                        if (dragIdx < targetIdx) {
+                            grid.insertBefore(activeDrag.tile, hovered.nextSibling);
+                        } else {
+                            grid.insertBefore(activeDrag.tile, hovered);
+                        }
+                    }
+                }
+            } else if (holdTimer) {
+                const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+                if (dist > 10) {
+                    clearTimeout(holdTimer);
+                    holdTimer = null;
+                }
+            }
+        };
+
+        const onUpOrCancel = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUpOrCancel);
+            window.removeEventListener('pointercancel', onUpOrCancel);
+            try { tile.releasePointerCapture(pointerId); } catch (err) {}
+            cleanupDrag(Boolean(activeDrag));
+        };
+
+        window.addEventListener('pointermove', onMove, { passive: false });
+        window.addEventListener('pointerup', onUpOrCancel);
+        window.addEventListener('pointercancel', onUpOrCancel);
+    });
 };
 
 // ==========================================

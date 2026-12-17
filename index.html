@@ -388,6 +388,83 @@
         window.setCarouselSlide((window.currentCarouselSlide || 0) - 1);
     };
 
+    // ISOLASI SESI LOGIN PER-TAB (Klik Link Selalu ke Self-Order Utama, Refresh Tab Tetap di Sesi Aktif)
+    (function() {
+        try {
+            var TAB_SESSION_KEYS = {
+                'mainstay_session_role': true,
+                'mainstay_is_kasir_open': true,
+                'mainstay_active_panel': true,
+                'mainstay_session_staff': true
+            };
+            window.__MAINSTAY_TAB_SESSION_KEYS = TAB_SESSION_KEYS;
+
+            var params = new URLSearchParams(window.location.search || '');
+            var rawBranch = String(params.get('cabang') || params.get('branch') || '').trim().toLowerCase()
+                .replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+            var branchSlug = (!rawBranch || rawBranch === 'pusat' || rawBranch === 'main' || rawBranch === 'root' || rawBranch === 'default') ? 'pusat' : rawBranch;
+            var branchSuffix = branchSlug === 'pusat' ? '' : ('__branch_' + branchSlug);
+
+            var origGet = Storage.prototype.getItem;
+            var origSet = Storage.prototype.setItem;
+            var origRemove = Storage.prototype.removeItem;
+            window.__MAINSTAY_RAW_STORAGE = { getItem: origGet, setItem: origSet, removeItem: origRemove };
+
+            // Bersihkan sisa role login dari localStorage agar membuka link selalu menuju Self-Order utama
+            Object.keys(TAB_SESSION_KEYS).forEach(function(k) {
+                try { origRemove.call(window.localStorage, k); } catch(e) {}
+                if (branchSuffix) {
+                    try { origRemove.call(window.localStorage, k + branchSuffix); } catch(e) {}
+                }
+            });
+
+            var hasCustomerLinkParam = Boolean(
+                params.get('meja') || params.get('table') || params.get('m') ||
+                params.get('voucher') || params.get('v') || params.get('promo') ||
+                params.get('customer') || params.get('selforder')
+            );
+            var isMasterJump = origGet.call(window.localStorage, 'mainstay_master_owner_jump') === '1';
+            var navEntry = (window.performance && performance.getEntriesByType) ? performance.getEntriesByType('navigation')[0] : null;
+            var navType = navEntry ? navEntry.type : '';
+            var isFreshNavigate = (navType === 'navigate') && !isMasterJump;
+
+            if (isMasterJump) {
+                origSet.call(window.sessionStorage, 'mainstay_session_role' + branchSuffix, 'owner');
+            } else if (hasCustomerLinkParam || isFreshNavigate) {
+                Object.keys(TAB_SESSION_KEYS).forEach(function(k) {
+                    try { origRemove.call(window.sessionStorage, k + branchSuffix); } catch(e) {}
+                });
+            }
+
+            var scopeTabKey = function(k) {
+                var keyStr = String(k || '');
+                return branchSuffix && !keyStr.endsWith(branchSuffix) ? (keyStr + branchSuffix) : keyStr;
+            };
+
+            Storage.prototype.getItem = function(key) {
+                var keyStr = String(key || '');
+                if (this === window.localStorage && TAB_SESSION_KEYS[keyStr]) {
+                    return origGet.call(window.sessionStorage, scopeTabKey(keyStr));
+                }
+                return origGet.call(this, keyStr);
+            };
+            Storage.prototype.setItem = function(key, val) {
+                var keyStr = String(key || '');
+                if (this === window.localStorage && TAB_SESSION_KEYS[keyStr]) {
+                    return origSet.call(window.sessionStorage, scopeTabKey(keyStr), val);
+                }
+                return origSet.call(this, keyStr, val);
+            };
+            Storage.prototype.removeItem = function(key) {
+                var keyStr = String(key || '');
+                if (this === window.localStorage && TAB_SESSION_KEYS[keyStr]) {
+                    return origRemove.call(window.sessionStorage, scopeTabKey(keyStr));
+                }
+                return origRemove.call(this, keyStr);
+            };
+        } catch(e) {}
+    })();
+
     // EARLY ANTI-REFRESH ROLE RETENTION SCRIPT
     (function() {
         try {
@@ -551,6 +628,62 @@
     };
     var bukaPanelKasirManual = window.bukaPanelKasirManual;
     var tutupPanelKasirManual = window.tutupPanelKasirManual;
+
+    // EARLY LOGOUT BOOTSTRAP (Mencegah ReferenceError saat tombol keluar diklik lebih awal)
+    window.tutupPopupLogout = window.tutupPopupLogout || function() {
+        var modal = document.getElementById('popup-logout-custom');
+        if (modal) {
+            modal.classList.add('opacity-0');
+            var card = modal.querySelector('div');
+            if (card) card.classList.add('scale-95');
+            setTimeout(function() { modal.remove(); }, 300);
+        }
+    };
+    window.eksekusiLogout = window.eksekusiLogout || function() {
+        document.documentElement.classList.remove('app-role-kasir', 'app-pos-open', 'app-role-owner');
+        try {
+            localStorage.removeItem('mainstay_session_role');
+            localStorage.removeItem('mainstay_session_staff');
+            localStorage.removeItem('mainstay_staff_name');
+            localStorage.removeItem('mainstay_is_kasir_open');
+            localStorage.removeItem('mainstay_active_panel');
+            localStorage.removeItem('mainstay_master_owner_jump');
+        } catch(e) {}
+        window._isExplicitRoleSwitch = true;
+        window.location.reload();
+    };
+    window.tampilkanPopupLogout = window.tampilkanPopupLogout || function() {
+        var popupLama = document.getElementById('popup-logout-custom');
+        if (popupLama) popupLama.remove();
+        var modal = document.createElement('div');
+        modal.id = 'popup-logout-custom';
+        modal.className = 'fixed inset-0 z-[999999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-5 opacity-0 transition-opacity duration-300';
+        modal.innerHTML =
+            '<div class="bg-white w-full max-w-sm rounded-3xl p-6 flex flex-col items-center text-center shadow-2xl transform scale-95 transition-transform duration-300">' +
+                '<div class="w-16 h-16 shrink-0 bg-red-50 text-red-500 rounded-full flex items-center justify-center text-3xl mb-4 shadow-inner border border-red-100">' +
+                    '<i class="fa-solid fa-arrow-right-from-bracket"></i>' +
+                '</div>' +
+                '<h2 class="text-xl font-black text-slate-800 mb-1">Keluar Sistem?</h2>' +
+                '<p class="text-xs text-slate-500 font-medium mb-6 px-2 leading-relaxed">Sesi Anda akan diakhiri. Pastikan semua pekerjaan dan transaksi kasir sudah terselesaikan.</p>' +
+                '<div class="flex gap-3 w-full">' +
+                    '<button type="button" onclick="window.tutupPopupLogout()" class="flex-1 bg-slate-100 text-slate-700 font-bold py-3 rounded-xl hover:bg-slate-200 transition active:scale-95 text-xs">Batal</button>' +
+                    '<button type="button" onclick="window.eksekusiLogout()" class="flex-1 bg-red-500 text-white font-bold py-3 rounded-xl hover:bg-red-600 transition shadow-md active:scale-95 text-xs flex justify-center items-center gap-2"><i class="fa-solid fa-power-off"></i> Ya, Keluar</button>' +
+                '</div>' +
+            '</div>';
+        document.body.appendChild(modal);
+        setTimeout(function() {
+            modal.classList.remove('opacity-0');
+            var card = modal.querySelector('div');
+            if (card) card.classList.remove('scale-95');
+        }, 10);
+    };
+    window.prosesLogout = window.prosesLogout || function(role) {
+        window.tampilkanPopupLogout(role);
+    };
+    var prosesLogout = window.prosesLogout;
+    var tampilkanPopupLogout = window.tampilkanPopupLogout;
+    var tutupPopupLogout = window.tutupPopupLogout;
+    var eksekusiLogout = window.eksekusiLogout;
 
     // EARLY POS PEMBAYARAN & PRE-ORDER BOOTSTRAP (Mencegah ReferenceError sebelum modul app.js selesai dimuat)
     window.toggleSubPayPosPreorder = window.toggleSubPayPosPreorder || function() {
@@ -745,6 +878,63 @@
         }
         .tier-stepper-btn.tier-btn-active .tier-btn-icon {
             animation: tierIconWiggle 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        /* Animasi Halus Modal Struk Digital (Fade + Slide-Up) */
+        @keyframes strukBackdropFadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        @keyframes strukDialogSlideUp {
+            0% {
+                opacity: 0;
+                transform: translate3d(0, 28px, 0) scale(0.97);
+            }
+            100% {
+                opacity: 1;
+                transform: translate3d(0, 0, 0) scale(1);
+            }
+        }
+        @keyframes strukPaperReveal {
+            0% {
+                opacity: 0;
+                transform: translate3d(0, 12px, 0);
+            }
+            100% {
+                opacity: 1;
+                transform: translate3d(0, 0, 0);
+            }
+        }
+        #modal-struk.struk-modal-open {
+            animation: strukBackdropFadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        #modal-struk.struk-modal-open #modal-struk-dialog {
+            animation: strukDialogSlideUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+            will-change: transform, opacity;
+        }
+        #kertas-struk.struk-paper-enter {
+            animation: strukPaperReveal 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        /* Long-Press Drag & Reorder Panel Master Owner */
+        #owner-master-panels-grid .owner-panel-tile {
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+            transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+        }
+        #owner-master-panels-grid.owner-grid-reordering {
+            touch-action: none;
+        }
+        #owner-master-panels-grid .owner-panel-tile.owner-tile-placeholder {
+            opacity: 0.28;
+            transform: scale(0.94);
+        }
+        .owner-tile-drag-ghost {
+            position: fixed;
+            z-index: 9999;
+            pointer-events: none;
+            transform: scale(1.1);
+            filter: drop-shadow(0 14px 24px rgba(15, 23, 42, 0.24));
+            transition: transform 0.12s ease;
         }
     </style>
     <!-- FontAwesome (Lokal Instan) & Non-blocking Google Font -->
@@ -3097,7 +3287,7 @@
                         </button>
                         
                         <!-- 3. Tombol Logout -->
-                        <button onclick="prosesLogout('kasir')" class="bg-red-500/20 hover:bg-red-500/30 text-red-300 w-10 h-10 shrink-0 rounded-xl flex items-center justify-center transition active:scale-95 border border-red-400/20" title="Keluar">
+                        <button onclick="window.prosesLogout('kasir')" class="bg-red-500/20 hover:bg-red-500/30 text-red-300 w-10 h-10 shrink-0 rounded-xl flex items-center justify-center transition active:scale-95 border border-red-400/20" title="Keluar">
                             <i class="fa-solid fa-right-from-bracket text-sm"></i>
                         </button>
                     </div>
@@ -3237,7 +3427,7 @@
         </button>
 
         <!-- Tombol Logout Asli Owner -->
-        <button onclick="prosesLogout('owner')" class="w-10 h-10 shrink-0 bg-red-500/10 text-red-400 rounded-xl flex items-center justify-center border border-red-500/20 hover:bg-red-500 hover:text-white transition">
+        <button onclick="window.prosesLogout('owner')" class="w-10 h-10 shrink-0 bg-red-500/10 text-red-400 rounded-xl flex items-center justify-center border border-red-500/20 hover:bg-red-500 hover:text-white transition">
             <i class="fa-solid fa-right-from-bracket"></i>
         </button>
     </div>
@@ -3274,23 +3464,29 @@
 
             <!-- 12 Master Panel Grid -->
             <div class="px-5">
-                <h3 class="text-xs font-black text-gray-900 mb-4 uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-layer-group text-amber-500"></i> Menu Manajemen Utama</h3>
-                <div class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-6 lg:grid-cols-6 gap-3 sm:gap-4">
+                <div class="flex items-center justify-between gap-2 mb-4 flex-wrap">
+                    <h3 class="text-xs font-black text-gray-900 uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-layer-group text-amber-500"></i> Menu Manajemen Utama</h3>
+                    <div class="flex items-center gap-2">
+                        <span class="text-[10px] font-semibold text-slate-400">Tekan &amp; tahan panel untuk geser tata letak</span>
+                        <button type="button" id="btn-reset-owner-panel-order" onclick="window.resetOwnerPanelOrder && window.resetOwnerPanelOrder()" class="hidden text-[10px] font-bold text-amber-700 hover:text-amber-900 underline cursor-pointer">Reset</button>
+                    </div>
+                </div>
+                <div id="owner-master-panels-grid" class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-6 lg:grid-cols-6 gap-3 sm:gap-4 select-none">
                     
                     <!-- Panel 1: Menu & Katalog -->
-                    <button onclick="openPanel('panel-menu')" class="flex flex-col items-center gap-2 group">
+                    <button type="button" data-owner-tile-id="panel-menu" onclick="openPanel('panel-menu')" class="owner-panel-tile flex flex-col items-center gap-2 group">
                         <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-xl text-blue-500 group-hover:bg-blue-50 group-hover:border-blue-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300"><i class="fa-solid fa-burger"></i></div>
                         <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">Katalog<br>Menu</span>
                     </button>
                     
                     <!-- Panel 2: HRD & Profil -->
-                    <button onclick="openPanel('panel-hrd')" class="flex flex-col items-center gap-2 group">
+                    <button type="button" data-owner-tile-id="panel-hrd" onclick="openPanel('panel-hrd')" class="owner-panel-tile flex flex-col items-center gap-2 group">
                         <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-xl text-purple-500 group-hover:bg-purple-50 group-hover:border-purple-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300"><i class="fa-solid fa-users-gear"></i></div>
                         <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">HRD &<br>Profil</span>
                     </button>
                     
                     <!-- Panel 3: Inventory / Gudang -->
-                    <button onclick="openPanel('panel-inventory')" class="flex flex-col items-center gap-2 group relative">
+                    <button type="button" data-owner-tile-id="panel-inventory" onclick="openPanel('panel-inventory')" class="owner-panel-tile flex flex-col items-center gap-2 group relative">
                         <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-xl text-orange-500 group-hover:bg-orange-50 group-hover:border-orange-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300 relative">
                             <i class="fa-solid fa-boxes-stacked"></i>
                             <span id="badge-notif-inventory" class="hidden absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[9px] font-black min-w-5 h-5 px-1 rounded-full items-center justify-center border-2 border-white animate-pulse shadow-sm">0</span>
@@ -3299,31 +3495,31 @@
                     </button>
                     
                     <!-- Panel 4: Keuangan & Laporan (Panel Terpadu 1 Pintu) -->
-                    <button onclick="openPanel('panel-laporan')" class="flex flex-col items-center gap-2 group">
-                        <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-emerald-200 flex items-center justify-center text-xl text-emerald-600 group-hover:bg-emerald-50 group-hover:border-emerald-300 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300"><i class="fa-solid fa-chart-line"></i></div>
-                        <span class="text-[9px] font-black text-emerald-700 text-center leading-tight">Keuangan &amp;<br>Laporan</span>
+                    <button type="button" data-owner-tile-id="panel-laporan" onclick="openPanel('panel-laporan')" class="owner-panel-tile flex flex-col items-center gap-2 group">
+                        <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-xl text-emerald-600 group-hover:bg-emerald-50 group-hover:border-emerald-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300"><i class="fa-solid fa-chart-line"></i></div>
+                        <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">Keuangan &amp;<br>Laporan</span>
                     </button>
 
                     <!-- Panel 5: Promo & Voucher -->
-                    <button onclick="openPanel('panel-promo')" class="flex flex-col items-center gap-2 group">
+                    <button type="button" data-owner-tile-id="panel-promo" onclick="openPanel('panel-promo')" class="owner-panel-tile flex flex-col items-center gap-2 group">
                         <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-xl text-pink-500 group-hover:bg-pink-50 group-hover:border-pink-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300"><i class="fa-solid fa-ticket"></i></div>
                         <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">Promo &<br>Voucher</span>
                     </button>
                     
                     <!-- Panel 6: Pengaturan Toko -->
-                    <button onclick="openPanel('panel-settings')" class="flex flex-col items-center gap-2 group">
+                    <button type="button" data-owner-tile-id="panel-settings" onclick="openPanel('panel-settings')" class="owner-panel-tile flex flex-col items-center gap-2 group">
                         <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-xl text-slate-700 group-hover:bg-slate-100 group-hover:border-slate-300 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300"><i class="fa-solid fa-store"></i></div>
                         <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">Setting<br>Toko</span>
                     </button>
                     
                     <!-- Panel 7: Member & Points -->
-                    <button id="btn-owner-panel-member" onclick="window.bukaPanelMember ? window.bukaPanelMember() : (window.renderPanelMember ? window.renderPanelMember() : window.openPanel('panel-member'))" class="flex flex-col items-center gap-2 group">
+                    <button type="button" data-owner-tile-id="panel-member" id="btn-owner-panel-member" onclick="window.bukaPanelMember ? window.bukaPanelMember() : (window.renderPanelMember ? window.renderPanelMember() : window.openPanel('panel-member'))" class="owner-panel-tile flex flex-col items-center gap-2 group">
                         <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-xl text-amber-500 group-hover:bg-amber-50 group-hover:border-amber-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300"><i class="fa-solid fa-crown"></i></div>
                         <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">Member &<br>Points</span>
                     </button>
                     
                     <!-- Panel 8: Database & Backup -->
-                    <button onclick="openPanel('panel-database')" class="flex flex-col items-center gap-2 group relative">
+                    <button type="button" data-owner-tile-id="panel-database" onclick="openPanel('panel-database')" class="owner-panel-tile flex flex-col items-center gap-2 group relative">
                         <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-xl text-cyan-500 group-hover:bg-cyan-50 group-hover:border-cyan-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300 relative">
                             <i class="fa-solid fa-database"></i>
                             <span id="badge-notif-backup" class="hidden absolute -top-1.5 -right-1.5 bg-rose-600 text-white text-[9px] font-black min-w-5 h-5 px-1 rounded-full items-center justify-center border-2 border-white animate-pulse shadow-sm">!</span>
@@ -3332,15 +3528,15 @@
                     </button>
 
                     <!-- Panel 9: Log Absensi -->
-                    <button onclick="window.lihatLogAbsensi()" class="flex flex-col items-center gap-2 group">
-                        <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-blue-500 text-xl group-hover:bg-blue-50 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300">
+                    <button type="button" data-owner-tile-id="panel-log-absen" onclick="window.lihatLogAbsensi()" class="owner-panel-tile flex flex-col items-center gap-2 group">
+                        <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-blue-500 text-xl group-hover:bg-blue-50 group-hover:border-blue-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300">
                             <i class="fa-solid fa-clipboard-user"></i>
                         </div>
                         <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">Log<br>Absen</span>
                     </button>
 
                     <!-- Panel 10: Analitik Penggunaan Aplikasi -->
-                    <button onclick="openPanel('panel-analitik')" class="flex flex-col items-center gap-2 group">
+                    <button type="button" data-owner-tile-id="panel-analitik" onclick="openPanel('panel-analitik')" class="owner-panel-tile flex flex-col items-center gap-2 group">
                         <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-sky-600 text-xl group-hover:bg-sky-50 group-hover:border-sky-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300">
                             <i class="fa-solid fa-chart-line"></i>
                         </div>
@@ -3348,7 +3544,7 @@
                     </button>
 
                     <!-- Panel 11: Cetak QR Meja & Self Order Standee -->
-                    <button onclick="openPanel('panel-qr-meja')" class="flex flex-col items-center gap-2 group">
+                    <button type="button" data-owner-tile-id="panel-qr-meja" onclick="openPanel('panel-qr-meja')" class="owner-panel-tile flex flex-col items-center gap-2 group">
                         <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-teal-600 text-xl group-hover:bg-teal-50 group-hover:border-teal-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300">
                             <i class="fa-solid fa-qrcode"></i>
                         </div>
@@ -3356,8 +3552,8 @@
                     </button>
 
                     <!-- Panel 12: Log Aktivitas & Audit Sistem -->
-                    <button onclick="openPanel('panel-aktivitas')" class="flex flex-col items-center gap-2 group">
-                        <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-slate-200 flex items-center justify-center text-indigo-600 text-xl group-hover:bg-indigo-50 group-hover:border-indigo-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300">
+                    <button type="button" data-owner-tile-id="panel-aktivitas" onclick="openPanel('panel-aktivitas')" class="owner-panel-tile flex flex-col items-center gap-2 group">
+                        <div class="w-14 h-14 shrink-0 bg-white rounded-2xl shadow-sm border border-gray-100 flex items-center justify-center text-indigo-600 text-xl group-hover:bg-indigo-50 group-hover:border-indigo-200 group-hover:scale-110 group-hover:shadow-md group-active:scale-95 transition-all duration-300">
                             <i class="fa-solid fa-shield-halved"></i>
                         </div>
                         <span class="text-[9px] font-bold text-gray-600 text-center leading-tight">Log<br>Aktivitas</span>
@@ -3967,7 +4163,7 @@
     <!-- MODAL STRUK DIGITAL (KERTAS KASIR) -->
     <!-- ========================================== -->
     <div id="modal-struk" class="hidden fixed inset-0 z-[3500] bg-slate-900/80 flex items-center justify-center p-3 sm:p-5 backdrop-blur-sm">
-        <div class="flex flex-col items-center w-full max-w-sm max-h-[92dvh] overflow-hidden">
+        <div id="modal-struk-dialog" class="flex flex-col items-center w-full max-w-sm max-h-[92dvh] overflow-hidden">
             <div class="w-full flex-1 min-h-0 overflow-y-auto pb-2 hide-scrollbar">
             <!-- Indikator Loading Data Struk -->
             <div id="struk-loading-state" class="hidden bg-white w-full max-w-sm mx-auto rounded-2xl shadow-2xl p-8 text-center border border-slate-100">
