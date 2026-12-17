@@ -915,26 +915,78 @@
             animation: strukPaperReveal 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         /* Long-Press Drag & Reorder Panel Master Owner */
-        #owner-master-panels-grid .owner-panel-tile {
+        #owner-master-panels-grid .owner-panel-tile,
+        #owner-master-panels-grid .owner-panel-tile * {
             -webkit-user-select: none;
             user-select: none;
             -webkit-touch-callout: none;
+        }
+        #owner-master-panels-grid .owner-panel-tile {
             transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+            transform-origin: center center;
         }
         #owner-master-panels-grid.owner-grid-reordering {
             touch-action: none;
         }
+        @keyframes ownerPanelJiggleA {
+            0%   { transform: rotate(-2.4deg) translate3d(0, 0, 0); }
+            25%  { transform: rotate(2.1deg) translate3d(0, -1.5px, 0); }
+            50%  { transform: rotate(-2.2deg) translate3d(0, 0.5px, 0); }
+            75%  { transform: rotate(2.5deg) translate3d(0, -1px, 0); }
+            100% { transform: rotate(-2.4deg) translate3d(0, 0, 0); }
+        }
+        @keyframes ownerPanelJiggleB {
+            0%   { transform: rotate(2.3deg) translate3d(0, -0.5px, 0); }
+            25%  { transform: rotate(-2.5deg) translate3d(0, 1px, 0); }
+            50%  { transform: rotate(2.1deg) translate3d(0, -1.5px, 0); }
+            75%  { transform: rotate(-2.2deg) translate3d(0, 0.5px, 0); }
+            100% { transform: rotate(2.3deg) translate3d(0, -0.5px, 0); }
+        }
+        @keyframes ownerTileGhostJiggle {
+            0%   { transform: scale(1.1) rotate(-1.8deg); }
+            50%  { transform: scale(1.12) rotate(1.8deg); }
+            100% { transform: scale(1.1) rotate(-1.8deg); }
+        }
+        #owner-master-panels-grid.owner-grid-reordering .owner-panel-tile {
+            cursor: grab;
+            will-change: transform;
+        }
+        #owner-master-panels-grid.owner-grid-reordering .owner-panel-tile:nth-child(odd):not(.owner-tile-placeholder) {
+            animation: ownerPanelJiggleA 0.34s ease-in-out infinite;
+        }
+        #owner-master-panels-grid.owner-grid-reordering .owner-panel-tile:nth-child(even):not(.owner-tile-placeholder) {
+            animation: ownerPanelJiggleB 0.36s ease-in-out infinite;
+        }
+        #owner-master-panels-grid.owner-grid-reordering .owner-panel-tile:nth-child(3n+1):not(.owner-tile-placeholder) {
+            animation-delay: -0.05s;
+        }
+        #owner-master-panels-grid.owner-grid-reordering .owner-panel-tile:nth-child(3n+2):not(.owner-tile-placeholder) {
+            animation-delay: -0.17s;
+        }
+        #owner-master-panels-grid.owner-grid-reordering .owner-panel-tile:nth-child(3n):not(.owner-tile-placeholder) {
+            animation-delay: -0.26s;
+        }
+        #owner-master-panels-grid.owner-grid-reordering .owner-panel-tile:not(.owner-tile-placeholder) > div:first-child {
+            border-color: rgba(245, 158, 11, 0.55) !important;
+            box-shadow: 0 6px 14px -4px rgba(245, 158, 11, 0.28) !important;
+        }
         #owner-master-panels-grid .owner-panel-tile.owner-tile-placeholder {
-            opacity: 0.28;
-            transform: scale(0.94);
+            opacity: 0.32;
+            transform: scale(0.92);
+            animation: none !important;
+        }
+        #owner-master-panels-grid .owner-panel-tile.owner-tile-placeholder > div:first-child {
+            border: 2px dashed #f59e0b !important;
+            background: rgba(254, 243, 199, 0.45) !important;
         }
         .owner-tile-drag-ghost {
             position: fixed;
             z-index: 9999;
             pointer-events: none;
+            cursor: grabbing;
             transform: scale(1.1);
-            filter: drop-shadow(0 14px 24px rgba(15, 23, 42, 0.24));
-            transition: transform 0.12s ease;
+            filter: drop-shadow(0 16px 26px rgba(15, 23, 42, 0.28));
+            animation: ownerTileGhostJiggle 0.32s ease-in-out infinite;
         }
     </style>
     <!-- FontAwesome (Lokal Instan) & Non-blocking Google Font -->
@@ -1169,7 +1221,8 @@
             .ruang-kerja-anim-enter, .ruang-kerja-anim-exit, .ruang-kerja-tab-in,
             .view-kasir-anim-enter, .member-fs-card-pop,
             .preorder-item-card, .preorder-item-enter, .preorder-item-exit,
-            .cart-badge-transition, .cart-badge-pulse-shake, .cart-badge-pulse {
+            .cart-badge-transition, .cart-badge-pulse-shake, .cart-badge-pulse,
+            .catalog-category-enter, .cart-fab-bounce-idle, .cart-fab-bounce-pop {
                 animation-duration: 0.01ms !important;
                 transition-duration: 0.01ms !important;
             }
@@ -1301,6 +1354,70 @@
         }
         .cart-badge-pulse {
             animation: cartBadgePulse 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+
+        /* Animasi Memantul (Bounce) pada Tombol Keranjang Self-Order yang Siap Dicek */
+        @keyframes cartFabBounceIdle {
+            0%, 62%, 100% {
+                transform: translate3d(0, 0, 0) scale(1, 1);
+            }
+            70% {
+                transform: translate3d(0, 2px, 0) scale(1.06, 0.94);
+            }
+            80% {
+                transform: translate3d(0, -10px, 0) scale(0.97, 1.05);
+                box-shadow: 0 18px 28px rgba(245, 158, 11, 0.35), 0 10px 22px rgba(0, 0, 0, 0.24);
+            }
+            88% {
+                transform: translate3d(0, 0, 0) scale(1.03, 0.97);
+            }
+            94% {
+                transform: translate3d(0, -4px, 0) scale(0.99, 1.02);
+            }
+        }
+        @keyframes cartFabBouncePop {
+            0% {
+                transform: translate3d(0, 0, 0) scale(0.88, 1.12);
+            }
+            35% {
+                transform: translate3d(0, -14px, 0) scale(1.08, 0.95);
+            }
+            65% {
+                transform: translate3d(0, 3px, 0) scale(1.04, 0.96);
+            }
+            85% {
+                transform: translate3d(0, -5px, 0) scale(0.99, 1.02);
+            }
+            100% {
+                transform: translate3d(0, 0, 0) scale(1, 1);
+            }
+        }
+        .cart-fab-bounce-idle {
+            animation: cartFabBounceIdle 2.3s cubic-bezier(0.28, 0.84, 0.42, 1) infinite;
+            transform-origin: bottom center;
+            will-change: transform;
+        }
+        .cart-fab-bounce-pop {
+            animation: cartFabBouncePop 0.62s cubic-bezier(0.22, 1, 0.36, 1) both !important;
+            transform-origin: bottom center;
+            will-change: transform;
+        }
+
+        /* Transisi Fade & Scale Halus Saat Beralih Kategori Menu Katalog Pelanggan */
+        @keyframes catalogCategoryFadeScale {
+            0% {
+                opacity: 0;
+                transform: scale(0.96) translateY(6px);
+            }
+            100% {
+                opacity: 1;
+                transform: scale(1) translateY(0);
+            }
+        }
+        .catalog-category-enter {
+            animation: catalogCategoryFadeScale 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+            transform-origin: top center;
+            will-change: opacity, transform;
         }
 
         /* Marquee Berjalan CSS Modern (Stabil di Mobile WebView, Android Chrome, & iOS Safari) */
@@ -3466,8 +3583,9 @@
             <div class="px-5">
                 <div class="flex items-center justify-between gap-2 mb-4 flex-wrap">
                     <h3 class="text-xs font-black text-gray-900 uppercase tracking-wider flex items-center gap-2"><i class="fa-solid fa-layer-group text-amber-500"></i> Menu Manajemen Utama</h3>
-                    <div class="flex items-center gap-2">
-                        <span class="text-[10px] font-semibold text-slate-400">Tekan &amp; tahan panel untuk geser tata letak</span>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span id="owner-panel-order-hint" class="text-[10px] font-semibold text-slate-400">Tekan &amp; tahan panel untuk geser tata letak</span>
+                        <button type="button" id="btn-done-owner-panel-order" onclick="window.exitOwnerPanelReorderMode && window.exitOwnerPanelReorderMode()" class="hidden px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-900 text-[10px] font-black shadow-xs transition active:scale-95 cursor-pointer">Selesai</button>
                         <button type="button" id="btn-reset-owner-panel-order" onclick="window.resetOwnerPanelOrder && window.resetOwnerPanelOrder()" class="hidden text-[10px] font-bold text-amber-700 hover:text-amber-900 underline cursor-pointer">Reset</button>
                     </div>
                 </div>
@@ -6709,6 +6827,16 @@
                 <div>
                     <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Teks Marquee Promo Cabang</label>
                     <input type="text" id="fcab-marquee" placeholder="Selamat datang di Mainstay Drink! Nikmati kesegaran hari ini." class="w-full bg-white border border-slate-200 p-2.5 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-indigo-500">
+                </div>
+                <div class="p-3 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <label class="block text-[10px] font-black uppercase tracking-wider text-amber-900">
+                            <i class="fa-solid fa-bullseye text-amber-600 mr-1"></i> Target Omzet Harian Outlet (Rp)
+                        </label>
+                        <span id="fcab-target-omzet-preview" class="text-[10px] font-black text-amber-700 bg-white px-2 py-0.5 rounded-lg border border-amber-200 tabular-nums">Belum diatur</span>
+                    </div>
+                    <input type="number" id="fcab-target-omzet" min="0" step="10000" placeholder="Contoh: 1500000" oninput="window.updatePreviewTargetCabang(this.value)" class="w-full bg-white border border-amber-300 p-2.5 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-amber-500">
+                    <p class="text-[9px] text-amber-800/80 font-medium leading-snug">Atur target omzet harian berbeda untuk outlet ini. Langsung disinkronkan ke kartu cabang &amp; progres kasir outlet ini.</p>
                 </div>
                 <label id="fcab-copy-pusat-wrap" class="flex items-start gap-2.5 p-3 rounded-2xl bg-indigo-50 border border-indigo-200 cursor-pointer">
                     <input type="checkbox" id="fcab-copy-pusat" checked class="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500">
