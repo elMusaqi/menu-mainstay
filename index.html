@@ -82,22 +82,21 @@
         window.isAppOnline = Boolean(online);
         var globalBanner = document.getElementById('global-offline-banner');
         if (globalBanner) {
-            if (online) {
-                globalBanner.classList.add('hidden');
-            } else {
-                globalBanner.classList.remove('hidden');
-            }
+            globalBanner.classList.toggle('hidden', Boolean(online));
         }
         var custBanner = document.getElementById('customer-offline-notice');
         if (custBanner) {
-            if (online) {
-                custBanner.classList.add('hidden');
-            } else {
-                custBanner.classList.remove('hidden');
-            }
+            custBanner.classList.toggle('hidden', Boolean(online));
+        }
+        var coOfflineBanner = document.getElementById('co-offline-queue-notice');
+        if (coOfflineBanner) {
+            coOfflineBanner.classList.toggle('hidden', Boolean(online));
         }
         if (typeof window.updateCartBadge === 'function') {
             window.updateCartBadge();
+        }
+        if (typeof window.renderCustomerOrderHub === 'function') {
+            window.renderCustomerOrderHub();
         }
         if (window.posSyncEngine && typeof window.posSyncEngine.updateSyncUI === 'function') {
             window.posSyncEngine.updateSyncUI();
@@ -1075,31 +1074,48 @@
             0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
             100% { opacity: 0; transform: translate3d(44px, 0, 0) scale(0.95); }
         }
+        @keyframes orderCardHighlightFlash {
+            0% { box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.45), 0 10px 24px -6px rgba(16, 185, 129, 0.28); }
+            65% { box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.22), 0 6px 16px -4px rgba(16, 185, 129, 0.14); }
+            100% { box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05); }
+        }
         .order-card-anim {
             animation: orderCardScaleIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
-            transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, opacity 0.2s ease;
+            transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.24s ease, opacity 0.2s ease, border-color 0.2s ease;
             will-change: transform, opacity;
         }
         .order-card-anim:hover {
-            transform: translateY(-2px) scale(1.006);
+            transform: translateY(-2px);
         }
         .order-card-slide-in-next {
-            animation: orderCardSlideInNext 0.25s cubic-bezier(0.16, 1, 0.3, 1) both !important;
+            animation: orderCardSlideInNext 0.32s cubic-bezier(0.16, 1, 0.3, 1) both, orderCardHighlightFlash 1.4s ease-out both !important;
         }
         .order-card-slide-in-prev {
-            animation: orderCardSlideInPrev 0.25s cubic-bezier(0.16, 1, 0.3, 1) both !important;
+            animation: orderCardSlideInPrev 0.32s cubic-bezier(0.16, 1, 0.3, 1) both, orderCardHighlightFlash 1.4s ease-out both !important;
         }
         .order-card-moving-out {
-            animation: orderCardSlideOutRight 0.21s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+            animation: orderCardSlideOutRight 0.22s cubic-bezier(0.4, 0, 1, 1) forwards !important;
             pointer-events: none;
         }
         .order-card-slide-out-left {
-            animation: orderCardSlideOutLeft 0.21s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+            animation: orderCardSlideOutLeft 0.22s cubic-bezier(0.4, 0, 1, 1) forwards !important;
             pointer-events: none;
         }
         .order-card-slide-out-right {
-            animation: orderCardSlideOutRight 0.21s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+            animation: orderCardSlideOutRight 0.22s cubic-bezier(0.4, 0, 1, 1) forwards !important;
             pointer-events: none;
+        }
+        .kasir-action-btn {
+            transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s ease, background-color 0.2s ease, border-color 0.2s ease;
+            will-change: transform;
+        }
+        .kasir-action-btn:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 14px -4px rgba(15, 23, 42, 0.16);
+        }
+        .kasir-action-btn:active {
+            transform: scale(0.965) translateY(0);
+            box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.12);
         }
         @keyframes posKasirPanelEnter {
             0% { opacity: 0; transform: translate3d(0, 34px, 0) scale(0.975); }
@@ -2359,13 +2375,13 @@
 </header>
 
         <!-- GLOBAL OFFLINE CONNECTIVITY BANNER -->
-        <div id="global-offline-banner" class="hidden bg-gradient-to-r from-amber-600 via-amber-700 to-orange-700 text-white text-xs font-bold px-4 py-2 flex items-center justify-between shadow-md z-30 sticky top-0 animate-fade-in">
-            <div class="flex items-center gap-2.5">
-                <span class="w-2.5 h-2.5 rounded-full bg-amber-200 animate-ping"></span>
-                <span>Mode Offline Aktif — Transaksi POS & katalog tetap dapat digunakan secara lokal.</span>
+        <div id="global-offline-banner" class="hidden bg-slate-900 text-white text-xs font-bold px-4 py-2 flex items-center justify-between gap-3 shadow-sm z-30 border-b border-amber-500/40">
+            <div class="flex items-center gap-2 min-w-0">
+                <i class="fa-solid fa-cloud-arrow-up text-amber-400 shrink-0"></i>
+                <span class="truncate">Wi-Fi terputus — Pesanan disimpan di antrean offline lokal &amp; otomatis terkirim saat online.</span>
             </div>
-            <button onclick="window.posSyncEngine && window.posSyncEngine.syncAllPending(true)" class="text-[10px] bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-lg font-black transition flex items-center gap-1">
-                <i class="fa-solid fa-rotate"></i> Cek Koneksi
+            <button type="button" onclick="window.posSyncEngine && window.posSyncEngine.syncAllPending(true)" class="text-[11px] bg-amber-500 hover:bg-amber-400 text-slate-950 px-3 py-1 rounded-lg font-black transition shrink-0 whitespace-nowrap cursor-pointer">
+                Cek Koneksi
             </button>
         </div>
 
@@ -2400,14 +2416,14 @@
                 </a>
             </div>
 
-            <!-- BANNER OFFLINE: SELF ORDER CUSTOMER DINONAKTIFKAN -->
-            <div id="customer-offline-notice" class="hidden mx-4 my-3 p-3.5 bg-gradient-to-r from-rose-600 via-rose-700 to-amber-700 text-white rounded-2xl shadow-lg flex items-center gap-3 border border-rose-400/50 animate-pulse">
-                <div class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-xl shrink-0">
-                    <i class="fa-solid fa-wifi-slash"></i>
+            <!-- BANNER OFFLINE: ANTREAN OFFLINE MANDIRI AKTIF -->
+            <div id="customer-offline-notice" class="hidden mx-5 mt-3 p-3.5 bg-amber-50 text-slate-900 rounded-2xl border border-amber-200 flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg shrink-0">
+                    <i class="fa-solid fa-wifi"></i>
                 </div>
                 <div class="flex-1 min-w-0">
-                    <p class="text-xs font-black uppercase tracking-wider">Mode Offline: Pemesanan Mandiri Ditutup</p>
-                    <p class="text-[10px] text-rose-100 font-bold leading-snug">Jaringan sedang offline. Pemesanan mandiri ditutup sementara. Silakan pesan langsung ke Kasir POS.</p>
+                    <p class="text-xs font-black text-slate-900">Mode Antrean Offline Aktif</p>
+                    <p class="text-[11px] text-slate-600 font-medium leading-snug">Wi-Fi terputus sementara. Anda tetap bisa memesan seperti biasa—pesanan tersimpan di perangkat dan otomatis dikirim saat koneksi pulih.</p>
                 </div>
             </div>
 
@@ -2552,6 +2568,9 @@
     <!-- Tombol kategori lain akan muncul otomatis di sini dari Data Master -->
 </div>
             </div>
+
+            <!-- Hub Status Pesanan Live, Estimasi Tunggu & Pesan Lagi (Pelanggan) -->
+            <div id="customer-order-hub" class="hidden px-5 pt-3 pb-1 space-y-3 max-w-7xl mx-auto"></div>
 
             <!-- Bagian Produk Best Seller / Promo Spesial (Bergulir ke samping otomatis) -->
             <div id="section-promo-bestseller" class="px-5 pt-3 pb-1">
@@ -2895,11 +2914,23 @@
                     <button onclick="closeModalCheckout()" class="w-8 h-8 shrink-0 bg-gray-800 text-white rounded-full flex items-center justify-center hover:bg-red-500 transition"><i class="fa-solid fa-xmark"></i></button>
                 </div>
                 
-                <div class="flex-1 overflow-y-auto p-5 pb-32 hide-scrollbar bg-slate-50">
+                <div class="flex-1 overflow-y-auto p-5 pb-36 hide-scrollbar bg-slate-50">
+                    <!-- Notifikasi Antrean Offline di Checkout -->
+                    <div id="co-offline-queue-notice" class="hidden mb-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-left">
+                        <i class="fa-solid fa-cloud-arrow-up text-amber-600 text-sm mt-0.5 shrink-0"></i>
+                        <div class="text-[11px] leading-snug">
+                            <p class="font-black text-slate-900">Antrean Offline Siap</p>
+                            <p class="text-slate-600 font-medium">Jaringan sedang terputus. Pesanan akan disimpan aman di perangkat &amp; otomatis terkirim ke kasir saat Wi-Fi tersambung.</p>
+                        </div>
+                    </div>
+
                     <!-- List Pesanan -->
-                    <div id="checkout-list" class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 mb-5">
+                    <div id="checkout-list" class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 mb-3.5">
                         <!-- Render dari JS -->
                     </div>
+
+                    <!-- Pilihan Menu Tambahan Ringkas di Bawah Pesanan -->
+                    <div id="checkout-upsell-wrap" class="hidden mb-4"></div>
                     
                     <!-- Form Data Diri & Loyalty Checkbox -->
                     <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 mb-5">
@@ -2909,7 +2940,8 @@
                         </div>
                         
                         <input type="text" id="co-name" placeholder="Nama Pelanggan (Wajib Diisi) *" class="w-full bg-slate-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-bold text-gray-900 mb-3 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200 transition">
-                        <input type="tel" id="co-phone" oninput="window.cekMemberCheckout(this.value)" onblur="window.cekMemberCheckout(this.value)" placeholder="Nomor WhatsApp (Cth: 0812...)" class="w-full bg-slate-50 border border-gray-200 rounded-xl p-3 text-sm font-bold mb-3 focus:outline-none focus:border-amber-500">
+                        <input type="tel" id="co-phone" oninput="window.validateCheckoutWhatsapp && window.validateCheckoutWhatsapp(this.value, false); window.cekMemberCheckout(this.value)" onblur="window.validateCheckoutWhatsapp && window.validateCheckoutWhatsapp(this.value, false); window.cekMemberCheckout(this.value)" placeholder="Nomor WhatsApp (Cth: 0812...)" class="w-full bg-slate-50 border border-gray-200 rounded-xl p-3 text-sm font-bold mb-2.5 focus:outline-none focus:border-amber-500 transition">
+                        <div id="co-phone-validation" class="hidden -mt-1 mb-3 text-[11px] font-bold flex items-center gap-1.5"></div>
                         
                         <!-- Dynamic Member Status & Instant Claim Box -->
                         <div id="co-member-status-box" class="hidden mb-3"></div>
@@ -3067,15 +3099,22 @@
                 </div>
                 
                 <div class="absolute bottom-0 left-0 w-full bg-white border-t border-gray-100 p-4 pb-safe shadow-[0_-10px_20px_rgba(0,0,0,0.05)]">
+                    <div id="checkout-eta-row" class="flex items-center justify-between gap-2 mb-2 px-1 text-[11px] text-slate-600 tabular-nums">
+                        <span class="font-semibold flex items-center gap-1.5">
+                            <i class="fa-regular fa-clock text-amber-600 shrink-0"></i>
+                            <span>Estimasi penyajian</span>
+                        </span>
+                        <span id="checkout-eta-val" class="font-black text-slate-900 whitespace-nowrap">4–7 menit</span>
+                    </div>
                     <div id="checkout-discount-row" class="hidden flex justify-between items-center mb-1.5 px-2 py-1 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px]">
                         <span id="checkout-discount-label" class="font-bold text-emerald-800 flex items-center gap-1"><i class="fa-solid fa-tag"></i> Diskon</span>
                         <span id="checkout-discount-val" class="font-black text-emerald-700">-Rp 0</span>
                     </div>
                     <div class="flex justify-between items-center mb-3 px-1">
                         <span class="text-xs font-black text-gray-500 uppercase">Total Pesanan</span>
-                        <span id="checkout-total" class="text-lg font-black text-gray-900">Rp 0</span>
+                        <span id="checkout-total" class="text-lg font-black text-gray-900 tabular-nums">Rp 0</span>
                     </div>
-                    <button onclick="prosesCheckout()" class="w-full bg-gray-900 text-white font-black py-4 rounded-xl shadow-[0_4px_15px_rgba(0,0,0,0.2)] hover:bg-black transition flex justify-center items-center gap-2">
+                    <button onclick="prosesCheckout()" class="w-full min-h-[48px] bg-gray-900 text-white font-black py-3.5 rounded-xl shadow-[0_4px_15px_rgba(0,0,0,0.2)] hover:bg-black transition flex justify-center items-center gap-2 cursor-pointer active:scale-[0.99]">
                         <i class="fa-solid fa-paper-plane text-amber-500"></i> KIRIM PESANAN KE KASIR
                     </button>
                 </div>
@@ -3413,49 +3452,49 @@
             </div>         
 
             <!-- Live Cash Drawer Monitor (Widget) -->
-            <div class="max-w-7xl mx-auto px-4 sm:px-5 -mt-5 relative z-20 mb-5">
-                <div class="bg-white p-3.5 sm:p-4 rounded-2xl shadow-lg border border-gray-100 flex flex-col gap-3">
-                    <div class="grid grid-cols-[1fr_auto] items-center gap-2 border-b border-gray-100 pb-2">
-                        <h3 class="text-[10px] sm:text-xs font-black text-gray-500 uppercase tracking-widest">Kinerja Kasir Shift Ini</h3>
-                        <div class="flex items-center gap-1.5 shrink-0" title="Indikator Shift: Hijau (Aktif) / Merah (Tutup)">
-                            <span id="indikator-shift-kasir" class="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-200 shadow-xs animate-pulse"></span>
+            <div class="max-w-7xl mx-auto px-4 sm:px-5 -mt-5 relative z-20 mb-4">
+                <div class="bg-white p-4 rounded-2xl shadow-lg border border-gray-100 flex flex-col gap-3">
+                    <div class="relative flex items-center justify-center border-b border-gray-100 pb-2">
+                        <h3 class="text-[10px] font-bold text-gray-400 uppercase tracking-widest text-center">Kinerja Kasir Shift Ini</h3>
+                        <div class="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-1.5" title="Indikator Shift: Hijau (Aktif) / Merah (Tutup)">
+                            <span id="indikator-shift-kasir" class="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-200 shadow-xs"></span>
                         </div>
                     </div>
-                    <div class="grid grid-cols-3 gap-2 divide-x divide-gray-100 text-center tabular-nums">
+                    <div class="grid grid-cols-3 gap-2 text-center divide-x divide-gray-100 tabular-nums">
                         <div class="px-1 min-w-0">
-                            <p class="text-[9px] sm:text-[10px] text-gray-500 font-bold mb-0.5 uppercase tracking-wider truncate">Omzet</p>
+                            <p class="text-[10px] text-gray-500 font-semibold mb-0.5 truncate">Omzet</p>
                             <p id="kasir-omzet-total" class="text-xs sm:text-sm font-black text-gray-900 truncate">Rp 0</p>
                         </div>
                         <div class="px-1 min-w-0">
-                            <p class="text-[9px] sm:text-[10px] text-gray-500 font-bold mb-0.5 uppercase tracking-wider truncate">Uang Laci</p>
+                            <p class="text-[10px] text-gray-500 font-semibold mb-0.5 truncate">Uang Laci</p>
                             <p id="kasir-drawer-target" class="text-xs sm:text-sm font-black text-emerald-600 truncate">Rp 0</p>
                         </div>
                         <div class="px-1 min-w-0">
-                            <p class="text-[9px] sm:text-[10px] text-gray-500 font-bold mb-0.5 uppercase tracking-wider truncate">Orderan</p>
+                            <p class="text-[10px] text-gray-500 font-semibold mb-0.5 truncate">Orderan</p>
                             <p id="kasir-completed-count" class="text-xs sm:text-sm font-black text-blue-600 truncate">0 Order</p>
                         </div>
                     </div>
                     <!-- Progres Target Omzet Harian & Bonus Ringkas -->
-                    <div id="kasir-target-omzet-wrap" class="pt-2.5 border-t border-gray-100 space-y-1.5">
+                    <div id="kasir-target-omzet-wrap" class="pt-2.5 border-t border-slate-100 space-y-1.5">
                         <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] sm:text-xs">
                             <span class="font-bold text-slate-600 flex items-center gap-1.5 min-w-0 flex-wrap">
                                 <i class="fa-solid fa-bullseye text-amber-500 shrink-0"></i>
                                 <span>Target Omzet:</span>
-                                <span id="kasir-target-omzet-nominal" class="font-black text-slate-800 tabular-nums">Belum diatur</span>
+                                <span id="kasir-target-omzet-nominal" class="font-black text-slate-900 tabular-nums">Belum diatur</span>
                             </span>
-                            <span id="kasir-target-omzet-pct" class="font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200 tabular-nums shrink-0">0%</span>
+                            <span id="kasir-target-omzet-pct" class="font-black text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200 tabular-nums shrink-0">0%</span>
                         </div>
                         <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden border border-slate-200/80">
                             <div id="kasir-target-omzet-bar" class="h-full bg-gradient-to-r from-amber-400 to-amber-500 rounded-full transition-all duration-500" style="width: 0%"></div>
                         </div>
-                        <p id="kasir-target-omzet-sisa" class="text-[10px] font-bold text-slate-400 leading-snug">Target harian disinkronkan dari Master Owner</p>
+                        <p id="kasir-target-omzet-sisa" class="text-[10px] font-bold text-slate-500 leading-snug">Target harian disinkronkan dari Master Owner</p>
                         <div id="kasir-staff-bonus-banner" class="hidden rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"></div>
                         <div id="kasir-target-milestones" class="hidden"></div>
                     </div>
                 </div>
             </div>
 
-            <!-- Alert Stok Menipis Kasir dengan Tombol Hubungi Owner via WA -->
+            <!-- Alert Stok Menipis Kasir Ringkas -->
             <div id="kasir-alert-low-stock" class="max-w-7xl mx-auto px-4 sm:px-5 mb-3 hidden"></div>
 
             <!-- Peringatan Pesanan Pre-Order Kasir -->
@@ -3464,15 +3503,15 @@
             <!-- 3-Tab System Kitchen/Order Navigasi -->
             <div class="max-w-7xl mx-auto px-4 sm:px-5 mb-4 sticky top-[72px] bg-slate-50/95 backdrop-blur-md z-10 py-2 border-b border-gray-100/80">
                 <div class="grid grid-cols-3 bg-slate-200/75 p-1 rounded-xl gap-1.5">
-                    <button onclick="window.switchKasirTab('tab-pending')" id="btn-tab-pending" class="w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-black rounded-lg transition text-white bg-amber-500 shadow text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap">
+                    <button onclick="window.switchKasirTab('tab-pending')" id="btn-tab-pending" class="kasir-action-btn w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-black rounded-lg text-white bg-amber-500 shadow text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
                         <span>Masuk</span>
                         <span id="badge-pending" class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-red-600 text-white rounded-full text-[9px] font-black border border-white/60 tabular-nums hidden">0</span>
                     </button>
-                    <button onclick="window.switchKasirTab('tab-proses')" id="btn-tab-proses" class="w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-bold rounded-lg transition text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap">
+                    <button onclick="window.switchKasirTab('tab-proses')" id="btn-tab-proses" class="kasir-action-btn w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-bold rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
                         <span>Dapur</span>
                         <span id="badge-dapur" class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-blue-600 text-white rounded-full text-[9px] font-black border border-white/60 tabular-nums hidden">0</span>
                     </button>
-                    <button onclick="window.switchKasirTab('tab-selesai')" id="btn-tab-selesai" class="w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-bold rounded-lg transition text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap">
+                    <button onclick="window.switchKasirTab('tab-selesai')" id="btn-tab-selesai" class="kasir-action-btn w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-bold rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
                         <span>Selesai</span>
                         <span id="badge-selesai" class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 bg-slate-300 text-slate-800 rounded-full text-[9px] font-black tabular-nums">0</span>
                     </button>
@@ -3518,36 +3557,33 @@
         <section id="view-owner" class="hidden w-full">
             
             <!-- Header Owner -->
-            <div class="bg-gray-900 text-white p-5 pb-8 rounded-b-[2rem] shadow-md relative z-10">
-                <div class="flex justify-between items-center gap-3">
+            <div class="bg-gray-900 text-white px-5 pt-5 pb-8 rounded-b-[2rem] shadow-md relative z-10">
+                <div class="flex items-center justify-between gap-3">
                     <div class="flex items-center gap-3 min-w-0 flex-1">
-                        <div class="w-12 h-12 shrink-0 bg-amber-500 rounded-full flex items-center justify-center border border-amber-400 text-white text-xl shadow-inner"><i class="fa-solid fa-crown"></i></div>
+                        <div class="w-11 h-11 shrink-0 bg-amber-500 rounded-2xl flex items-center justify-center border border-amber-400 text-slate-950 text-lg shadow-inner"><i class="fa-solid fa-crown"></i></div>
                         <div class="min-w-0 flex-1">
-                            <div class="flex items-center gap-2 flex-wrap">
-                                <p class="text-[10px] text-amber-200 font-bold uppercase tracking-wider whitespace-nowrap">Pusat Kendali</p>
-                                <span id="owner-active-branch-badge" class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30 text-[9px] font-black uppercase tracking-wider whitespace-nowrap">Pusat Utama</span>
-                            </div>
-                            <h2 class="font-black text-lg leading-tight text-white break-words">Owner Master</h2>
+                            <p class="text-[10px] text-amber-300/90 font-bold uppercase tracking-widest leading-none">Pusat Kendali</p>
+                            <h2 class="font-black text-base sm:text-lg leading-tight text-white truncate mt-1">Owner Master</h2>
                         </div>
                     </div>
-                    <!-- Bungkus tombol kontrol owner -->
-    <div class="flex items-center gap-2 shrink-0">
-        <!-- Tombol Kembali ke Pusat (tampil saat mengelola cabang lain) -->
-        <button id="btn-owner-back-pusat" onclick="window.pindahCabangAktif('pusat')" title="Kembali ke Pusat Utama" class="hidden px-3 h-10 shrink-0 whitespace-nowrap bg-amber-500/20 text-amber-300 rounded-xl flex items-center justify-center gap-1.5 border border-amber-400/30 hover:bg-amber-500 hover:text-slate-950 transition cursor-pointer text-[10px] font-black">
-            <i class="fa-solid fa-house-flag shrink-0"></i>
-            <span class="hidden sm:inline">Pusat</span>
-        </button>
-
-        <!-- Tombol Pintas ke Kasir (Dibuat kembar identik dengan tombol logout) -->
-        <button onclick="ownerMasukKasirTanpaAbsen()" title="Buka Kasir (Tanpa Absen)" class="w-10 h-10 shrink-0 bg-indigo-500/10 text-indigo-400 rounded-xl flex items-center justify-center border border-indigo-500/20 hover:bg-indigo-500 hover:text-white transition cursor-pointer">
-            <i class="fa-solid fa-cash-register"></i>
-        </button>
-
-        <!-- Tombol Logout Asli Owner -->
-        <button onclick="window.prosesLogout('owner')" class="w-10 h-10 shrink-0 bg-red-500/10 text-red-400 rounded-xl flex items-center justify-center border border-red-500/20 hover:bg-red-500 hover:text-white transition">
-            <i class="fa-solid fa-right-from-bracket"></i>
-        </button>
-    </div>
+                    <!-- Tombol Kontrol Owner -->
+                    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                        <button id="btn-owner-back-pusat" onclick="window.pindahCabangAktif('pusat')" title="Kembali ke Pusat Utama" class="hidden px-2.5 sm:px-3 h-10 shrink-0 whitespace-nowrap bg-amber-500/15 text-amber-300 rounded-xl flex items-center justify-center gap-1.5 border border-amber-400/30 hover:bg-amber-500 hover:text-slate-950 transition cursor-pointer text-[11px] font-black">
+                            <i class="fa-solid fa-house-flag shrink-0"></i>
+                            <span class="hidden sm:inline">Pusat</span>
+                        </button>
+                        <button onclick="ownerMasukKasirTanpaAbsen()" title="Buka Kasir (Tanpa Absen)" class="w-10 h-10 shrink-0 bg-indigo-500/15 text-indigo-300 rounded-xl flex items-center justify-center border border-indigo-400/25 hover:bg-indigo-500 hover:text-white transition cursor-pointer">
+                            <i class="fa-solid fa-cash-register"></i>
+                        </button>
+                        <button onclick="window.prosesLogout('owner')" title="Keluar Owner" class="w-10 h-10 shrink-0 bg-rose-500/15 text-rose-300 rounded-xl flex items-center justify-center border border-rose-400/25 hover:bg-rose-500 hover:text-white transition cursor-pointer">
+                            <i class="fa-solid fa-right-from-bracket"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="mt-3 px-3 py-2 rounded-xl bg-white/[0.06] border border-white/10 flex items-center gap-2 min-w-0">
+                    <i class="fa-solid fa-store text-amber-400 text-xs shrink-0"></i>
+                    <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Outlet Aktif:</span>
+                    <span id="owner-active-branch-badge" class="text-xs font-black text-amber-300 truncate min-w-0 flex-1">Pusat Utama</span>
                 </div>
             </div>
 
@@ -3555,20 +3591,20 @@
             <div class="px-5 -mt-5 relative z-20 mb-4">
                 <div class="bg-white p-4 rounded-2xl shadow-lg border border-gray-100 grid grid-cols-2 gap-3 divide-x divide-gray-100">
                     <div class="min-w-0">
-                        <div class="flex items-center justify-between mb-1">
+                        <div class="flex items-center justify-between min-h-[22px] mb-1">
                             <p class="text-[9px] text-gray-500 font-bold uppercase tracking-wider">Omzet</p>
                         </div>
-                        <p id="owner-omzet-today" class="text-sm sm:text-base font-black text-gray-900 tabular-nums break-words">Rp 0</p>
+                        <p id="owner-omzet-today" class="text-base sm:text-lg font-black text-gray-900 tabular-nums truncate">Rp 0</p>
                         <p id="owner-today-order-count" class="text-[9px] text-slate-500 font-semibold mt-0.5 tabular-nums">0 Order Selesai</p>
                     </div>
                     <div class="pl-3 min-w-0">
-                        <div class="flex items-center justify-between gap-1 mb-1 flex-wrap">
+                        <div class="flex items-center justify-between gap-1 min-h-[22px] mb-1 flex-wrap">
                             <p class="text-[9px] text-gray-500 font-bold uppercase tracking-wider">Laba Bersih (Net)</p>
                             <button onclick="window.bukaModalPerhitunganLaba()" class="text-[9px] font-bold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-1.5 py-0.5 rounded-md flex items-center gap-1 transition whitespace-nowrap" title="Kok bisa laba bersih segitu? Klik untuk rincian">
                                 <i class="fa-solid fa-circle-question text-[9px]"></i> Kok bisa?
                             </button>
                         </div>
-                        <p id="owner-profit-month" class="text-sm sm:text-base font-black text-green-600 tabular-nums break-words">Rp 0</p>
+                        <p id="owner-profit-month" class="text-base sm:text-lg font-black text-green-600 tabular-nums truncate">Rp 0</p>
                         <button onclick="window.bukaModalPerhitunganLaba()" class="text-[9px] text-emerald-600 font-bold hover:underline flex items-center gap-1 mt-0.5">
                             <i class="fa-solid fa-chart-column text-[8px]"></i> Lihat Rincian & Audit
                         </button>
@@ -6792,9 +6828,35 @@
             </div>
             <div class="p-4 overflow-y-auto space-y-3 flex-1 bg-slate-50/70 hide-scrollbar">
                 <input type="hidden" id="fcab-edit-id" value="">
+                <div class="p-3 bg-white rounded-2xl border border-slate-200 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <label class="block text-[10px] font-black uppercase tracking-wider text-slate-700">Foto Logo Resto (Sinkron Setting Toko &amp; Header)</label>
+                        <button type="button" onclick="window.samakanLogoCabangDenganToko && window.samakanLogoCabangDenganToko()" class="text-[10px] font-bold text-indigo-600 hover:text-indigo-800 whitespace-nowrap cursor-pointer">Ikuti Logo Header</button>
+                    </div>
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="w-14 h-14 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
+                            <img id="fcab-logo-preview" src="logo-192.png" alt="Logo Resto" class="w-full h-full object-cover" onerror="this.src='logo-192.png'">
+                        </div>
+                        <div class="flex-1 min-w-0 space-y-1.5">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                <input type="text" id="fcab-logo-url" placeholder="URL Logo atau logo-192.png" oninput="const p=document.getElementById('fcab-logo-preview'); if(p) p.src=this.value || 'logo-192.png';" class="flex-1 min-w-0 bg-slate-50 border border-slate-200 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
+                                <label class="min-h-[38px] bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black px-3 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer shrink-0 transition active:scale-95">
+                                    <i class="fa-solid fa-upload"></i>
+                                    <span>Upload</span>
+                                    <input type="file" accept="image/*" class="hidden" onchange="window.handleUploadLogoCabang && window.handleUploadLogoCabang(event)">
+                                </label>
+                            </div>
+                            <p class="text-[9px] text-slate-400 font-medium">Perubahan logo otomatis disinkronkan dengan Setting Toko &amp; Header outlet ini.</p>
+                        </div>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Nama Resto / Brand *</label>
+                    <input type="text" id="fcab-resto-name" placeholder="Contoh: Mainstay Drink" class="w-full bg-white border border-slate-200 p-2.5 rounded-xl text-xs font-black text-slate-900 outline-none focus:border-indigo-500">
+                </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                        <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Nama Cabang *</label>
+                        <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Nama Cabang / Daerah Cabang *</label>
                         <input type="text" id="fcab-name" oninput="window.autoSlugCabang(this.value)" placeholder="Contoh: Cabang Tembalang" class="w-full bg-white border border-slate-200 p-2.5 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-indigo-500">
                     </div>
                     <div>
