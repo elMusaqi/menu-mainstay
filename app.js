@@ -811,7 +811,22 @@ window.googleDriveAuth = {
         const provider = new GoogleAuthProvider();
         provider.addScope('https://www.googleapis.com/auth/drive.file');
         provider.setCustomParameters({ prompt: 'select_account' });
-        const result = await signInWithPopup(oauthAuth, provider);
+        let result;
+        try {
+            result = await signInWithPopup(oauthAuth, provider);
+        } catch (err) {
+            const code = String(err?.code || '');
+            if (code === 'auth/popup-blocked') {
+                throw new Error('Jendela login Google diblokir browser. Izinkan pop-up untuk situs ini lalu coba lagi.');
+            }
+            if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+                throw new Error('Login Google Drive dibatalkan sebelum selesai.');
+            }
+            if (code === 'auth/unauthorized-domain') {
+                throw new Error('Domain ini belum diizinkan pada Firebase Auth (Authorized Domains).');
+            }
+            throw err;
+        }
         const credential = GoogleAuthProvider.credentialFromResult(result);
         const token = credential?.accessToken || null;
         if (!token) {
@@ -827,6 +842,7 @@ window.googleDriveAuth = {
                 photoURL: result.user.photoURL || ''
             };
         }
+        window.mainstayBackupEngine?.clearDriveFailure?.();
         if (typeof window.tampilkanNotifikasi === 'function') {
             window.tampilkanNotifikasi(`Google Drive terhubung (${_driveUser?.email || 'Akun Google'})`, 'success');
         }
@@ -933,36 +949,95 @@ window.mainstayDriveBackup = {
         if (typeof window.renderGoogleDriveBackupSection === 'function') window.renderGoogleDriveBackupSection();
         if (typeof window._refreshBackupJobsDashboard === 'function') window._refreshBackupJobsDashboard();
         try {
+            const token = await window.googleDriveAuth.ensureValidToken({ interactive });
+            if (!token) {
+                throw new Error('Sesi Google Drive belum aktif. Silakan klik "Sign in with Google".');
+            }
             const folderId = await this.ensureBackupFolder({ interactive });
             const metadata = {
                 name: filename,
                 mimeType: 'application/json',
                 parents: [folderId]
             };
-            const boundary = `mainstay_bkp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-            const body =
-                `--${boundary}\r\n` +
-                `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-                `${JSON.stringify(metadata)}\r\n` +
-                `--${boundary}\r\n` +
-                `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-                `${jsonString}\r\n` +
-                `--${boundary}--`;
+            const payloadBlob = new Blob([String(jsonString || '{}')], { type: 'application/json; charset=UTF-8' });
+            const fileSize = payloadBlob.size;
 
-            const res = await this._driveFetch(
-                'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,createdTime,webViewLink',
+            const parseDriveErr = async (res, fallbackPrefix) => {
+                let detail = '';
+                try {
+                    const txt = await res.text();
+                    try {
+                        const j = JSON.parse(txt);
+                        detail = j?.error?.message || txt;
+                    } catch (_) {
+                        detail = txt;
+                    }
+                } catch (_) {}
+                return `${fallbackPrefix} (${res.status})${detail ? ': ' + String(detail).slice(0, 220) : ''}`;
+            };
+
+            // Gunakan Google Drive v3 Resumable Upload agar backup >5MB (menus/staff/orders/images) tidak ditolak limit multipart
+            const initRes = await this._driveFetch(
+                'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,createdTime,webViewLink',
                 {
                     method: 'POST',
-                    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-                    body
+                    headers: {
+                        'Content-Type': 'application/json; charset=UTF-8',
+                        'X-Upload-Content-Type': 'application/json; charset=UTF-8',
+                        'X-Upload-Content-Length': String(fileSize)
+                    },
+                    body: JSON.stringify(metadata)
                 },
                 { interactive }
             );
-            if (!res.ok) {
-                const errText = await res.text();
-                throw new Error(`Gagal upload ke Google Drive: ${res.status} ${errText}`);
+            if (!initRes.ok) {
+                throw new Error(await parseDriveErr(initRes, 'Gagal memulai upload Google Drive'));
             }
-            const uploaded = await res.json();
+            const uploadUrl = initRes.headers.get('Location');
+            let uploaded = null;
+
+            if (uploadUrl) {
+                const putRes = await fetch(uploadUrl, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json; charset=UTF-8'
+                    },
+                    body: payloadBlob
+                });
+                if (!putRes.ok) {
+                    throw new Error(await parseDriveErr(putRes, 'Gagal mengunggah isi backup ke Google Drive'));
+                }
+                uploaded = await putRes.json();
+            } else {
+                // Fallback multipart hanya jika ukuran aman (<4.5MB) dan header Location tidak tersedia
+                if (fileSize > 4.5 * 1024 * 1024) {
+                    throw new Error('Ukuran backup melebihi 4.5 MB dan sesi resumable Drive tidak tersedia. Coba ulangi beberapa saat lagi.');
+                }
+                const boundary = `mainstay_bkp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                const body =
+                    `--${boundary}\r\n` +
+                    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+                    `${JSON.stringify(metadata)}\r\n` +
+                    `--${boundary}\r\n` +
+                    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+                    `${jsonString}\r\n` +
+                    `--${boundary}--`;
+
+                const res = await this._driveFetch(
+                    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,createdTime,webViewLink',
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+                        body
+                    },
+                    { interactive }
+                );
+                if (!res.ok) {
+                    throw new Error(await parseDriveErr(res, 'Gagal upload ke Google Drive'));
+                }
+                uploaded = await res.json();
+            }
+
             _driveLastError = '';
             window.mainstayBackupEngine?.clearDriveFailure?.();
             await this.listBackups({ force: true }).catch(() => {});
@@ -975,6 +1050,122 @@ window.mainstayDriveBackup = {
             if (typeof window.renderGoogleDriveBackupSection === 'function') window.renderGoogleDriveBackupSection();
             if (typeof window._refreshBackupJobsDashboard === 'function') window._refreshBackupJobsDashboard();
         }
+    },
+
+    async uploadOrUpdateFile(filename, blobOrContent, mimeType = 'application/octet-stream', { updateExisting = true, interactive = true } = {}) {
+        const token = await window.googleDriveAuth.ensureValidToken({ interactive });
+        if (!token) {
+            throw new Error('Sesi Google Drive belum aktif. Silakan klik "Sign in with Google" di menu Backup Drive.');
+        }
+        const safeName = String(filename || 'Laporan_Mainstay.pdf').trim();
+        const escapedQueryName = safeName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const folderId = await this.ensureBackupFolder({ interactive });
+        const payloadBlob = blobOrContent instanceof Blob
+            ? blobOrContent
+            : new Blob([blobOrContent], { type: mimeType });
+        const fileSize = payloadBlob.size;
+
+        const parseDriveErr = async (res, fallbackPrefix) => {
+            let detail = '';
+            try {
+                const txt = await res.text();
+                try {
+                    const j = JSON.parse(txt);
+                    detail = j?.error?.message || txt;
+                } catch (_) {
+                    detail = txt;
+                }
+            } catch (_) {}
+            return `${fallbackPrefix} (${res.status})${detail ? ': ' + String(detail).slice(0, 220) : ''}`;
+        };
+
+        let existingFileId = null;
+        if (updateExisting) {
+            const qFolder = encodeURIComponent(`name='${escapedQueryName}' and '${folderId}' in parents and trashed=false`);
+            const findRes = await this._driveFetch(
+                `https://www.googleapis.com/drive/v3/files?q=${qFolder}&orderBy=modifiedTime desc&pageSize=3&fields=files(id,name,webViewLink)`,
+                { method: 'GET' },
+                { interactive }
+            );
+            if (findRes.ok) {
+                const foundJson = await findRes.json();
+                if (Array.isArray(foundJson.files) && foundJson.files.length > 0) {
+                    existingFileId = foundJson.files[0].id;
+                }
+            }
+            if (!existingFileId) {
+                const qAny = encodeURIComponent(`name='${escapedQueryName}' and trashed=false`);
+                const findAnyRes = await this._driveFetch(
+                    `https://www.googleapis.com/drive/v3/files?q=${qAny}&orderBy=modifiedTime desc&pageSize=3&fields=files(id,name,webViewLink)`,
+                    { method: 'GET' },
+                    { interactive }
+                );
+                if (findAnyRes.ok) {
+                    const foundAnyJson = await findAnyRes.json();
+                    if (Array.isArray(foundAnyJson.files) && foundAnyJson.files.length > 0) {
+                        existingFileId = foundAnyJson.files[0].id;
+                    }
+                }
+            }
+        }
+
+        const isUpdating = Boolean(existingFileId);
+        const initUrl = isUpdating
+            ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFileId)}?uploadType=resumable&fields=id,name,size,modifiedTime,webViewLink`
+            : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,createdTime,modifiedTime,webViewLink';
+        const metadata = isUpdating
+            ? { name: safeName, mimeType }
+            : { name: safeName, mimeType, parents: [folderId] };
+
+        const initRes = await this._driveFetch(
+            initUrl,
+            {
+                method: isUpdating ? 'PATCH' : 'POST',
+                headers: {
+                    'Content-Type': 'application/json; charset=UTF-8',
+                    'X-Upload-Content-Type': mimeType,
+                    'X-Upload-Content-Length': String(fileSize)
+                },
+                body: JSON.stringify(metadata)
+            },
+            { interactive }
+        );
+        if (!initRes.ok) {
+            throw new Error(await parseDriveErr(initRes, isUpdating ? 'Gagal memperbarui file di Drive' : 'Gagal menyimpan file ke Drive'));
+        }
+        const uploadUrl = initRes.headers.get('Location');
+        let resultFile = null;
+        if (uploadUrl) {
+            const putRes = await fetch(uploadUrl, {
+                method: 'PUT',
+                headers: { 'Content-Type': mimeType },
+                body: payloadBlob
+            });
+            if (!putRes.ok) {
+                throw new Error(await parseDriveErr(putRes, 'Gagal mengunggah isi file ke Google Drive'));
+            }
+            resultFile = await putRes.json();
+        } else {
+            // Fallback media upload
+            const fallbackUrl = isUpdating
+                ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFileId)}?uploadType=media&fields=id,name,size,modifiedTime,webViewLink`
+                : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id,name,size,createdTime,modifiedTime,webViewLink';
+            const mediaRes = await this._driveFetch(
+                fallbackUrl,
+                {
+                    method: isUpdating ? 'PATCH' : 'POST',
+                    headers: { 'Content-Type': mimeType },
+                    body: payloadBlob
+                },
+                { interactive }
+            );
+            if (!mediaRes.ok) {
+                throw new Error(await parseDriveErr(mediaRes, 'Gagal upload media ke Google Drive'));
+            }
+            resultFile = await mediaRes.json();
+        }
+
+        return { ...resultFile, updated: isUpdating };
     },
 
     async listBackups({ interactive = false, force = false } = {}) {
@@ -6845,6 +7036,9 @@ const initFirebaseListeners = () => {
                 window.applyStoreSettingsToUI(window.storeSettings || {});
             }
         }
+        if (typeof window.syncOwnerBranchSwitcherUI === 'function') {
+            window.syncOwnerBranchSwitcherUI();
+        }
         if (currentRole === 'owner' && typeof window.renderOwnerBranchesSection === 'function') {
             window.renderOwnerBranchesSection();
         }
@@ -8903,6 +9097,17 @@ window.tambahUpsellKeKeranjang = (menuKey) => {
     window.bukaModalCheckout();
 };
 
+window._checkoutUpsellOffset = 0;
+window.refreshCheckoutUpsellMenus = () => {
+    window._checkoutUpsellOffset = (Number(window._checkoutUpsellOffset || 0) + 1);
+    const icon = document.getElementById('checkout-upsell-refresh-icon');
+    if (icon) {
+        icon.classList.add('fa-spin');
+        setTimeout(() => icon.classList.remove('fa-spin'), 320);
+    }
+    window.renderCheckoutUpsellMenus();
+};
+
 window.renderCheckoutUpsellMenus = () => {
     const wrap = document.getElementById('checkout-upsell-wrap');
     if (!wrap) return;
@@ -8932,7 +9137,16 @@ window.renderCheckoutUpsellMenus = () => {
         if (aBest !== bBest) return bBest - aBest;
         return Number(a.price || 0) - Number(b.price || 0);
     });
-    const picks = pool.slice(0, 6);
+
+    const batchSize = 6;
+    const totalPool = pool.length;
+    const canCycle = totalPool > batchSize;
+    const startIdx = canCycle ? ((Number(window._checkoutUpsellOffset || 0) * batchSize) % totalPool) : 0;
+    const picks = [];
+    const targetLen = Math.min(batchSize, totalPool);
+    for (let i = 0; i < targetLen; i++) {
+        picks.push(pool[(startIdx + i) % totalPool]);
+    }
     if (picks.length === 0) {
         wrap.classList.add('hidden');
         wrap.innerHTML = '';
@@ -8943,11 +9157,15 @@ window.renderCheckoutUpsellMenus = () => {
     wrap.innerHTML = `
         <div class="bg-white rounded-2xl p-3 shadow-xs border border-slate-200/80">
             <div class="flex items-center justify-between gap-2 mb-2 px-0.5">
-                <p class="text-[11px] font-black text-slate-800 flex items-center gap-1.5">
-                    <i class="fa-solid fa-plus-circle text-amber-500 text-xs"></i>
-                    <span>Tambah Menu Lainnya</span>
-                </p>
-                <span class="text-[10px] font-semibold text-slate-400">1 ketuk</span>
+                <button type="button" onclick="window.refreshCheckoutUpsellMenus()" class="text-[11px] font-black text-slate-800 flex items-center gap-1.5 cursor-pointer hover:text-amber-700 active:scale-[0.98] transition select-none" title="Klik untuk ganti rekomendasi menu">
+                    <span class="w-5 h-5 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                        <i id="checkout-upsell-refresh-icon" class="fa-solid fa-rotate text-[10px]"></i>
+                    </span>
+                    <span>Rekomendasi Lainnya</span>
+                </button>
+                <button type="button" onclick="window.refreshCheckoutUpsellMenus()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-amber-50 hover:text-amber-700 border border-slate-200/80 text-[10px] font-black text-slate-600 flex items-center gap-1 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0 select-none">
+                    <i class="fa-solid fa-shuffle text-[9px]"></i> Ganti
+                </button>
             </div>
             <div class="flex gap-2 overflow-x-auto hide-scrollbar pb-0.5">
                 ${picks.map(([k, m]) => {
@@ -8955,16 +9173,16 @@ window.renderCheckoutUpsellMenus = () => {
                     const img = (m.imageUrl && m.imageUrl.trim() !== '') ? m.imageUrl : 'logo-192.png';
                     const safeKey = esc(k).replace(/'/g, "\\'");
                     return `
-                        <div class="w-[116px] shrink-0 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2 flex flex-col justify-between gap-1.5">
-                            <div class="flex items-center gap-1.5 min-w-0">
-                                <img src="${esc(img)}" alt="${esc(m.name)}" class="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-200/60 bg-white" onerror="this.onerror=null; this.src='logo-192.png'">
+                        <div class="w-[140px] shrink-0 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2 flex flex-col justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <img src="${esc(img)}" alt="${esc(m.name)}" class="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-200/60 bg-white" onerror="this.onerror=null; this.src='logo-192.png'">
                                 <div class="min-w-0 flex-1">
-                                    <p class="text-[10px] font-extrabold text-slate-800 leading-tight line-clamp-2">${esc(m.name || m.nama)}</p>
+                                    <p class="text-[10.5px] font-extrabold text-slate-800 leading-tight line-clamp-2">${esc(m.name || m.nama)}</p>
                                 </div>
                             </div>
-                            <div class="flex items-center justify-between gap-1 pt-1 border-t border-slate-200/60">
-                                <span class="text-[10px] font-black text-slate-900 tabular-nums">Rp ${effPrice.toLocaleString('id-ID')}</span>
-                                <button type="button" onclick="window.tambahUpsellKeKeranjang('${safeKey}')" class="px-2 py-0.5 rounded-md bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-[9px] font-black transition cursor-pointer shrink-0">+ Tambah</button>
+                            <div class="flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-200/70">
+                                <span class="text-[10.5px] font-black text-slate-900 tabular-nums whitespace-nowrap shrink-0">Rp ${effPrice.toLocaleString('id-ID')}</span>
+                                <button type="button" onclick="window.tambahUpsellKeKeranjang('${safeKey}')" class="px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-[9.5px] font-black transition cursor-pointer shrink-0 whitespace-nowrap select-none">+ Tambah</button>
                             </div>
                         </div>`;
                 }).join('')}
@@ -9475,12 +9693,13 @@ window.prosesCheckout = async () => {
         }
     }
 
-    // Jika listener orders belum aktif (mode cepat pelanggan), ambil snapshot ringan sekali untuk akurasi urutan nomor harian
-    if (!window._ordersLoaded && navigator.onLine && typeof get === 'function' && typeof ref === 'function') {
+    // Hanya tunggu snapshot ringan jika memori lokal benar-benar kosong (dibatasi 450ms agar checkout instan)
+    const hasLocalSeq = (typeof globalOrders === 'object' && globalOrders && Object.keys(globalOrders).length > 0);
+    if (!window._ordersLoaded && !hasLocalSeq && navigator.onLine && typeof get === 'function' && typeof ref === 'function') {
         try {
             const ordSnap = await Promise.race([
-                get(query(ref(db, 'orders'), limitToLast(60))),
-                new Promise(resolve => setTimeout(() => resolve(null), 1500))
+                get(query(ref(db, 'orders'), limitToLast(30))),
+                new Promise(resolve => setTimeout(() => resolve(null), 450))
             ]);
             if (ordSnap && ordSnap.exists()) {
                 const remoteData = ordSnap.val() || {};
@@ -9503,6 +9722,15 @@ window.prosesCheckout = async () => {
     const now = new Date();
     const nowTimeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).replace(/:/g, '.');
     const nowDateStr = now.toLocaleDateString('id-ID');
+
+    const isNonTunaiSelf = !isPreOrder && /qris|transfer|bank|gopay|ovo|dana|shopee/i.test(String(paymentMethod || ''));
+    const qrisAutoCfg = typeof window.getQrisAutoCancelConfig === 'function'
+        ? window.getQrisAutoCancelConfig()
+        : { enabled: true, minutes: 15 };
+    const needPaymentVerify = isPreOrder || isNonTunaiSelf;
+    const paymentExpiresAtMs = (isNonTunaiSelf && qrisAutoCfg.enabled)
+        ? (now.getTime() + qrisAutoCfg.minutes * 60 * 1000)
+        : null;
 
     // Siapkan Data Transaksi (Payload)
     const payload = {
@@ -9527,8 +9755,9 @@ window.prosesCheckout = async () => {
         pickupTime: isPreOrder ? coPreTime : null,
         preOrderTime: isPreOrder ? coPreTime : null,
         preOrderSubPay: isPreOrder ? coPreSubPay : null,
-        isPaid: !isPreOrder,
-        paymentStatus: isPreOrder ? 'menunggu_konfirmasi' : 'lunas',
+        isPaid: !needPaymentVerify,
+        paymentStatus: needPaymentVerify ? 'menunggu_konfirmasi' : 'lunas',
+        paymentExpiresAt: paymentExpiresAtMs,
         preOrderPaymentConfirmed: !isPreOrder,
         originalTimestamp: now.getTime(),
         timestamp: now.getTime(),
@@ -9628,14 +9857,7 @@ window.prosesCheckout = async () => {
             }
         } else if (!isMember && standardPhone.length >= 8 && customerName && customerName.toLowerCase() !== 'hamba allah') {
             // Pelanggan mencantumkan Nama + No. WA namun TIDAK daftar member -> otomatis catat ke Non-Member
-            let prevNonMember = (window.cachedNonMembers && (window.cachedNonMembers[standardPhone] || window.cachedNonMembers[cleanPhone])) || null;
-            if (!prevNonMember && !window._nonMembersLoaded && navigator.onLine && typeof get === 'function') {
-                try {
-                    const nmSnap = await get(ref(db, `non_members/${standardPhone}`));
-                    if (nmSnap.exists()) prevNonMember = nmSnap.val() || {};
-                } catch (e) {}
-            }
-            prevNonMember = prevNonMember || {};
+            let prevNonMember = (window.cachedNonMembers && (window.cachedNonMembers[standardPhone] || window.cachedNonMembers[cleanPhone])) || {};
             nonMemberPayload = {
                 id: standardPhone,
                 phone: standardPhone,
@@ -9654,77 +9876,49 @@ window.prosesCheckout = async () => {
             globalNonMembers = window.cachedNonMembers;
         }
 
-        if (!isOfflineOrder && navigator.onLine && window.isAppOnline !== false) {
-            try {
-                const pushedRef = await push(ref(db, 'orders'), window.sanitizeOrderForCloud(payload));
-                const fbKey = pushedRef?.key || orderId;
-                payload.firebaseKey = fbKey;
-                payload.isOffline = false;
-                payload.synced = true;
-                // Sinkronkan juga firebaseKey ke record di orders agar update status kasir tetap akurat
-                if (fbKey && fbKey !== orderId) {
-                    update(ref(db, `orders/${fbKey}`), { firebaseKey: fbKey, synced: true, isOffline: false }).catch(() => {});
-                }
-                if (memberPayload && standardPhone) {
-                    await update(ref(db, `members/${standardPhone}`), memberPayload);
-                    if (window.cachedNonMembers && (window.cachedNonMembers[standardPhone] || window.cachedNonMembers[cleanPhone])) {
-                        await remove(ref(db, `non_members/${standardPhone}`)).catch(() => {});
-                        delete window.cachedNonMembers[standardPhone];
-                    }
-                } else if (nonMemberPayload && standardPhone) {
-                    await update(ref(db, `non_members/${standardPhone}`), nonMemberPayload);
-                }
-            } catch (netErr) {
-                console.warn("Gagal kirim ke server realtime, alihkan ke antrean offline:", netErr);
-                isOfflineOrder = true;
-            }
-        }
+        // OPTIMISTIC INSTANT UX: simpan lokal, tampilkan tracker & popup berhasil, dan tutup modal SEGERA!
+        const cloudPayloadSnapshot = { ...payload };
+        const memberSnap = memberPayload ? { ...memberPayload } : null;
+        const nonMemberSnap = nonMemberPayload ? { ...nonMemberPayload } : null;
 
         if (isOfflineOrder) {
             payload.isOffline = true;
             payload.synced = false;
             window.posSyncEngine.enqueue('order', payload, {
-                memberPhone: memberPayload ? standardPhone : '',
-                memberPayload,
-                nonMemberPhone: nonMemberPayload ? standardPhone : '',
-                nonMemberPayload
+                memberPhone: memberSnap ? standardPhone : '',
+                memberPayload: memberSnap,
+                nonMemberPhone: nonMemberSnap ? standardPhone : '',
+                nonMemberPayload: nonMemberSnap
             });
+            try {
+                let savedOrders = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+                if (Array.isArray(savedOrders)) {
+                    savedOrders = savedOrders.map(o => (o && (o.orderId === orderId || o.id === orderId)) ? { ...o, ...payload } : o);
+                    localStorage.setItem('mainstay_offline_orders', JSON.stringify(savedOrders));
+                }
+            } catch (e) {}
         }
 
-        // Perbarui status sinkron di mainstay_offline_orders agar konsisten
-        try {
-            let savedOrders = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
-            if (Array.isArray(savedOrders)) {
-                savedOrders = savedOrders.map(o => (o && (o.orderId === orderId || o.id === orderId)) ? { ...o, ...payload } : o);
-                localStorage.setItem('mainstay_offline_orders', JSON.stringify(savedOrders));
-            }
-        } catch(e) {}
-
-        // Simpan ke riwayat tracker pesanan pelanggan & pasang listener status real-time
         if (typeof window.saveCustomerTrackedOrder === 'function') {
             window.saveCustomerTrackedOrder(payload, etaSnapshot);
-        }
-        if (typeof window.syncCustomerTrackedOrdersListeners === 'function') {
-            window.syncCustomerTrackedOrdersListeners();
         }
         if (typeof window.renderCustomerOrderHub === 'function') {
             window.renderCustomerOrderHub();
         }
-        
-        // Panggil popup pesanan berhasil (dengan status offline jika tanpa internet)
+
         window.tampilkanPopupBerhasil(orderId, paymentMethod, finalPayTotal, customerName);
-        
-        // Reset Keranjang, Form & Voucher
+
+        // Reset Keranjang, Form & Voucher seketika
         cart = [];
         window.appliedCheckoutVoucher = null;
-        if(document.getElementById('co-name')) document.getElementById('co-name').value = '';
-        if(document.getElementById('co-phone')) document.getElementById('co-phone').value = '';
+        if (document.getElementById('co-name')) document.getElementById('co-name').value = '';
+        if (document.getElementById('co-phone')) document.getElementById('co-phone').value = '';
         if (typeof window.validateCheckoutWhatsapp === 'function') window.validateCheckoutWhatsapp('', false);
-        if(document.getElementById('co-voucher-code')) document.getElementById('co-voucher-code').value = '';
-        if(document.getElementById('co-member')) document.getElementById('co-member').checked = false;
-        if(document.getElementById('co-member-wa-confirm')) document.getElementById('co-member-wa-confirm').checked = false;
+        if (document.getElementById('co-voucher-code')) document.getElementById('co-voucher-code').value = '';
+        if (document.getElementById('co-member')) document.getElementById('co-member').checked = false;
+        if (document.getElementById('co-member-wa-confirm')) document.getElementById('co-member-wa-confirm').checked = false;
         if (document.getElementById('co-wa-proof-status')) document.getElementById('co-wa-proof-status').classList.add('hidden');
-        
+
         const bannerVoucher = document.getElementById('co-active-voucher-banner');
         if (bannerVoucher) { bannerVoucher.innerHTML = ''; bannerVoucher.classList.add('hidden'); }
         const badgeVoucher = document.getElementById('co-voucher-badge');
@@ -9744,13 +9938,96 @@ window.prosesCheckout = async () => {
         if (document.getElementById('co-preorder-date')) document.getElementById('co-preorder-date').value = '';
         if (document.getElementById('co-preorder-time')) document.getElementById('co-preorder-time').value = '13:00';
         if (typeof window.togglePreOrderOptions === 'function') window.togglePreOrderOptions();
-        
+
         window.updateCartBadge();
         window.closeModalCheckout();
-        
+
+        if (btnCheckout) {
+            btnCheckout.innerHTML = originalBtnText;
+            btnCheckout.disabled = false;
+        }
+
+        // Kirim ke Firebase secara paralel di background agar checkout terasa instan tanpa menunggu jaringan
+        if (!isOfflineOrder && navigator.onLine && window.isAppOnline !== false) {
+            (async () => {
+                try {
+                    const bgTasks = [];
+                    const pushPromise = push(ref(db, 'orders'), window.sanitizeOrderForCloud(cloudPayloadSnapshot));
+                    bgTasks.push(pushPromise);
+
+                    if (memberSnap && standardPhone) {
+                        bgTasks.push(update(ref(db, `members/${standardPhone}`), memberSnap).catch(() => {}));
+                        if (window.cachedNonMembers && (window.cachedNonMembers[standardPhone] || window.cachedNonMembers[cleanPhone])) {
+                            bgTasks.push(remove(ref(db, `non_members/${standardPhone}`)).catch(() => {}));
+                            delete window.cachedNonMembers[standardPhone];
+                        }
+                    } else if (nonMemberSnap && standardPhone) {
+                        bgTasks.push((async () => {
+                            try {
+                                const nmSnap = await get(ref(db, `non_members/${standardPhone}`)).catch(() => null);
+                                if (nmSnap && nmSnap.exists()) {
+                                    const remoteNm = nmSnap.val() || {};
+                                    nonMemberSnap.totalOrders = Number(remoteNm.totalOrders || 0) + 1;
+                                    nonMemberSnap.totalSpent = Number(remoteNm.totalSpent || 0) + finalPayTotal;
+                                    nonMemberSnap.firstSeen = remoteNm.firstSeen || nonMemberSnap.firstSeen;
+                                    nonMemberSnap.vouchers = remoteNm.vouchers || nonMemberSnap.vouchers;
+                                    if (window.cachedNonMembers) window.cachedNonMembers[standardPhone] = nonMemberSnap;
+                                }
+                                await update(ref(db, `non_members/${standardPhone}`), nonMemberSnap);
+                            } catch (e) {}
+                        })());
+                    }
+
+                    const pushedRef = await pushPromise;
+                    const fbKey = pushedRef?.key || orderId;
+                    cloudPayloadSnapshot.firebaseKey = fbKey;
+                    cloudPayloadSnapshot.isOffline = false;
+                    cloudPayloadSnapshot.synced = true;
+
+                    if (typeof globalOrders === 'object' && globalOrders && globalOrders[orderId]) {
+                        globalOrders[orderId].firebaseKey = fbKey;
+                        globalOrders[orderId].isOffline = false;
+                        globalOrders[orderId].synced = true;
+                    }
+                    if (fbKey && fbKey !== orderId) {
+                        update(ref(db, `orders/${fbKey}`), { firebaseKey: fbKey, synced: true, isOffline: false }).catch(() => {});
+                    }
+                    try {
+                        let savedOrders = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+                        if (Array.isArray(savedOrders)) {
+                            savedOrders = savedOrders.map(o => (o && (o.orderId === orderId || o.id === orderId)) ? { ...o, firebaseKey: fbKey, isOffline: false, synced: true } : o);
+                            localStorage.setItem('mainstay_offline_orders', JSON.stringify(savedOrders));
+                        }
+                    } catch (e) {}
+                    if (typeof window.saveCustomerTrackedOrder === 'function') {
+                        window.saveCustomerTrackedOrder(cloudPayloadSnapshot, etaSnapshot);
+                    }
+                    if (typeof window.syncCustomerTrackedOrdersListeners === 'function') {
+                        window.syncCustomerTrackedOrdersListeners();
+                    }
+                } catch (netErr) {
+                    console.warn("Gagal kirim background, alihkan ke antrean offline:", netErr);
+                    cloudPayloadSnapshot.isOffline = true;
+                    cloudPayloadSnapshot.synced = false;
+                    window.posSyncEngine.enqueue('order', cloudPayloadSnapshot, {
+                        memberPhone: memberSnap ? standardPhone : '',
+                        memberPayload: memberSnap,
+                        nonMemberPhone: nonMemberSnap ? standardPhone : '',
+                        nonMemberPayload: nonMemberSnap
+                    });
+                    if (typeof window.saveCustomerTrackedOrder === 'function') {
+                        window.saveCustomerTrackedOrder(cloudPayloadSnapshot, etaSnapshot);
+                    }
+                    if (typeof window.renderCustomerOrderHub === 'function') {
+                        window.renderCustomerOrderHub();
+                    }
+                }
+            })();
+        } else if (typeof window.syncCustomerTrackedOrdersListeners === 'function') {
+            window.syncCustomerTrackedOrdersListeners();
+        }
     } catch (error) {
         console.error("Checkout Handler Note:", error);
-        // Tetap pastikan pesanan tersimpan secara lokal
         payload.isOffline = true;
         payload.synced = false;
         window.posSyncEngine.enqueue('order', payload);
@@ -9765,7 +10042,6 @@ window.prosesCheckout = async () => {
         window.updateCartBadge();
         window.closeModalCheckout();
     } finally {
-        // Kembalikan tombol ke keadaan semula
         if (btnCheckout) {
             btnCheckout.innerHTML = originalBtnText;
             btnCheckout.disabled = false;
@@ -9828,6 +10104,11 @@ window.saveCustomerTrackedOrder = (orderPayload, etaSnapshot = null) => {
         diskonVoucher: Number(orderPayload.diskonVoucher || 0),
         voucher: orderPayload.voucher || null,
         paymentMethod: orderPayload.paymentMethod || orderPayload.metode || 'Tunai',
+        isPaid: orderPayload.isPaid !== undefined ? Boolean(orderPayload.isPaid) : true,
+        paymentStatus: orderPayload.paymentStatus || (orderPayload.isPaid === false ? 'menunggu_konfirmasi' : 'lunas'),
+        paymentExpiresAt: orderPayload.paymentExpiresAt ? Number(orderPayload.paymentExpiresAt) : null,
+        cancelReason: orderPayload.cancelReason || null,
+        cancelledBy: orderPayload.cancelledBy || null,
         status: orderPayload.status || (orderPayload.isPreOrder ? 'preorder' : 'pending'),
         isPreOrder: Boolean(orderPayload.isPreOrder),
         pickupDate: orderPayload.pickupDate || null,
@@ -10009,10 +10290,16 @@ window.fetchCustomerQueueEstimate = async (forceRefresh = false) => {
 window.computeTrackedOrderEtaLabel = (ord) => {
     if (!ord) return '';
     const st = String(ord.status || 'pending').toLowerCase().trim();
-    if (st === 'selesai' || st === 'completed' || st === 'lunas') {
+    const isDone = (typeof window.isSelesaiStatus === 'function' ? window.isSelesaiStatus(st) : false)
+        || st === 'selesai' || st === 'completed' || st === 'siap' || st === 'ready' || st === 'done' || st === 'lunas';
+    if (isDone) {
         return 'Siap diambil di kasir';
     }
     if (st === 'batal' || st === 'dibatalkan' || st === 'cancelled') {
+        const paySt = String(ord.paymentStatus || '').toLowerCase();
+        if (paySt === 'kedaluwarsa' || ord.cancelledBy === 'system_timeout') {
+            return 'Melewati batas waktu bayar';
+        }
         return 'Pesanan dibatalkan';
     }
     if (ord.isPreOrder || st === 'preorder') {
@@ -10021,7 +10308,9 @@ window.computeTrackedOrderEtaLabel = (ord) => {
         return `Jadwal ambil: ${d}${t ? ' · ' + t : ''}`;
     }
     const elapsedMin = Math.max(0, Math.floor((Date.now() - Number(ord.timestamp || Date.now())) / 60000));
-    if (st === 'proses' || st === 'dapur' || st === 'masak') {
+    const isProc = (typeof window.isProsesStatus === 'function' ? window.isProsesStatus(st) : false)
+        || st === 'proses' || st === 'dapur' || st === 'masak';
+    if (isProc) {
         const remMax = Math.max(2, Math.min(8, Number(ord.estimatedMaxWait || 6) - elapsedMin));
         const remMin = Math.max(1, remMax - 2);
         return `Sedang diracik · ~${remMin}–${remMax} menit lagi`;
@@ -10035,6 +10324,12 @@ window.syncCustomerTrackedOrdersListeners = () => {
     if (typeof onValue !== 'function' || typeof ref !== 'function' || typeof db === 'undefined' || !db) return;
     if (!navigator.onLine || window.isAppOnline === false) return;
 
+    const isDoneSt = (s) => {
+        const st = String(s || '').toLowerCase().trim();
+        return (typeof window.isSelesaiStatus === 'function' ? window.isSelesaiStatus(st) : false)
+            || st === 'selesai' || st === 'completed' || st === 'siap' || st === 'ready' || st === 'done' || st === 'lunas' || st.includes('selesai');
+    };
+
     const list = window.getCustomerTrackedOrders();
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
@@ -10045,7 +10340,7 @@ window.syncCustomerTrackedOrdersListeners = () => {
         if (ord.isOffline && !ord.synced) return false;
         const st = String(ord.status || '').toLowerCase().trim();
         if (st === 'batal' || st === 'dibatalkan' || st === 'cancelled') return false;
-        if (st === 'selesai' || st === 'completed') return false;
+        if (isDoneSt(st)) return false;
         return Number(ord.timestamp || 0) >= todayMs || Boolean(ord.isPreOrder);
     });
 
@@ -10069,6 +10364,7 @@ window.syncCustomerTrackedOrdersListeners = () => {
             if (!snap.exists()) return;
             const remote = snap.val() || {};
             const remoteStatus = String(remote.status || 'pending').toLowerCase().trim();
+            const remoteIsDone = isDoneSt(remoteStatus);
 
             const curList = window.getCustomerTrackedOrders();
             let didChange = false;
@@ -10076,18 +10372,30 @@ window.syncCustomerTrackedOrdersListeners = () => {
             const updatedList = curList.map(item => {
                 if (!item || (item.firebaseKey !== fbKey && item.orderId !== ord.orderId)) return item;
                 const prevStatus = String(item.status || 'pending').toLowerCase().trim();
-                if (prevStatus !== remoteStatus || item.isOffline) {
+                const prevIsDone = isDoneSt(prevStatus);
+                // Jangan pernah menurunkan status pesanan yang sudah siap/selesai
+                if (prevIsDone && !remoteIsDone) return item;
+                const nextStatus = remote.status || item.status;
+                const nextPayStatus = remote.paymentStatus || item.paymentStatus || (remote.isPaid === false ? 'menunggu_konfirmasi' : 'lunas');
+                const nextIsPaid = remote.isPaid !== undefined ? Boolean(remote.isPaid) : item.isPaid;
+                const nextExpires = remote.paymentExpiresAt !== undefined ? (remote.paymentExpiresAt ? Number(remote.paymentExpiresAt) : null) : item.paymentExpiresAt;
+                if (prevStatus !== remoteStatus || item.isOffline || nextPayStatus !== item.paymentStatus || nextIsPaid !== item.isPaid || nextExpires !== item.paymentExpiresAt) {
                     didChange = true;
                 }
-                if (prevStatus !== 'selesai' && prevStatus !== 'completed' && (remoteStatus === 'selesai' || remoteStatus === 'completed')) {
+                if (!prevIsDone && remoteIsDone) {
                     becameReady = true;
                 }
                 return {
                     ...item,
-                    status: remote.status || item.status,
+                    status: nextStatus,
+                    isPaid: nextIsPaid,
+                    paymentStatus: nextPayStatus,
+                    paymentExpiresAt: nextExpires,
+                    cancelReason: remote.cancelReason || item.cancelReason || null,
+                    cancelledBy: remote.cancelledBy || item.cancelledBy || null,
                     updatedAt: Number(remote.updatedAt || Date.now()),
                     prosesTimestamp: remote.prosesTimestamp || item.prosesTimestamp || null,
-                    selesaiTimestamp: remote.selesaiTimestamp || item.selesaiTimestamp || null,
+                    selesaiTimestamp: remote.selesaiTimestamp || item.selesaiTimestamp || (remoteIsDone ? Date.now() : null),
                     isOffline: false,
                     synced: true
                 };
@@ -10106,10 +10414,15 @@ window.syncCustomerTrackedOrdersListeners = () => {
                         window.showNotification(`Pesanan #${ord.orderId} sudah selesai dan siap diambil di kasir!`, 'success');
                     }
                 }
+                if (remoteStatus === 'batal' && (remote.paymentStatus === 'kedaluwarsa' || remote.cancelledBy === 'system_timeout')) {
+                    if (typeof window.showNotification === 'function') {
+                        window.showNotification(`Pesanan #${ord.orderId} dibatalkan otomatis karena melewati batas waktu pembayaran.`, 'warning');
+                    }
+                }
                 if (typeof window.renderCustomerOrderHub === 'function') {
                     window.renderCustomerOrderHub();
                 }
-                if (remoteStatus === 'selesai' || remoteStatus === 'completed' || remoteStatus === 'batal' || remoteStatus === 'dibatalkan') {
+                if (remoteIsDone || remoteStatus === 'batal' || remoteStatus === 'dibatalkan' || remoteStatus === 'cancelled') {
                     try {
                         const u = window._customerOrderListeners.get(fbKey);
                         if (typeof u === 'function') u();
@@ -10247,13 +10560,63 @@ window.renderCustomerOrderHub = () => {
         return;
     }
 
-    const tracked = window.getCustomerTrackedOrders();
+    const isDoneSt = (s) => {
+        const st = String(s || '').toLowerCase().trim();
+        return (typeof window.isSelesaiStatus === 'function' ? window.isSelesaiStatus(st) : false)
+            || st === 'selesai' || st === 'completed' || st === 'siap' || st === 'ready' || st === 'done' || st === 'lunas' || st.includes('selesai');
+    };
+    const isProcSt = (s) => {
+        const st = String(s || '').toLowerCase().trim();
+        return (typeof window.isProsesStatus === 'function' ? window.isProsesStatus(st) : false)
+            || st === 'proses' || st === 'dapur' || st === 'masak';
+    };
+
+    // Sinkronkan status terbaru dari globalOrders (jika tersedia di sesi yang sama) tanpa menurunkan status selesai
+    const trackedRaw = window.getCustomerTrackedOrders();
+    const globalMap = (typeof window.globalOrders === 'object' && window.globalOrders)
+        ? window.globalOrders
+        : ((typeof globalOrders === 'object' && globalOrders) ? globalOrders : null);
+    let listMutated = false;
+    const tracked = trackedRaw.map(ord => {
+        if (!ord || !ord.orderId) return ord;
+        if (!globalMap) return ord;
+        const oid = String(ord.orderId);
+        const remote = (ord.firebaseKey && globalMap[ord.firebaseKey])
+            || globalMap[oid]
+            || Object.values(globalMap).find(o => o && (String(o.orderId || o.id || '') === oid));
+        if (!remote) return ord;
+        const localIsDone = isDoneSt(ord.status);
+        const remoteIsDone = isDoneSt(remote.status);
+        if (localIsDone && !remoteIsDone) return ord;
+        const nextSt = remote.status || ord.status;
+        const nextPaySt = remote.paymentStatus || ord.paymentStatus || (remote.isPaid === false ? 'menunggu_konfirmasi' : 'lunas');
+        const nextIsPaid = remote.isPaid !== undefined ? Boolean(remote.isPaid) : ord.isPaid;
+        const nextExp = remote.paymentExpiresAt !== undefined ? (remote.paymentExpiresAt ? Number(remote.paymentExpiresAt) : null) : ord.paymentExpiresAt;
+        if (String(nextSt).toLowerCase() !== String(ord.status || '').toLowerCase() || nextPaySt !== ord.paymentStatus || nextIsPaid !== ord.isPaid || nextExp !== ord.paymentExpiresAt) {
+            listMutated = true;
+            return {
+                ...ord,
+                status: nextSt,
+                isPaid: nextIsPaid,
+                paymentStatus: nextPaySt,
+                paymentExpiresAt: nextExp,
+                cancelReason: remote.cancelReason || ord.cancelReason || null,
+                cancelledBy: remote.cancelledBy || ord.cancelledBy || null,
+                prosesTimestamp: remote.prosesTimestamp || ord.prosesTimestamp || null,
+                selesaiTimestamp: remote.selesaiTimestamp || ord.selesaiTimestamp || (remoteIsDone ? Date.now() : null)
+            };
+        }
+        return ord;
+    });
+    if (listMutated && typeof window.saveCustomerTrackedOrdersList === 'function') {
+        window.saveCustomerTrackedOrdersList(tracked);
+    }
+
     const pendingQueue = (window.posSyncEngine && typeof window.posSyncEngine.getPendingQueue === 'function')
         ? window.posSyncEngine.getPendingQueue().filter(q => q && q.type === 'order')
         : [];
     const pendingQueueIds = new Set(pendingQueue.map(q => String(q.id || '')));
 
-    const now = Date.now();
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const todayMs = startOfToday.getTime();
@@ -10268,22 +10631,30 @@ window.renderCustomerOrderHub = () => {
         const isQueuedOffline = pendingQueueIds.has(oid) || (ord.isOffline && !ord.synced);
         const st = String(ord.status || 'pending').toLowerCase().trim();
         const ts = Number(ord.timestamp || 0);
-        const selesaiAgeMs = ord.selesaiTimestamp ? (now - Number(ord.selesaiTimestamp)) : (now - ts);
         const isToday = ts >= todayMs;
+        const isDone = isDoneSt(st);
+        const isProc = isProcSt(st);
+        const isCancel = st === 'batal' || st === 'dibatalkan' || st === 'cancelled';
+        const isAutoCancel = isCancel && (String(ord.paymentStatus || '').toLowerCase() === 'kedaluwarsa' || ord.cancelledBy === 'system_timeout');
 
+        // Pesanan Siap/Selesai (dan auto-cancel kedaluwarsa) tetap tampil sampai pengguna menekan X
         const isActiveCard = isQueuedOffline
-            || (isToday && (st === 'pending' || st === 'proses' || st === 'dapur' || st === 'masak'))
-            || (ord.isPreOrder && st !== 'batal' && st !== 'dibatalkan' && st !== 'selesai')
-            || (isToday && (st === 'selesai' || st === 'completed') && selesaiAgeMs <= 90 * 60 * 1000);
+            || (isToday && !isCancel && !isDone && (st === 'pending' || isProc || !st))
+            || (ord.isPreOrder && !isCancel && !isDone)
+            || isDone
+            || isAutoCancel;
 
         if (isActiveCard) {
             activeOrders.push({ ...ord, isQueuedOffline });
-        } else if (st !== 'batal' && st !== 'dibatalkan') {
+        } else if (!isCancel) {
             recentRepeatOrders.push(ord);
         }
     });
 
-    if (activeOrders.length === 0 && recentRepeatOrders.length === 0) {
+    const dismissedRepeatTs = Number(localStorage.getItem('mainstay_recent_repeat_dismissed_ts_v1') || 0);
+    const visibleRepeatOrders = recentRepeatOrders.filter(o => Number(o?.timestamp || 0) > dismissedRepeatTs);
+
+    if (activeOrders.length === 0 && visibleRepeatOrders.length === 0) {
         hub.classList.add('hidden');
         hub.innerHTML = '';
         return;
@@ -10291,18 +10662,28 @@ window.renderCustomerOrderHub = () => {
 
     const isOnlineNow = navigator.onLine && window.isAppOnline !== false;
 
-    const activeCardsHtml = activeOrders.slice(0, 3).map(ord => {
+    const activeCardsHtml = activeOrders.slice(0, 4).map(ord => {
         const st = String(ord.status || 'pending').toLowerCase().trim();
-        const isReady = st === 'selesai' || st === 'completed';
-        const isProcess = st === 'proses' || st === 'dapur' || st === 'masak';
+        const isReady = isDoneSt(st);
+        const isProcess = !isReady && isProcSt(st);
         const isPre = Boolean(ord.isPreOrder || st === 'preorder');
         const stepIdx = isReady ? 3 : (isProcess ? 2 : 1);
+
+        const isAutoExpired = (st === 'batal' || st === 'dibatalkan' || st === 'cancelled')
+            && (String(ord.paymentStatus || '').toLowerCase() === 'kedaluwarsa' || ord.cancelledBy === 'system_timeout');
+        const isWaitingPay = !isReady && !isProcess && !isAutoExpired && !ord.isQueuedOffline
+            && (ord.isPaid === false || String(ord.paymentStatus || '').toLowerCase() === 'menunggu_konfirmasi');
+        const payExpMs = Number(ord.paymentExpiresAt || 0);
+        const isUrgentPay = isWaitingPay && payExpMs > 0 && (payExpMs - Date.now() <= 3 * 60 * 1000);
 
         let statusText = 'Diterima · Menunggu Antrean';
         let statusTextColor = 'text-amber-700';
         if (ord.isQueuedOffline) {
             statusText = 'Antrean Offline (Menunggu Wi-Fi)';
             statusTextColor = 'text-amber-800';
+        } else if (isAutoExpired) {
+            statusText = 'Dibatalkan Otomatis (Lewat Batas Bayar)';
+            statusTextColor = 'text-rose-700';
         } else if (isReady) {
             statusText = 'Siap Diambil di Meja Kasir';
             statusTextColor = 'text-emerald-700';
@@ -10312,6 +10693,9 @@ window.renderCustomerOrderHub = () => {
         } else if (isPre) {
             statusText = 'Pre-Order Terjadwal';
             statusTextColor = 'text-amber-700';
+        } else if (isWaitingPay) {
+            statusText = 'Menunggu Verifikasi Pembayaran';
+            statusTextColor = isUrgentPay ? 'text-rose-700' : 'text-amber-700';
         }
 
         const etaText = window.computeTrackedOrderEtaLabel(ord);
@@ -10323,11 +10707,11 @@ window.renderCustomerOrderHub = () => {
         const safeNama = esc(ord.customerName || 'Pelanggan');
         const totalNum = Number(ord.total || 0);
 
-        const barFillPct = stepIdx === 3 ? '100%' : (stepIdx === 2 ? '66%' : '33%');
-        const barColor = isReady ? 'bg-emerald-600' : (isProcess ? 'bg-indigo-600' : 'bg-amber-500');
+        const barFillPct = isAutoExpired ? '100%' : (stepIdx === 3 ? '100%' : (stepIdx === 2 ? '66%' : '33%'));
+        const barColor = isAutoExpired ? 'bg-rose-500' : (isReady ? 'bg-emerald-600' : (isProcess ? 'bg-indigo-600' : (isUrgentPay ? 'bg-rose-500' : 'bg-amber-500')));
 
         return `
-            <div class="bg-white rounded-2xl p-3.5 border ${isReady ? 'border-emerald-200' : 'border-slate-200'} shadow-xs space-y-2.5 transition-all duration-300">
+            <div class="bg-white rounded-2xl p-3.5 border ${isAutoExpired ? 'border-rose-200' : (isReady ? 'border-emerald-200' : (isUrgentPay ? 'border-rose-200' : 'border-slate-200'))} shadow-xs space-y-2.5 transition-all duration-300">
                 <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-1.5 text-[11px] text-slate-500 tabular-nums flex-wrap">
@@ -10343,7 +10727,7 @@ window.renderCustomerOrderHub = () => {
                             <p class="text-xs sm:text-sm font-black text-slate-900">Rp ${totalNum.toLocaleString('id-ID')}</p>
                             <p class="text-[10px] font-medium text-slate-500">${safeMetode}</p>
                         </div>
-                        ${isReady ? `
+                        ${(isReady || isAutoExpired) ? `
                             <button type="button" onclick="window.hapusTrackedOrder('${safeOid}')" title="Hapus pesanan ini" aria-label="Hapus pesanan ini" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 flex items-center justify-center transition active:scale-90 cursor-pointer shrink-0">
                                 <i class="fa-solid fa-xmark text-xs"></i>
                             </button>
@@ -10352,6 +10736,7 @@ window.renderCustomerOrderHub = () => {
                 </div>
 
                 <!-- Ringkas 3-Step Real-Time Prep Tracker -->
+                ${!isAutoExpired ? `
                 <div class="space-y-1.5">
                     <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                         <div class="h-full ${barColor} rounded-full transition-all duration-500" style="width:${barFillPct}"></div>
@@ -10370,12 +10755,22 @@ window.renderCustomerOrderHub = () => {
                             <span>Siap</span>
                         </span>
                     </div>
-                </div>
+                </div>` : ''}
 
-                ${(stepIdx === 1 && !ord.isQueuedOffline) ? `
-                    <div class="rounded-xl bg-amber-50/90 border border-amber-200/80 px-2.5 py-1.5 text-[10.5px] font-semibold text-amber-900 flex items-start gap-1.5 leading-snug">
-                        <i class="fa-solid fa-circle-info text-amber-600 shrink-0 mt-0.5 text-[11px]"></i>
-                        <span>Pesanan dapat dibatalkan di waktu tertentu jika pembayaran belum segera diselesaikan.</span>
+                ${(stepIdx === 1 && !ord.isQueuedOffline && !isAutoExpired) ? `
+                    <div class="rounded-xl ${isUrgentPay ? 'bg-rose-50/90 border-rose-200 text-rose-900' : 'bg-amber-50/90 border-amber-200/80 text-amber-900'} border px-2.5 py-1.5 text-[10.5px] font-semibold flex items-center justify-between gap-2 leading-snug">
+                        <div class="flex items-start gap-1.5 min-w-0">
+                            <i class="fa-solid ${isUrgentPay ? 'fa-clock text-rose-600' : 'fa-circle-info text-amber-600'} shrink-0 mt-0.5 text-[11px]"></i>
+                            <span>${isWaitingPay && payExpMs > 0 ? 'Selesaikan pembayaran sebelum waktu habis agar tidak batal otomatis.' : 'Pesanan dapat dibatalkan di waktu tertentu jika pembayaran belum segera diselesaikan.'}</span>
+                        </div>
+                        ${(isWaitingPay && payExpMs > 0) ? `<span data-payment-expires-at="${payExpMs}" data-payment-variant="customer" class="px-2 py-0.5 rounded-lg ${isUrgentPay ? 'bg-rose-600 text-white' : 'bg-amber-500 text-slate-950'} text-[11px] font-black font-mono tabular-nums whitespace-nowrap shrink-0">${window.formatPaymentCountdownMMSS ? window.formatPaymentCountdownMMSS(payExpMs) : ''}</span>` : ''}
+                    </div>
+                ` : ''}
+
+                ${isAutoExpired ? `
+                    <div class="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-2 text-[11px] font-semibold text-rose-800 flex items-start gap-1.5 leading-snug">
+                        <i class="fa-solid fa-ban text-rose-600 shrink-0 mt-0.5"></i>
+                        <span>Pesanan dibatalkan otomatis karena pembayaran belum terverifikasi hingga batas waktu berakhir. Silakan tekan <strong>Pesan Lagi</strong> untuk memesan ulang.</span>
                     </div>
                 ` : ''}
 
@@ -10401,19 +10796,27 @@ window.renderCustomerOrderHub = () => {
                     </div>
                 ` : ''}
 
-                <div class="flex items-center gap-2 pt-0.5">
-                    <button type="button" onclick="window.pesanLagiOrder('${safeOid}')" class="min-h-[40px] flex-1 bg-slate-900 hover:bg-black active:scale-[0.98] text-white text-xs font-black px-3.5 py-1.5 rounded-xl transition flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
-                        <i class="fa-solid fa-rotate-right text-amber-400"></i> Pesan Lagi
+                <div class="grid ${isReady ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 pt-0.5">
+                    <button type="button" onclick="window.pesanLagiOrder('${safeOid}')" class="min-w-0 w-full min-h-[38px] bg-slate-900 hover:bg-black active:scale-[0.98] text-white text-[11px] font-black px-2 py-1.5 rounded-xl transition flex items-center justify-center gap-1 whitespace-nowrap overflow-hidden cursor-pointer select-none">
+                        <i class="fa-solid fa-rotate-right text-amber-400 shrink-0 text-[10px]"></i>
+                        <span class="truncate">Pesan Lagi</span>
                     </button>
-                    <button type="button" onclick="window.tampilkanPopupBerhasil('${safeOid}', '${safeMetode}', ${totalNum}, '${safeNama.replace(/'/g, "\\'")}', ${isPre ? 'true' : 'false'})" class="min-h-[40px] bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-800 text-xs font-bold px-3.5 py-1.5 rounded-xl transition flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
-                        <i class="fa-solid fa-receipt"></i> Bukti
+                    ${isReady ? `
+                        <button type="button" onclick="window.downloadStrukLangsungTanpaPreview('${safeOid}', this)" class="min-w-0 w-full min-h-[38px] bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-[11px] font-black px-2 py-1.5 rounded-xl transition flex items-center justify-center gap-1 whitespace-nowrap overflow-hidden cursor-pointer select-none" title="Unduh struk pesanan">
+                            <i class="fa-solid fa-download shrink-0 text-[10px]"></i>
+                            <span class="truncate">Struk</span>
+                        </button>
+                    ` : ''}
+                    <button type="button" onclick="window.tampilkanPopupBerhasil('${safeOid}', '${safeMetode}', ${totalNum}, '${safeNama.replace(/'/g, "\\'")}', ${isPre ? 'true' : 'false'})" class="min-w-0 w-full min-h-[38px] bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-800 text-[11px] font-bold px-2 py-1.5 rounded-xl transition flex items-center justify-center gap-1 whitespace-nowrap overflow-hidden cursor-pointer select-none">
+                        <i class="fa-solid fa-receipt shrink-0 text-[10px]"></i>
+                        <span class="truncate">Bukti</span>
                     </button>
                 </div>
             </div>
         `;
     }).join('');
 
-    const repeatRowsHtml = recentRepeatOrders.slice(0, 3).map(ord => {
+    const repeatRowsHtml = visibleRepeatOrders.slice(0, 3).map(ord => {
         const oid = esc(ord.orderId);
         const itemSummary = Array.isArray(ord.items)
             ? ord.items.map(it => `${Math.max(1, Number(it.qty) || 1)}x ${it.name}`).join(', ')
@@ -10421,23 +10824,34 @@ window.renderCustomerOrderHub = () => {
         const dStr = ord.timestamp ? new Date(ord.timestamp).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) : '';
         const totalNum = Number(ord.total || 0);
         return `
-            <div class="flex items-center justify-between gap-3 py-2.5 border-b border-slate-100 last:border-b-0">
+            <div class="flex items-center justify-between gap-2.5 py-2.5 border-b border-slate-100 last:border-b-0">
                 <div class="min-w-0 flex-1">
                     <p class="text-xs font-bold text-slate-900 truncate">${esc(itemSummary)}</p>
-                    <p class="text-[11px] text-slate-500 tabular-nums mt-0.5">${oid}${dStr ? ' · ' + dStr : ''} · Rp ${totalNum.toLocaleString('id-ID')}</p>
+                    <p class="text-[11px] text-slate-500 tabular-nums mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5">
+                        <span class="whitespace-nowrap">${oid}</span>
+                        ${dStr ? `<span class="text-slate-300">·</span><span class="whitespace-nowrap">${dStr}</span>` : ''}
+                        <span class="text-slate-300">·</span>
+                        <span class="font-bold text-slate-700 whitespace-nowrap">Rp ${totalNum.toLocaleString('id-ID')}</span>
+                    </p>
                 </div>
-                <button type="button" onclick="window.pesanLagiOrder('${oid}')" class="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-black active:scale-95 text-white text-xs font-black whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5">
-                    <i class="fa-solid fa-rotate-right text-amber-400"></i> Pesan Lagi
+                <button type="button" onclick="window.pesanLagiOrder('${oid}')" class="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-black active:scale-95 text-white text-[11px] font-black whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 select-none">
+                    <i class="fa-solid fa-rotate-right text-amber-400 text-[10px]"></i> <span>Pesan Lagi</span>
                 </button>
             </div>
         `;
     }).join('');
 
-    const recentSectionHtml = recentRepeatOrders.length > 0 ? `
+    const latestRepeatTs = visibleRepeatOrders.reduce((mx, o) => Math.max(mx, Number(o?.timestamp || 0)), 0);
+    const recentSectionHtml = visibleRepeatOrders.length > 0 ? `
         <div class="bg-white rounded-2xl px-4 py-3 border border-slate-200 shadow-xs">
             <div class="flex items-center justify-between gap-2 pb-1">
-                <h3 class="text-xs font-black text-slate-900">Pesan Lagi Cepat</h3>
-                <span class="text-[11px] font-medium text-slate-500">1 ketuk ulang pesanan</span>
+                <div class="min-w-0">
+                    <h3 class="text-xs font-black text-slate-900 leading-tight">Pesan Lagi Cepat</h3>
+                    <p class="text-[10px] font-medium text-slate-400">1 ketuk ulang pesanan</p>
+                </div>
+                <button type="button" onclick="window.tutupPesanLagiCepat(${latestRepeatTs})" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 active:scale-90 text-slate-500 flex items-center justify-center shrink-0 transition cursor-pointer" title="Tutup kartu Pesan Lagi Cepat" aria-label="Tutup Pesan Lagi Cepat">
+                    <i class="fa-solid fa-xmark text-xs"></i>
+                </button>
             </div>
             <div>${repeatRowsHtml}</div>
         </div>
@@ -10446,6 +10860,152 @@ window.renderCustomerOrderHub = () => {
     hub.innerHTML = activeCardsHtml + recentSectionHtml;
     hub.classList.remove('hidden');
 };
+
+window.tutupPesanLagiCepat = (latestTs) => {
+    try {
+        const tsVal = Math.max(Number(latestTs || 0), Date.now());
+        localStorage.setItem('mainstay_recent_repeat_dismissed_ts_v1', String(tsVal));
+    } catch (e) {}
+    if (typeof window.renderCustomerOrderHub === 'function') {
+        window.renderCustomerOrderHub();
+    }
+};
+
+window.getQrisAutoCancelConfig = () => {
+    const s = window.storeSettings || {};
+    const enabled = s.qris_auto_cancel_enabled !== false;
+    const rawMin = Number(s.qris_auto_cancel_minutes);
+    const minutes = Number.isFinite(rawMin) && rawMin >= 1 ? Math.min(180, Math.round(rawMin)) : 15;
+    return { enabled, minutes };
+};
+
+window.isNonTunaiPayMethod = (method) => {
+    return /qris|transfer|bank|gopay|ovo|dana|shopee/i.test(String(method || ''));
+};
+
+window.isUnpaidQrisOrder = (ord) => {
+    if (!ord) return false;
+    const st = String(ord.status || '').toLowerCase().trim();
+    if (st !== 'pending' && st !== 'baru' && st !== 'masuk' && st !== '') return false;
+    if (ord.isPreOrder || st === 'preorder') return false;
+    const paySt = String(ord.paymentStatus || '').toLowerCase().trim();
+    return ord.isPaid === false || paySt === 'menunggu_konfirmasi';
+};
+
+window.formatPaymentCountdownMMSS = (expiresAtMs) => {
+    const remMs = Math.max(0, Number(expiresAtMs || 0) - Date.now());
+    const totalSec = Math.ceil(remMs / 1000);
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+};
+
+window.checkAndAutoCancelExpiredQrisOrders = async () => {
+    if (typeof currentRole !== 'undefined' && currentRole !== 'kasir' && currentRole !== 'owner') return;
+    if (!globalOrders || typeof globalOrders !== 'object') return;
+    const nowMs = Date.now();
+    const expiredEntries = [];
+    const seen = new Set();
+
+    Object.entries(globalOrders).forEach(([k, ord]) => {
+        if (!ord || typeof ord !== 'object') return;
+        if (!window.isUnpaidQrisOrder(ord)) return;
+        const expMs = Number(ord.paymentExpiresAt || 0);
+        if (!expMs || nowMs < expMs) return;
+        const oid = String(ord.orderId || ord.id || k).toUpperCase();
+        if (seen.has(oid)) return;
+        seen.add(oid);
+        expiredEntries.push({ key: k, fbKey: ord.firebaseKey || k, ord });
+    });
+
+    if (expiredEntries.length === 0) return;
+
+    for (const item of expiredEntries) {
+        const { key, fbKey, ord } = item;
+        const oCode = ord.orderId || ord.id || key;
+        const oCust = ord.customerName || ord.namaPelanggan || 'Pelanggan';
+        const oTotal = Number(ord.totalAmount ?? ord.total ?? 0);
+        const updatePayload = {
+            status: 'batal',
+            paymentStatus: 'kedaluwarsa',
+            cancelReason: 'Melewati batas waktu pembayaran QRIS',
+            cancelledBy: 'system_timeout',
+            cancelledAt: nowMs,
+            updatedAt: nowMs
+        };
+
+        // Perbarui memori lokal agar tidak memicu pembatalan ganda
+        Object.values(globalOrders).forEach(o => {
+            if (o && (o.orderId === oCode || o.id === oCode || o.firebaseKey === fbKey)) {
+                Object.assign(o, updatePayload);
+            }
+        });
+        try {
+            let saved = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            saved = saved.map(o => (o && (o.orderId === oCode || o.id === oCode || o.firebaseKey === fbKey)) ? { ...o, ...updatePayload } : o);
+            localStorage.setItem('mainstay_offline_orders', JSON.stringify(saved));
+        } catch (e) {}
+
+        try {
+            if (typeof db !== 'undefined' && db) {
+                await update(ref(db, `orders/${fbKey}`), updatePayload);
+                if (key && key !== fbKey) {
+                    await update(ref(db, `orders/${key}`), updatePayload).catch(() => {});
+                }
+            }
+        } catch (e) {}
+
+        if (typeof window.catatLogAktivitas === 'function') {
+            window.catatLogAktivitas({
+                category: 'auto_cancel_qris',
+                actionType: 'Auto-Cancel QRIS',
+                targetType: 'order',
+                targetKey: fbKey || key,
+                targetName: `#${oCode} (${oCust})`,
+                beforeVal: `MENUNGGU BAYAR • ${formatRupiah(oTotal)}`,
+                afterVal: 'BATAL OTOMATIS (KEDALUWARSA)',
+                summary: `Pesanan #${oCode} a.n. ${oCust} dibatalkan otomatis karena melewati batas waktu pembayaran QRIS/non-tunai.`
+            });
+        }
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi(`Pesanan #${oCode} (${oCust}) dibatalkan otomatis (waktu bayar habis).`, 'warning');
+        }
+    }
+
+    if (typeof window.renderKasirOrders === 'function') window.renderKasirOrders();
+    if (typeof window.updateLiveCashDrawer === 'function') window.updateLiveCashDrawer();
+    if (typeof window.renderCustomerOrderHub === 'function') window.renderCustomerOrderHub();
+};
+
+if (!window._qrisCountdownTickTimer) {
+    window._qrisCountdownTickTimer = setInterval(() => {
+        const nodes = document.querySelectorAll('[data-payment-expires-at]');
+        if (!nodes || nodes.length === 0) return;
+        const now = Date.now();
+        nodes.forEach(el => {
+            const exp = Number(el.getAttribute('data-payment-expires-at') || 0);
+            if (!exp) return;
+            const rem = Math.max(0, exp - now);
+            el.textContent = window.formatPaymentCountdownMMSS(exp);
+            const isUrgent = rem <= 3 * 60 * 1000;
+            const variant = el.getAttribute('data-payment-variant');
+            if (variant === 'customer' || variant === 'kasir') {
+                el.classList.toggle('bg-rose-600', isUrgent);
+                el.classList.toggle('text-white', isUrgent);
+                el.classList.toggle('bg-amber-500', !isUrgent);
+                el.classList.toggle('text-slate-950', !isUrgent);
+            }
+        });
+    }, 1000);
+}
+
+if (!window._qrisAutoCancelWatcherTimer) {
+    window._qrisAutoCancelWatcherTimer = setInterval(() => {
+        if (typeof window.checkAndAutoCancelExpiredQrisOrders === 'function') {
+            window.checkAndAutoCancelExpiredQrisOrders();
+        }
+    }, 15000);
+}
 
 if (!window._customerEtaRefreshTimer) {
     window._customerEtaRefreshTimer = setInterval(() => {
@@ -10614,6 +11174,9 @@ window.switchRoleView = (role) => {
         }
     
     if (role === 'owner') {
+        if (typeof window.syncOwnerBranchSwitcherUI === 'function') {
+            window.syncOwnerBranchSwitcherUI();
+        }
         if (typeof window.updateOwnerDashboard === 'function') {
             window.updateOwnerDashboard();
         }
@@ -11643,11 +12206,11 @@ window.renderKasirOrders = () => {
                 return `
                     <div class="flex justify-between items-start gap-2 text-xs py-1.5 border-b border-gray-100 last:border-0">
                         <div class="min-w-0 flex-1">
-                            <div class="font-bold text-gray-800 leading-snug break-words">
+                            <div class="font-bold text-gray-900 leading-snug break-words">
                                 <span class="text-amber-600 font-black tabular-nums mr-1">${itemQty}x</span>${escHtml(parsedItem.cleanName)}
                             </div>
-                            ${modsText ? `<div class="text-[11px] text-slate-600 font-medium mt-0.5 leading-snug break-words">${escHtml(modsText)}</div>` : ''}
-                            ${customNoteText ? `<div class="text-[11px] text-rose-600 font-semibold italic mt-0.5 leading-snug break-words">Catatan: ${escHtml(customNoteText)}</div>` : ''}
+                            ${modsText ? `<div class="text-[11px] text-slate-800 font-bold mt-0.5 leading-snug break-words">${escHtml(modsText)}</div>` : ''}
+                            ${customNoteText ? `<div class="inline-block text-[11px] text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded font-bold italic mt-1 leading-snug break-words">Catatan: ${escHtml(customNoteText)}</div>` : ''}
                         </div>
                         <span class="text-xs font-bold text-gray-600 shrink-0 whitespace-nowrap tabular-nums">
                             ${formatRupiah(itemPrice * itemQty)}
@@ -11809,16 +12372,35 @@ window.renderKasirOrders = () => {
                         </a>`;
                 }
 
+                const isUnpaidQrisCard = !isPreOrderCard && (typeof window.isUnpaidQrisOrder === 'function' ? window.isUnpaidQrisOrder(order) : (order.isPaid === false || String(order.paymentStatus || '').toLowerCase() === 'menunggu_konfirmasi'));
+                const cardPayExpMs = Number(order.paymentExpiresAt || 0);
+                const isCardUrgent = isUnpaidQrisCard && cardPayExpMs > 0 && (cardPayExpMs - Date.now() <= 3 * 60 * 1000);
+                const qrisVerifyStripHtml = isUnpaidQrisCard ? `
+                    <div class="px-2.5 py-1.5 rounded-xl ${isCardUrgent ? 'bg-rose-50 border-rose-300 text-rose-900' : 'bg-amber-50 border-amber-300 text-amber-950'} border flex items-center justify-between gap-2 text-[10.5px] font-bold">
+                        <span class="flex items-center gap-1.5 min-w-0 truncate">
+                            <i class="fa-solid fa-qrcode ${isCardUrgent ? 'text-rose-600' : 'text-amber-600'} shrink-0"></i>
+                            <span class="truncate">Menunggu Verifikasi Bayar</span>
+                        </span>
+                        ${cardPayExpMs > 0 ? `<span data-payment-expires-at="${cardPayExpMs}" data-payment-variant="kasir" class="px-1.5 py-0.5 rounded-md ${isCardUrgent ? 'bg-rose-600 text-white' : 'bg-amber-500 text-slate-950'} text-[10px] font-black font-mono tabular-nums shrink-0">${window.formatPaymentCountdownMMSS ? window.formatPaymentCountdownMMSS(cardPayExpMs) : ''}</span>` : `<span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 shrink-0">Cek Mutasi</span>`}
+                    </div>` : '';
+
                 actionButtons = `
                     <div class="flex flex-col gap-2 mt-3 pt-2 border-t border-gray-100">
+                        ${qrisVerifyStripHtml}
                         ${htmlTombolCekWa}
                         <button onclick="window.bukaModalEditPesananMasuk('${key}')" class="kasir-action-btn w-full bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 p-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer">
                             <i class="fa-solid fa-pen-to-square"></i> Edit Menu Pesanan
                         </button>
                         <div class="flex gap-2">
-                            <button onclick="window.updateOrderStatus('${key}', 'proses')" class="kasir-action-btn flex-1 bg-amber-500 text-white hover:bg-amber-600 p-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer">
-                                <i class="fa-solid fa-fire-burner"></i> <span>Terima &amp; Kirim ke Dapur</span>
-                            </button>
+                            ${isUnpaidQrisCard ? `
+                                <button onclick="window.updateOrderStatus('${key}', 'proses', { verifyPayment: true })" class="kasir-action-btn flex-1 bg-emerald-600 text-white hover:bg-emerald-700 p-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer">
+                                    <i class="fa-solid fa-circle-check"></i> <span>Verifikasi &amp; Terima</span>
+                                </button>
+                            ` : `
+                                <button onclick="window.updateOrderStatus('${key}', 'proses')" class="kasir-action-btn flex-1 bg-amber-500 text-white hover:bg-amber-600 p-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer">
+                                    <i class="fa-solid fa-fire-burner"></i> <span>Terima &amp; Kirim ke Dapur</span>
+                                </button>
+                            `}
                             <button onclick="window.batalOrder('${key}')" class="kasir-action-btn bg-gray-100 text-red-500 px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-red-50 flex items-center justify-center gap-1 cursor-pointer">
                                 <i class="fa-solid fa-ban"></i> <span>Batal</span>
                             </button>
@@ -12430,7 +13012,7 @@ window.potongStokOtomatisDariOrder = async (targetOrder, safeKey, actualFirebase
     return deductions;
 };
 
-window.updateOrderStatus = async (orderKey, newStatus) => {
+window.updateOrderStatus = async (orderKey, newStatus, opts = {}) => {
     try {
         const safeKey = String(orderKey || '').trim();
         if (!safeKey) return;
@@ -12475,6 +13057,22 @@ window.updateOrderStatus = async (orderKey, newStatus) => {
         const prosesTs = isProsesNow ? (Number(preCheckOrder?.prosesTimestamp) || nowTs) : null;
         const waktuProsesStr = isProsesNow ? (preCheckOrder?.waktuProses || new Date().toLocaleTimeString('id-ID')) : null;
 
+        const shouldVerifyPay = Boolean(opts?.verifyPayment)
+            || ((isProsesNow || isSelesaiNow) && preCheckOrder && (preCheckOrder.isPaid === false || String(preCheckOrder.paymentStatus || '').toLowerCase() === 'menunggu_konfirmasi'));
+        const verifierName = shouldVerifyPay
+            ? ((window.activeStaff?.name || localStorage.getItem('mainstay_staff_name') || 'Kasir'))
+            : null;
+
+        const applyPaymentVerify = (obj) => {
+            if (!shouldVerifyPay || !obj) return;
+            obj.isPaid = true;
+            obj.paymentStatus = 'lunas';
+            obj.preOrderPaymentConfirmed = true;
+            obj.paymentExpiresAt = null;
+            obj.paymentVerifiedBy = verifierName;
+            obj.paymentVerifiedAt = nowTs;
+        };
+
         // 1. Temukan order target di globalOrders
         if (globalOrders && globalOrders[safeKey]) {
             targetOrder = globalOrders[safeKey];
@@ -12488,6 +13086,7 @@ window.updateOrderStatus = async (orderKey, newStatus) => {
                 targetOrder.selesaiTimestamp = selesaiTs;
                 targetOrder.waktuSelesai = waktuSelesaiStr;
             }
+            applyPaymentVerify(targetOrder);
             if (targetOrder.firebaseKey) actualFirebaseKey = targetOrder.firebaseKey;
         } else if (globalOrders) {
             for (const [k, ord] of Object.entries(globalOrders)) {
@@ -12504,6 +13103,7 @@ window.updateOrderStatus = async (orderKey, newStatus) => {
                         ord.selesaiTimestamp = selesaiTs;
                         ord.waktuSelesai = waktuSelesaiStr;
                     }
+                    applyPaymentVerify(ord);
                     targetOrder = ord;
                     actualFirebaseKey = ord.firebaseKey || k;
                     break;
@@ -12526,6 +13126,7 @@ window.updateOrderStatus = async (orderKey, newStatus) => {
                         targetOrder.selesaiTimestamp = selesaiTs;
                         targetOrder.waktuSelesai = waktuSelesaiStr;
                     }
+                    applyPaymentVerify(targetOrder);
                     globalOrders[safeKey] = targetOrder;
                     if (foundOff.firebaseKey) actualFirebaseKey = foundOff.firebaseKey;
                 }
@@ -12557,6 +13158,7 @@ window.updateOrderStatus = async (orderKey, newStatus) => {
                             o.stockDeductions = targetOrder.stockDeductions;
                         }
                     }
+                    applyPaymentVerify(o);
                 }
             });
         }
@@ -12583,6 +13185,7 @@ window.updateOrderStatus = async (orderKey, newStatus) => {
                             updated.stockDeductions = targetOrder.stockDeductions;
                         }
                     }
+                    applyPaymentVerify(updated);
                     return updated;
                 }
                 return o;
@@ -12643,6 +13246,17 @@ window.updateOrderStatus = async (orderKey, newStatus) => {
             if (targetOrder?.stockDeducted) {
                 updatePayload.stockDeducted = true;
                 updatePayload.stockDeductedAt = targetOrder.stockDeductedAt || nowTs;
+            }
+        }
+        if (shouldVerifyPay) {
+            updatePayload.isPaid = true;
+            updatePayload.paymentStatus = 'lunas';
+            updatePayload.preOrderPaymentConfirmed = true;
+            updatePayload.paymentExpiresAt = null;
+            updatePayload.paymentVerifiedBy = verifierName;
+            updatePayload.paymentVerifiedAt = nowTs;
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi(`Pembayaran #${targetOrder?.orderId || safeKey} diverifikasi & diteruskan ke dapur.`, 'success');
             }
         }
 
@@ -12856,6 +13470,65 @@ try {
     };
 } catch(e) {}
 
+window.bukaModalAlasanBatal = ({ code = '-', name = 'Pelanggan', onConfirm = null } = {}) => {
+    const old = document.getElementById('modal-alasan-batal-audit');
+    if (old) old.remove();
+    const reasons = [
+        'Pelanggan ubah menu',
+        'Belum bayar / batal',
+        'Salah input kasir',
+        'Stok habis',
+        'Duplikat order'
+    ];
+    const modal = document.createElement('div');
+    modal.id = 'modal-alasan-batal-audit';
+    modal.className = 'fixed inset-0 z-[100020] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 fade-in';
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    modal.innerHTML = `
+        <div class="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl border border-rose-100 space-y-3.5">
+            <div class="flex items-start gap-3">
+                <div class="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center shrink-0">
+                    <i class="fa-solid fa-ban"></i>
+                </div>
+                <div class="min-w-0">
+                    <h3 class="text-sm font-black text-slate-900">Batalkan Pesanan #${esc(code)}?</h3>
+                    <p class="text-[11px] text-slate-500 mt-0.5 truncate">${esc(name)} • Pilih alasan cepat untuk log audit</p>
+                </div>
+            </div>
+            <div class="flex flex-wrap gap-1.5" id="batal-reason-chips">
+                ${reasons.map((r, i) => `
+                    <button type="button" data-reason="${esc(r)}" class="batal-chip-btn px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${i === 0 ? 'bg-rose-600 text-white border-rose-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-rose-300'}">${esc(r)}</button>
+                `).join('')}
+            </div>
+            <input type="text" id="batal-reason-note" placeholder="Catatan tambahan (opsional)..." class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 outline-none focus:border-rose-400">
+            <div class="flex gap-2 pt-1">
+                <button type="button" id="btn-cancel-alasan-modal" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black transition cursor-pointer">Kembali</button>
+                <button type="button" id="btn-confirm-alasan-modal" class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition active:scale-95 cursor-pointer">Ya, Batalkan</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+
+    let selectedReason = reasons[0];
+    modal.querySelectorAll('.batal-chip-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            selectedReason = btn.getAttribute('data-reason') || reasons[0];
+            modal.querySelectorAll('.batal-chip-btn').forEach(b => {
+                const active = b === btn;
+                b.className = `batal-chip-btn px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${active ? 'bg-rose-600 text-white border-rose-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-rose-300'}`;
+            });
+        });
+    });
+    modal.querySelector('#btn-cancel-alasan-modal')?.addEventListener('click', () => modal.remove());
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+    modal.querySelector('#btn-confirm-alasan-modal')?.addEventListener('click', async () => {
+        const extraNote = String(modal.querySelector('#batal-reason-note')?.value || '').trim();
+        const finalReason = extraNote ? `${selectedReason} — ${extraNote}` : selectedReason;
+        modal.remove();
+        if (typeof onConfirm === 'function') await onConfirm(finalReason);
+    });
+};
+
 window.batalOrder = async (orderKey) => {
     const safeKey = String(orderKey || '').trim();
     if (!safeKey) return;
@@ -12880,28 +13553,24 @@ window.batalOrder = async (orderKey) => {
         return;
     }
 
-    if (typeof window.tampilkanKonfirmasiGlobal === 'function') {
-        window.tampilkanKonfirmasiGlobal({
-            title: "Batalkan Pesanan?",
-            message: `Apakah Anda yakin ingin membatalkan & menghapus pesanan #${code} (${name})?`,
-            subtext: "Pesanan yang dibatalkan akan langsung dihapus dari antrean kasir.",
-            icon: "fa-ban",
-            confirmText: "Ya, Batalkan",
-            cancelText: "Batal / Kembali",
-            isDanger: true,
-            onConfirm: async () => {
-                await window.eksekusiBatalOrder(safeKey, actualFirebaseKey);
+    if (typeof window.bukaModalAlasanBatal === 'function') {
+        window.bukaModalAlasanBatal({
+            code,
+            name,
+            onConfirm: async (reason) => {
+                await window.eksekusiBatalOrder(safeKey, actualFirebaseKey, reason);
             }
         });
     } else {
-        await window.eksekusiBatalOrder(safeKey, actualFirebaseKey);
+        await window.eksekusiBatalOrder(safeKey, actualFirebaseKey, 'Dibatalkan kasir');
     }
 };
 
-window.eksekusiBatalOrder = async (orderKey, actualFirebaseKey = null) => {
+window.eksekusiBatalOrder = async (orderKey, actualFirebaseKey = null, cancelReason = '') => {
     try {
         const key1 = String(orderKey || '').trim();
         const key2 = String(actualFirebaseKey || '').trim();
+        const safeReason = String(cancelReason || 'Dibatalkan manual kasir').trim();
 
         // 0. Ambil snapshot data pesanan sebelum dihapus untuk Activity Log
         let deletedOrderSnapshot = null;
@@ -12967,8 +13636,8 @@ window.eksekusiBatalOrder = async (orderKey, actualFirebaseKey = null) => {
                 targetKey: key2 || key1,
                 targetName: `#${oCode} (${oCust})`,
                 beforeVal: `${oStatus.toUpperCase()} • ${formatRupiah(oTotal)}`,
-                afterVal: 'Dihapus / Dibatalkan',
-                summary: `Pesanan #${oCode} a.n. ${oCust}${oItemCount ? ` (${oItemCount} item)` : ''} senilai ${formatRupiah(oTotal)} dibatalkan & dihapus.`
+                afterVal: `Dibatalkan (${safeReason})`,
+                summary: `Pesanan #${oCode} a.n. ${oCust}${oItemCount ? ` (${oItemCount} item)` : ''} senilai ${formatRupiah(oTotal)} dibatalkan. Alasan: ${safeReason}.`
             });
         }
 
@@ -13137,7 +13806,17 @@ window.bukaModalEditPesananMasuk = (orderKey) => {
     window._editingOrderKey = orderKey;
     window._editingOrderCustomer = order.customerName || order.namaPelanggan || 'Pelanggan';
     window._editingOrderItems = JSON.parse(JSON.stringify(order.items || []));
-    window._editingOrderDiskon = Number(order.diskonVoucher || 0);
+    window._editingOrderDiskon = Number(order.diskonVoucher || order.diskonManual || 0);
+    window._editingOrderReason = 'Pelanggan ubah menu';
+    window._editingOrderBeforeSnapshot = {
+        total: Number(order.total || order.totalAmount || 0),
+        subtotal: Number(order.subtotal || order.total || order.totalAmount || 0),
+        diskon: Number(order.diskonVoucher || order.diskonManual || 0),
+        itemCount: Array.isArray(order.items) ? order.items.reduce((s, it) => s + (Number(it?.qty) || 1), 0) : 0,
+        itemsSummary: Array.isArray(order.items) ? order.items.map(it => `${Number(it?.qty) || 1}x ${it?.name || it?.nama || 'Menu'}`).join(', ') : '-',
+        customerName: order.customerName || order.namaPelanggan || 'Pelanggan',
+        orderCode: String(order.orderId || order.id || orderKey)
+    };
 
     // Normalisasi setiap item agar struktur varian & topping seragam
     window._editingOrderItems.forEach(it => {
@@ -13197,6 +13876,8 @@ window.tutupModalEditPesananMasuk = () => {
         if (modal) modal.remove();
         window._editingOrderKey = null;
         window._editingOrderItems = [];
+        window._editingOrderBeforeSnapshot = null;
+        window._editingOrderReason = null;
     }, 250);
 };
 
@@ -13337,20 +14018,40 @@ window.renderModalEditPesananContent = () => {
                 </div>
             </div>
 
+            <div class="p-3 bg-amber-50/70 rounded-2xl border border-amber-200/80 mb-3 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                    <label for="edit-order-diskon-manual" class="text-[10px] font-black text-amber-900 uppercase tracking-wide flex items-center gap-1.5">
+                        <i class="fa-solid fa-tag text-amber-600"></i> Diskon Manual / Voucher (Rp)
+                    </label>
+                    <input type="number" id="edit-order-diskon-manual" min="0" step="500" value="${diskon}" oninput="window.setEditOrderDiskonManual(this.value)" class="w-32 bg-white border border-amber-300 px-2.5 py-1.5 rounded-xl text-xs font-black text-right text-slate-900 outline-none focus:ring-2 focus:ring-amber-400 tabular-nums" placeholder="0">
+                </div>
+                <div class="space-y-1">
+                    <span class="block text-[10px] font-black text-slate-600 uppercase tracking-wide">
+                        <i class="fa-solid fa-shield-halved text-blue-600 mr-1"></i> Alasan Edit (Tercatat di Log Audit):
+                    </span>
+                    <div class="flex flex-wrap gap-1.5">
+                        ${['Pelanggan ubah menu', 'Salah input kasir', 'Promo khusus Owner', 'Kompensasi'].map(r => {
+                            const active = (window._editingOrderReason || 'Pelanggan ubah menu') === r;
+                            return `<button type="button" onclick="window.setEditOrderReason('${r}')" class="px-2.5 py-1 rounded-lg text-[10px] font-black border transition cursor-pointer ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}">${r}</button>`;
+                        }).join('')}
+                    </div>
+                </div>
+            </div>
+
             <div class="bg-slate-900 text-white p-3.5 rounded-2xl mb-4 space-y-1">
                 <div class="flex items-center justify-between text-xs text-slate-300">
                     <span>Subtotal:</span>
-                    <span class="font-bold text-white">${formatRupiah(subtotal)}</span>
+                    <span class="font-bold text-white tabular-nums">${formatRupiah(subtotal)}</span>
                 </div>
                 ${diskon > 0 ? `
                     <div class="flex items-center justify-between text-xs text-rose-300 font-bold">
-                        <span>Diskon Voucher:</span>
-                        <span>-${formatRupiah(diskon)}</span>
+                        <span>Diskon / Voucher:</span>
+                        <span class="tabular-nums">-${formatRupiah(diskon)}</span>
                     </div>
                 ` : ''}
                 <div class="flex items-center justify-between text-sm font-black pt-1 border-t border-slate-800">
                     <span class="text-amber-400">Total Akhir Tagihan:</span>
-                    <span class="text-base text-amber-400">${formatRupiah(grandTotal)}</span>
+                    <span id="edit-order-grand-total-display" class="text-base text-amber-400 tabular-nums">${formatRupiah(grandTotal)}</span>
                 </div>
             </div>
 
@@ -13364,6 +14065,20 @@ window.renderModalEditPesananContent = () => {
             </div>
         </div>
     `;
+};
+
+window.setEditOrderDiskonManual = (val) => {
+    const cleanVal = Math.max(0, Math.round(Number(val) || 0));
+    window._editingOrderDiskon = cleanVal;
+    const subtotal = (window._editingOrderItems || []).reduce((sum, it) => sum + (Number(it.total) || 0), 0);
+    const grandTotal = Math.max(0, subtotal - cleanVal);
+    const totalEl = document.getElementById('edit-order-grand-total-display');
+    if (totalEl) totalEl.innerText = formatRupiah(grandTotal);
+};
+
+window.setEditOrderReason = (reason) => {
+    window._editingOrderReason = String(reason || 'Pelanggan ubah menu').trim();
+    window.renderModalEditPesananContent();
 };
 
 window.tambahQtyItemEditPesanan = (idx) => {
@@ -13811,8 +14526,18 @@ window.simpanEditPesananMasuk = async () => {
 
     const newItems = window._editingOrderItems;
     const subtotal = newItems.reduce((sum, it) => sum + (Number(it.total) || 0), 0);
-    const diskon = Number(window._editingOrderDiskon || 0);
+    const diskonInputEl = document.getElementById('edit-order-diskon-manual');
+    const diskon = Math.max(0, Math.round(diskonInputEl ? (Number(diskonInputEl.value) || 0) : Number(window._editingOrderDiskon || 0)));
     const newTotal = Math.max(0, subtotal - diskon);
+    const editReason = String(window._editingOrderReason || 'Pelanggan ubah menu').trim();
+    const beforeSnap = window._editingOrderBeforeSnapshot || null;
+    const prevDiskon = Number(beforeSnap?.diskon || 0);
+    const prevTotal = Number(beforeSnap?.total || 0);
+    const prevItemCount = Number(beforeSnap?.itemCount || 0);
+    const newItemCount = newItems.reduce((s, it) => s + (Number(it?.qty) || 1), 0);
+    const newItemsSummary = newItems.map(it => `${Number(it?.qty) || 1}x ${it?.name || it?.nama || 'Menu'}`).join(', ');
+    const editedAt = Date.now();
+    const editorName = (window.activeStaff?.name || localStorage.getItem('mainstay_staff_name') || 'Kasir');
 
     let targetOrder = (globalOrders && globalOrders[orderKey]) || null;
     let actualFirebaseKey = orderKey;
@@ -13820,9 +14545,13 @@ window.simpanEditPesananMasuk = async () => {
     if (targetOrder) {
         targetOrder.items = newItems;
         targetOrder.subtotal = subtotal;
+        targetOrder.diskonVoucher = diskon;
+        targetOrder.diskonManual = diskon;
         targetOrder.total = newTotal;
         targetOrder.totalAmount = newTotal;
-        targetOrder.updatedAt = Date.now();
+        targetOrder.editReason = editReason;
+        targetOrder.lastEditedBy = editorName;
+        targetOrder.updatedAt = editedAt;
         if (targetOrder.firebaseKey) actualFirebaseKey = targetOrder.firebaseKey;
     }
 
@@ -13833,9 +14562,13 @@ window.simpanEditPesananMasuk = async () => {
             if (o && (matchIds.includes(o.id) || matchIds.includes(o.orderId) || matchIds.includes(o.firebaseKey))) {
                 o.items = newItems;
                 o.subtotal = subtotal;
+                o.diskonVoucher = diskon;
+                o.diskonManual = diskon;
                 o.total = newTotal;
                 o.totalAmount = newTotal;
-                o.updatedAt = Date.now();
+                o.editReason = editReason;
+                o.lastEditedBy = editorName;
+                o.updatedAt = editedAt;
             }
         });
     }
@@ -13850,9 +14583,13 @@ window.simpanEditPesananMasuk = async () => {
                     ...o,
                     items: newItems,
                     subtotal: subtotal,
+                    diskonVoucher: diskon,
+                    diskonManual: diskon,
                     total: newTotal,
                     totalAmount: newTotal,
-                    updatedAt: Date.now()
+                    editReason: editReason,
+                    lastEditedBy: editorName,
+                    updatedAt: editedAt
                 };
             }
             return o;
@@ -13871,9 +14608,13 @@ window.simpanEditPesananMasuk = async () => {
                     if (item.payload) {
                         item.payload.items = newItems;
                         item.payload.subtotal = subtotal;
+                        item.payload.diskonVoucher = diskon;
+                        item.payload.diskonManual = diskon;
                         item.payload.total = newTotal;
                         item.payload.totalAmount = newTotal;
-                        item.payload.updatedAt = Date.now();
+                        item.payload.editReason = editReason;
+                        item.payload.lastEditedBy = editorName;
+                        item.payload.updatedAt = editedAt;
                     }
                     queueChanged = true;
                 }
@@ -13888,9 +14629,13 @@ window.simpanEditPesananMasuk = async () => {
     const updatePayload = {
         items: newItems,
         subtotal: subtotal,
+        diskonVoucher: diskon,
+        diskonManual: diskon,
         total: newTotal,
         totalAmount: newTotal,
-        updatedAt: Date.now()
+        editReason: editReason,
+        lastEditedBy: editorName,
+        updatedAt: editedAt
     };
 
     try {
@@ -13905,13 +14650,45 @@ window.simpanEditPesananMasuk = async () => {
         } catch(e) {}
     }
 
+    // Catat Log Audit Edit Pesanan & Diskon Manual (Before -> After)
+    if (typeof window.catatLogAktivitas === 'function') {
+        const displayOrderCode = String(beforeSnap?.orderCode || targetOrder?.orderId || targetOrder?.id || orderKey);
+        const custLabel = String(beforeSnap?.customerName || window._editingOrderCustomer || 'Pelanggan');
+        window.catatLogAktivitas({
+            category: 'order_edit',
+            actionType: 'Edit Pesanan',
+            targetType: 'order',
+            targetKey: displayOrderCode,
+            targetName: `${displayOrderCode} (${custLabel})`,
+            beforeVal: `${prevItemCount} item • ${formatRupiah(prevTotal)}`,
+            afterVal: `${newItemCount} item • ${formatRupiah(newTotal)}`,
+            summary: `Alasan: ${editReason}. Menu sebelumnya: ${beforeSnap?.itemsSummary || '-'} -> Sekarang: ${newItemsSummary || '-'}.`
+        });
+        if (diskon !== prevDiskon) {
+            window.catatLogAktivitas({
+                category: 'diskon_manual',
+                actionType: 'Diskon Manual',
+                targetType: 'order',
+                targetKey: displayOrderCode,
+                targetName: `${displayOrderCode} (${custLabel})`,
+                beforeVal: `Diskon ${formatRupiah(prevDiskon)} (Total ${formatRupiah(prevTotal)})`,
+                afterVal: `Diskon ${formatRupiah(diskon)} (Total ${formatRupiah(newTotal)})`,
+                summary: `Perubahan diskon manual oleh ${editorName}. Alasan: ${editReason}.`
+            });
+        }
+    }
+
     // Refresh seluruh UI
     if (typeof window.renderKasirOrders === 'function') window.renderKasirOrders();
     if (typeof window.updateLiveCashDrawer === 'function') window.updateLiveCashDrawer();
     if (typeof window.updateOwnerDashboard === 'function') window.updateOwnerDashboard();
 
     window.tutupModalEditPesananMasuk();
-    alert("Pesanan berhasil diperbarui dengan rincian varian & topping terbaru.");
+    if (typeof window.showNotification === 'function') {
+        window.showNotification('Pesanan diperbarui & perubahan tercatat di Log Audit.', 'success');
+    } else {
+        alert("Pesanan berhasil diperbarui dengan rincian varian & topping terbaru.");
+    }
 };
 
 // ==========================================
@@ -14781,6 +15558,65 @@ window.pindahCabangAktif = (branchId) => {
         localStorage.setItem('mainstay_master_owner_jump', '1');
     } catch (e) {}
     window.location.href = window.getBranchUrl(cleanId);
+};
+
+window.syncOwnerBranchSwitcherUI = () => {
+    const selectEl = document.getElementById('owner-branch-switcher-select');
+    const badgeEl = document.getElementById('owner-active-branch-badge');
+    const btnBackPusat = document.getElementById('btn-owner-back-pusat');
+    const activeId = window.ACTIVE_BRANCH_ID || 'pusat';
+    const rawBranches = (window.globalBranches && typeof window.globalBranches === 'object') ? window.globalBranches : {};
+
+    const activeBranchName = activeId === 'pusat'
+        ? 'Pusat Utama'
+        : ((rawBranches[activeId] && (rawBranches[activeId].branchName || rawBranches[activeId].name)) || activeId);
+
+    if (badgeEl) {
+        badgeEl.innerText = activeBranchName;
+    }
+    if (btnBackPusat) {
+        if (activeId === 'pusat') btnBackPusat.classList.add('hidden');
+        else btnBackPusat.classList.remove('hidden');
+    }
+    if (!selectEl) return;
+
+    const options = [
+        { id: 'pusat', label: 'Pusat Utama' }
+    ];
+    Object.entries(rawBranches)
+        .filter(([k, b]) => k && k !== 'pusat' && b && typeof b === 'object')
+        .sort((a, b) => String(a[1]?.name || a[0]).localeCompare(String(b[1]?.name || b[0]), 'id-ID'))
+        .forEach(([k, b]) => {
+            const storeN = String(b.name || k).trim();
+            const areaN = String(b.branchName || b.location || '').trim();
+            const label = areaN && !storeN.toLowerCase().includes(areaN.toLowerCase())
+                ? `${storeN} — ${areaN}`
+                : storeN;
+            options.push({ id: k, label });
+        });
+
+    if (activeId !== 'pusat' && !options.some(o => o.id === activeId)) {
+        options.push({ id: activeId, label: activeBranchName });
+    }
+
+    const escOpt = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const signature = options.map(o => `${o.id}:${o.label}`).join('|');
+    if (selectEl.dataset.branchSignature !== signature) {
+        selectEl.innerHTML = options
+            .map(o => `<option value="${escOpt(o.id)}" class="bg-slate-900 text-white font-bold">${escOpt(o.label)}</option>`)
+            .join('');
+        selectEl.dataset.branchSignature = signature;
+    }
+    if (selectEl.value !== activeId) {
+        selectEl.value = activeId;
+    }
+};
+
+window.onOwnerBranchSwitcherChange = (branchId) => {
+    const cleanId = window.normalizeBranchSlug ? window.normalizeBranchSlug(branchId) : (branchId || 'pusat');
+    const currentId = window.ACTIVE_BRANCH_ID || 'pusat';
+    if (cleanId === currentId) return;
+    window.pindahCabangAktif(cleanId);
 };
 
 window.salinLinkCabang = async (branchId) => {
@@ -19373,38 +20209,48 @@ window.renderPanelLaporan = async (initialSubView = 'laporan', initialHubTab = n
                         <div id="global-branch-cards" class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>
                     </div>
 
-                    <!-- Banner Tindakan: Cetak Ringkas Langsung, PDF Harian/Bulanan & CSV -->
+                    <!-- Banner Tindakan: Cetak Ringkas Langsung, PDF Harian/Bulanan & CSV (Unduh Baru / Update Drive) -->
                     <div class="bg-gradient-to-r from-slate-50 via-white to-emerald-50/50 p-3.5 rounded-2xl border border-slate-200 flex flex-col gap-3 shadow-xs">
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                            <div class="flex items-center gap-3">
+                            <div class="flex items-center gap-3 min-w-0">
                                 <div class="w-10 h-10 rounded-xl bg-slate-800 text-white flex items-center justify-center shrink-0 shadow-sm">
                                     <i class="fa-solid fa-file-invoice-dollar text-emerald-400 text-lg"></i>
                                 </div>
-                                <div>
+                                <div class="min-w-0">
                                     <h4 class="text-xs font-black text-slate-800 leading-tight">Cetak Ringkas &amp; Ekspor Dokumen Keuangan</h4>
-                                    <p class="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">Cetak langsung ringkasan harian atau ekspor dokumen PDF Harian, Bulanan &amp; CSV lengkap.</p>
+                                    <p class="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">Pilih <strong>Unduh Baru</strong> ke perangkat atau <strong>Update Drive</strong> untuk memperbarui file online.</p>
                                 </div>
                             </div>
-                            <button id="btn-cetak-ringkas-harian" type="button" onclick="window.cetakRingkasLaporanHarian()" class="bg-slate-900 hover:bg-black text-white font-black text-xs py-2.5 px-3.5 rounded-xl shadow-md flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer shrink-0 whitespace-nowrap">
-                                <i class="fa-solid fa-print text-amber-400"></i>
-                                <span>Cetak Ringkas Harian</span>
-                            </button>
+                            <div class="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
+                                <div id="laporan-export-target-toggle" class="inline-flex items-center p-1 rounded-xl bg-slate-200/80 border border-slate-200 shrink-0" role="group" aria-label="Tujuan ekspor PDF dan CSV">
+                                    <button type="button" data-exp-target="download" onclick="window.setLaporanExportTarget('download')" class="px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer whitespace-nowrap ${(window._laporanExportTarget || 'download') === 'download' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
+                                        <i class="fa-solid fa-download mr-1"></i>Unduh Baru
+                                    </button>
+                                    <button type="button" data-exp-target="drive_update" onclick="window.setLaporanExportTarget('drive_update')" class="px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer whitespace-nowrap ${window._laporanExportTarget === 'drive_update' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
+                                        <i class="fa-brands fa-google-drive mr-1"></i>Update Drive
+                                    </button>
+                                </div>
+                                <button id="btn-cetak-ringkas-harian" type="button" onclick="window.cetakRingkasLaporanHarian()" class="bg-slate-900 hover:bg-black text-white font-black text-xs py-2 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer shrink-0 whitespace-nowrap">
+                                    <i class="fa-solid fa-print text-amber-400"></i>
+                                    <span>Cetak Harian</span>
+                                </button>
+                            </div>
                         </div>
-                        <div class="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-200/80">
-                            <button id="btn-unduh-pdf-harian" type="button" onclick="window.downloadLaporanPDFMode('harian')" class="bg-rose-600 hover:bg-rose-700 text-white font-black text-xs py-2 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
-                                <i class="fa-solid fa-file-pdf text-amber-300"></i> PDF Harian
+                        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2.5 border-t border-slate-200/80">
+                            <button id="btn-unduh-pdf-harian" type="button" onclick="window.downloadLaporanPDFMode('harian')" class="min-w-0 bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] py-2 px-2.5 rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
+                                <i class="fa-solid fa-file-pdf text-amber-300 shrink-0"></i><span class="truncate">PDF Harian</span>
                             </button>
-                            <button id="btn-unduh-pdf-bulanan" type="button" onclick="window.downloadLaporanPDFMode('bulanan')" class="bg-orange-600 hover:bg-orange-700 text-white font-black text-xs py-2 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
-                                <i class="fa-solid fa-calendar-check text-amber-200"></i> PDF Bulanan
+                            <button id="btn-unduh-pdf-bulanan" type="button" onclick="window.downloadLaporanPDFMode('bulanan')" class="min-w-0 bg-orange-600 hover:bg-orange-700 text-white font-black text-[11px] py-2 px-2.5 rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
+                                <i class="fa-solid fa-calendar-check text-amber-200 shrink-0"></i><span class="truncate">PDF Bulanan</span>
                             </button>
-                            <button id="btn-unduh-pdf-card" type="button" onclick="window.downloadLaporanPDF()" class="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-black text-xs py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
-                                <i class="fa-solid fa-file-export"></i> PDF Periode
+                            <button id="btn-unduh-pdf-card" type="button" onclick="window.downloadLaporanPDF()" class="min-w-0 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-black text-[11px] py-2 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
+                                <i class="fa-solid fa-file-export shrink-0"></i><span class="truncate">PDF Periode</span>
                             </button>
-                            <button id="btn-email-pdf-card" type="button" onclick="window.kirimLaporanPDFKeEmail('current')" class="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs py-2 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
-                                <i class="fa-solid fa-envelope text-amber-300"></i> Email PDF
+                            <button id="btn-unduh-csv-card" type="button" onclick="window.downloadLaporanCSV()" class="min-w-0 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] py-2 px-2.5 rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
+                                <i class="fa-solid fa-file-csv text-amber-300 shrink-0"></i><span class="truncate">Ekspor CSV</span>
                             </button>
-                            <button id="btn-unduh-csv-card" type="button" onclick="window.downloadLaporanCSV()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs py-2 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
-                                <i class="fa-solid fa-file-csv text-amber-300"></i> Ekspor CSV
+                            <button id="btn-email-pdf-card" type="button" onclick="window.kirimLaporanPDFKeEmail('current')" class="col-span-2 sm:col-span-1 min-w-0 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[11px] py-2 px-2.5 rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
+                                <i class="fa-solid fa-envelope text-amber-300 shrink-0"></i><span class="truncate">Email PDF</span>
                             </button>
                         </div>
                     </div>
@@ -23845,9 +24691,38 @@ async function chartSvgToPngDataUrl(svgSelector) {
  * Menghasilkan dan mengunduh ringkasan laporan penjualan resmi berformat PDF
  * dengan visualisasi grafik D3.js, rincian omzet, dan tabel analitik.
  */
+window._laporanExportTarget = window._laporanExportTarget || 'download';
+window.setLaporanExportTarget = (target) => {
+    const clean = target === 'drive_update' ? 'drive_update' : 'download';
+    window._laporanExportTarget = clean;
+    document.querySelectorAll('#laporan-export-target-toggle button[data-exp-target]').forEach(btn => {
+        const active = btn.getAttribute('data-exp-target') === clean;
+        if (btn.getAttribute('data-exp-target') === 'drive_update') {
+            btn.className = active
+                ? 'px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer whitespace-nowrap bg-emerald-600 text-white shadow-xs'
+                : 'px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer whitespace-nowrap text-slate-600 hover:text-slate-900';
+        } else {
+            btn.className = active
+                ? 'px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer whitespace-nowrap bg-slate-900 text-white shadow-xs'
+                : 'px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer whitespace-nowrap text-slate-600 hover:text-slate-900';
+        }
+    });
+    if (typeof window.tampilkanNotifikasi === 'function') {
+        window.tampilkanNotifikasi(
+            clean === 'drive_update'
+                ? 'Mode ekspor: Update file online di Google Drive.'
+                : 'Mode ekspor: Unduh file baru ke perangkat.',
+            'info',
+            1800
+        );
+    }
+};
+
 window.downloadLaporanPDF = async function(options = {}) {
     const modeLabel = options?.modeLabel ? String(options.modeLabel).toUpperCase() : '';
     const filePrefix = options?.filePrefix || 'Laporan_Keuangan';
+    const destination = options?.destination || window._laporanExportTarget || 'download';
+    const isDriveUpdate = destination === 'drive_update';
     const pdfButtons = [
         document.getElementById('btn-export-pdf-top'),
         document.getElementById('btn-unduh-pdf-filter'),
@@ -23859,7 +24734,7 @@ window.downloadLaporanPDF = async function(options = {}) {
     pdfButtons.forEach(btn => {
         btn.dataset.originalHtml = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-amber-300 mr-1"></i> <span class="text-xs">PDF...</span>`;
+        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-amber-300 shrink-0"></i><span class="truncate">${isDriveUpdate ? 'Drive...' : 'PDF...'}</span>`;
     });
 
     try {
@@ -23867,7 +24742,6 @@ window.downloadLaporanPDF = async function(options = {}) {
         if (!state) {
             if (typeof window.tarikLaporanKeuangan === 'function') {
                 await window.tarikLaporanKeuangan();
-                await new Promise(r => setTimeout(r, 200));
                 state = window._currentLaporanState;
             }
         }
@@ -24028,18 +24902,28 @@ window.downloadLaporanPDF = async function(options = {}) {
         const cardY = 50;
         const cardGap = 4;
 
+        const drawFittedMoney = (txt, x, y, maxW = 36.5) => {
+            let fs = 9.6;
+            const s = String(txt || 'Rp 0');
+            doc.setFontSize(fs);
+            while (fs > 6.8 && doc.getTextWidth(s) > maxW) {
+                fs -= 0.4;
+                doc.setFontSize(fs);
+            }
+            doc.text(s, x, y);
+        };
+
         // Card 1: Omzet Kotor
         doc.setFillColor(240, 253, 244);
         doc.setDrawColor(187, 247, 208);
         doc.roundedRect(14, cardY, cardW, cardH, 2, 2, 'FD');
-        doc.setFontSize(6.3);
+        doc.setFontSize(6.2);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(22, 101, 52);
         doc.text('OMZET KOTOR', 17, cardY + 5);
-        doc.setFontSize(9.8);
         doc.setTextColor(21, 128, 61);
-        doc.text(formatUang(grandTotalOmzet), 17, cardY + 11.5);
-        doc.setFontSize(6.2);
+        drawFittedMoney(formatUang(grandTotalOmzet), 17, cardY + 11.5);
+        doc.setFontSize(6);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(100, 116, 139);
         doc.text(`Tunai ${formatUang(totalCash)}`, 17, cardY + 16.5);
@@ -24049,31 +24933,29 @@ window.downloadLaporanPDF = async function(options = {}) {
         doc.setFillColor(239, 246, 255);
         doc.setDrawColor(191, 219, 254);
         doc.roundedRect(c2X, cardY, cardW, cardH, 2, 2, 'FD');
-        doc.setFontSize(6.3);
+        doc.setFontSize(6.2);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(30, 64, 175);
-        doc.text('LABA KOTOR (OMZET-HPP)', c2X + 3, cardY + 5);
-        doc.setFontSize(9.8);
+        doc.text('LABA KOTOR', c2X + 3, cardY + 5);
         doc.setTextColor(29, 78, 216);
-        doc.text(formatUang(grossProfit), c2X + 3, cardY + 11.5);
-        doc.setFontSize(6.2);
+        drawFittedMoney(formatUang(grossProfit), c2X + 3, cardY + 11.5);
+        doc.setFontSize(6);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(100, 116, 139);
-        doc.text(`HPP Menu: ${formatUang(totalHpp)}`, c2X + 3, cardY + 16.5);
+        doc.text(`HPP: ${formatUang(totalHpp)}`, c2X + 3, cardY + 16.5);
 
         // Card 3: Biaya Operasional & Kulakan & Gaji
         const c3X = c2X + cardW + cardGap;
         doc.setFillColor(255, 241, 242);
         doc.setDrawColor(254, 205, 211);
         doc.roundedRect(c3X, cardY, cardW, cardH, 2, 2, 'FD');
-        doc.setFontSize(6.3);
+        doc.setFontSize(6.2);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(159, 18, 57);
-        doc.text('BEBAN OPS, KULAKAN & GAJI', c3X + 3, cardY + 5);
-        doc.setFontSize(9.8);
+        doc.text('BEBAN & GAJI', c3X + 3, cardY + 5);
         doc.setTextColor(190, 18, 60);
-        doc.text(formatUang(totalExpenses + totalSalaryBudget), c3X + 3, cardY + 11.5);
-        doc.setFontSize(6.2);
+        drawFittedMoney(formatUang(totalExpenses + totalSalaryBudget), c3X + 3, cardY + 11.5);
+        doc.setFontSize(6);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(100, 116, 139);
         doc.text(`Kulakan ${formatUang(totalStockPurchaseCost)}`, c3X + 3, cardY + 16.5);
@@ -24085,34 +24967,32 @@ window.downloadLaporanPDF = async function(options = {}) {
         doc.setFillColor(...netBg);
         doc.setDrawColor(...netBorder);
         doc.roundedRect(c4X, cardY, cardW, cardH, 2, 2, 'FD');
-        doc.setFontSize(6.3);
+        doc.setFontSize(6.2);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(146, 64, 14);
-        doc.text('ESTIMASI LABA BERSIH', c4X + 3, cardY + 5);
-        doc.setFontSize(9.8);
+        doc.text('LABA BERSIH', c4X + 3, cardY + 5);
         doc.setTextColor(netProfit >= 0 ? 180 : 185, netProfit >= 0 ? 83 : 28, netProfit >= 0 ? 9 : 28);
-        doc.text(formatUang(netProfit), c4X + 3, cardY + 11.5);
-        doc.setFontSize(6.2);
+        drawFittedMoney(formatUang(netProfit), c4X + 3, cardY + 11.5);
+        doc.setFontSize(6);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(100, 116, 139);
-        doc.text(`Aset Stok: ${formatUang(totalInventoryAssetVal)}`, c4X + 3, cardY + 16.5);
+        doc.text(`Aset: ${formatUang(totalInventoryAssetVal)}`, c4X + 3, cardY + 16.5);
 
-        // Ringkasan Sekunder Bar
+        // Ringkasan Sekunder Bar (rapi & anti-overflow)
         const secY = cardY + cardH + 3;
+        doc.setFontSize(6.4);
+        doc.setFont('helvetica', 'bold');
+        const secTextRaw = `QRIS: ${formatUang(totalQris)} (${qtyQris} Trx)  |  Gaji: ${formatUang(totalSalaryBudget)}  |  Kulakan: ${formatUang(totalStockPurchaseCost)}  |  Surplus Kas: ${formatUang(cashflowSurplus)}`;
+        const secLines = doc.splitTextToSize(secTextRaw, 174);
+        const secH = Math.max(8.5, secLines.length * 4 + 4.5);
         doc.setFillColor(241, 245, 249);
         doc.setDrawColor(203, 213, 225);
-        doc.roundedRect(14, secY, 182, 8.5, 1.5, 1.5, 'FD');
-        doc.setFontSize(6.6);
-        doc.setFont('helvetica', 'bold');
+        doc.roundedRect(14, secY, 182, secH, 1.5, 1.5, 'FD');
         doc.setTextColor(30, 41, 59);
-        doc.text(
-            `QRIS: ${formatUang(totalQris)} (${qtyQris} Trx)  |  Gaji Staff: ${formatUang(totalSalaryBudget)}  |  Belanja Kulakan: ${formatUang(totalStockPurchaseCost)}  |  Surplus Kas: ${formatUang(cashflowSurplus)}`,
-            17,
-            secY + 5.5
-        );
+        doc.text(secLines, 17, secY + 5.2);
 
         // Bagian 1: Grafik D3.js
-        const chartSecY = secY + 13;
+        const chartSecY = secY + secH + 5;
         doc.setFontSize(9.5);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(15, 23, 42);
@@ -24471,9 +25351,29 @@ window.downloadLaporanPDF = async function(options = {}) {
             return;
         }
 
+        if (isDriveUpdate && !window._laporanPdfEmailRequest) {
+            if (!window.mainstayDriveBackup || typeof window.mainstayDriveBackup.uploadOrUpdateFile !== 'function') {
+                throw new Error('Modul Google Drive belum siap.');
+            }
+            const blob = doc.output('blob');
+            const driveRes = await window.mainstayDriveBackup.uploadOrUpdateFile(
+                fileName,
+                blob,
+                'application/pdf',
+                { updateExisting: true, interactive: true }
+            );
+            const msg = driveRes?.updated
+                ? `PDF "${fileName}" berhasil diperbarui di Google Drive!`
+                : `PDF "${fileName}" berhasil disimpan ke Google Drive!`;
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi(msg, 'success', 4200);
+            }
+            return;
+        }
+
         doc.save(fileName);
         if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi(`Laporan PDF (${modeLabel || 'Periode'}) berhasil dibuat & diunduh!`, 'success');
+            window.tampilkanNotifikasi(`Laporan PDF (${modeLabel || 'Periode'}) berhasil diunduh!`, 'success', 2600);
         }
     } catch (err) {
         console.error("Gagal membuat PDF laporan:", err);
@@ -24491,7 +25391,7 @@ window.downloadLaporanPDF = async function(options = {}) {
     }
 };
 
-window.downloadLaporanPDFMode = async (mode = 'harian') => {
+window.downloadLaporanPDFMode = async (mode = 'harian', opts = {}) => {
     const cleanMode = mode === 'bulanan' ? 'bulanan' : 'harian';
     const filterPreset = cleanMode === 'bulanan' ? 'bulan-ini' : 'hari-ini';
     const now = new Date();
@@ -24502,7 +25402,7 @@ window.downloadLaporanPDFMode = async (mode = 'harian') => {
 
     if (!document.getElementById('filter-start') && typeof window.renderPanelLaporan === 'function') {
         window.renderPanelLaporan();
-        await new Promise(r => setTimeout(r, 180));
+        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 40)));
     }
 
     const curState = window._currentLaporanState;
@@ -24512,17 +25412,17 @@ window.downloadLaporanPDFMode = async (mode = 'harian') => {
     if (!alreadyMatched) {
         if (typeof window.setFilterCepat === 'function') {
             window.setFilterCepat(filterPreset);
-            await new Promise(r => setTimeout(r, 420));
+            await new Promise(r => setTimeout(r, 120));
         } else if (typeof window.tarikLaporanKeuangan === 'function') {
             await window.tarikLaporanKeuangan();
-            await new Promise(r => setTimeout(r, 320));
         }
     }
 
     await window.downloadLaporanPDF({
         modeLabel: cleanMode === 'bulanan' ? 'BULANAN' : 'HARIAN',
         filePrefix: cleanMode === 'bulanan' ? 'Laporan_Bulanan' : 'Laporan_Harian',
-        targetMode: cleanMode
+        targetMode: cleanMode,
+        destination: opts?.destination || window._laporanExportTarget || 'download'
     });
 };
 
@@ -24901,7 +25801,9 @@ window.kirimLaporanPDFKeEmail = async (mode = 'current') => {
 // =========================================================================
 // MODUL EKSPOR LAPORAN PENJUALAN & LABA RUGI KE CSV (REKONSILIASI AKUNTANSI)
 // =========================================================================
-window.downloadLaporanCSV = async function() {
+window.downloadLaporanCSV = async function(options = {}) {
+    const destination = options?.destination || window._laporanExportTarget || 'download';
+    const isDriveUpdate = destination === 'drive_update';
     const csvButtons = [
         document.getElementById('btn-export-csv-top'),
         document.getElementById('btn-unduh-csv-filter'),
@@ -24912,7 +25814,7 @@ window.downloadLaporanCSV = async function() {
     csvButtons.forEach(btn => {
         btn.dataset.originalHtml = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-amber-300 mr-1"></i> <span class="text-xs font-black">Menyiapkan CSV...</span>`;
+        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-amber-300 shrink-0"></i><span class="truncate">${isDriveUpdate ? 'Drive...' : 'CSV...'}</span>`;
     });
 
     try {
@@ -24920,7 +25822,6 @@ window.downloadLaporanCSV = async function() {
         if (!state) {
             if (typeof window.tarikLaporanKeuangan === 'function') {
                 await window.tarikLaporanKeuangan();
-                await new Promise(r => setTimeout(r, 200));
                 state = window._currentLaporanState;
             }
         }
@@ -24962,38 +25863,43 @@ window.downloadLaporanCSV = async function() {
         const printTimeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' WIB';
 
         const escapeCSV = (val) => {
-            if (val === null || val === undefined) return '""';
-            const str = String(val);
-            if (str.includes('"') || str.includes(',') || str.includes('\n') || str.includes('\r') || str.includes(';')) {
+            if (val === null || val === undefined) return '';
+            if (typeof val === 'number') return String(val);
+            const str = String(val).replace(/\r\n|\r|\n/g, ' ').trim();
+            if (str.includes('"') || str.includes(',') || str.includes(';')) {
                 return `"${str.replace(/"/g, '""')}"`;
             }
-            return `"${str}"`;
+            return str;
         };
+        const idrDisplay = (num) => {
+            const n = Math.round(Number(num) || 0);
+            return (n < 0 ? '-Rp ' : 'Rp ') + Math.abs(n).toLocaleString('id-ID');
+        };
+        const avgTrx = totalTrx > 0 ? Math.round(grandTotalOmzet / totalTrx) : 0;
 
         const rows = [];
 
-        rows.push([escapeCSV("LAPORAN KEUANGAN, LABA RUGI & REKONSILIASI - MAINSTAY DRINK POS")]);
-        rows.push([escapeCSV("Cakupan Outlet:"), escapeCSV(scopeLabel)]);
-        rows.push([escapeCSV("Periode Penjualan:"), escapeCSV(`${startDate} s/d ${endDate}`)]);
-        rows.push([escapeCSV("Waktu Ekspor:"), escapeCSV(`${printDateStr}, ${printTimeStr}`)]);
-        rows.push([escapeCSV("Operator / Kasir:"), escapeCSV(operatorName)]);
+        rows.push([escapeCSV("=== MAINSTAY DRINK POS — LAPORAN KEUANGAN & REKONSILIASI ===")]);
+        rows.push([escapeCSV("Cakupan Outlet"), escapeCSV(scopeLabel)]);
+        rows.push([escapeCSV("Periode Laporan"), escapeCSV(`${startDate} s/d ${endDate}`)]);
+        rows.push([escapeCSV("Waktu Ekspor"), escapeCSV(`${printDateStr}, ${printTimeStr}`)]);
+        rows.push([escapeCSV("Operator"), escapeCSV(operatorName)]);
         rows.push([]);
 
-        rows.push([escapeCSV("RINGKASAN EKSEKUTIF KEUANGAN & LABA RUGI")]);
-        rows.push([escapeCSV("Metrik"), escapeCSV("Jumlah / Qty"), escapeCSV("Total Nominal (IDR)")]);
-        rows.push([escapeCSV("Total Omzet Kotor (Gross Sales)"), totalTrx, grandTotalOmzet]);
-        rows.push([escapeCSV("Pembayaran Tunai (Cash Drawer)"), qtyCash, totalCash]);
-        rows.push([escapeCSV("Pembayaran Non-Tunai (QRIS / Bank)"), qtyQris, totalQris]);
-        rows.push([escapeCSV("Total Modal Menu (HPP)"), totalTrx, totalHpp]);
-        rows.push([escapeCSV("Laba Kotor (Omzet - HPP Menu)"), totalTrx, grossProfit]);
-        rows.push([escapeCSV("Total Pengeluaran Operasional & Kulakan"), 1, totalExpenses]);
-        rows.push([escapeCSV("  - Rincian Belanja Kulakan Stok"), 1, totalStockPurchaseCost]);
-        rows.push([escapeCSV("Estimasi Beban Gaji Staff (Periode)"), 1, totalSalaryBudget]);
-        rows.push([escapeCSV("Estimasi Laba Bersih (Net Profit)"), 1, netProfit]);
-        rows.push([escapeCSV("Nilai Aset Stok Gudang Saat Ini"), 1, totalInventoryAssetVal]);
-        rows.push([escapeCSV("Surplus Arus Kas Laci Kasir"), 1, cashflowSurplus]);
-        const avgTrx = totalTrx > 0 ? Math.round(grandTotalOmzet / totalTrx) : 0;
-        rows.push([escapeCSV("Rata-Rata per Transaksi (AOV)"), totalTrx > 0 ? 1 : 0, avgTrx]);
+        rows.push([escapeCSV("=== RINGKASAN EKSEKUTIF KEUANGAN & LABA RUGI ===")]);
+        rows.push([escapeCSV("Metrik Keuangan"), escapeCSV("Qty / Trx"), escapeCSV("Nominal (Angka)"), escapeCSV("Nominal (Rupiah)")]);
+        rows.push([escapeCSV("Total Omzet Kotor (Gross Sales)"), totalTrx, grandTotalOmzet, escapeCSV(idrDisplay(grandTotalOmzet))]);
+        rows.push([escapeCSV("  - Pembayaran Tunai (Cash Drawer)"), qtyCash, totalCash, escapeCSV(idrDisplay(totalCash))]);
+        rows.push([escapeCSV("  - Pembayaran Non-Tunai (QRIS / Bank)"), qtyQris, totalQris, escapeCSV(idrDisplay(totalQris))]);
+        rows.push([escapeCSV("Total Modal Menu (HPP)"), totalTrx, totalHpp, escapeCSV(idrDisplay(totalHpp))]);
+        rows.push([escapeCSV("Laba Kotor (Omzet - HPP Menu)"), totalTrx, grossProfit, escapeCSV(idrDisplay(grossProfit))]);
+        rows.push([escapeCSV("Total Pengeluaran Operasional & Kulakan"), 1, totalExpenses, escapeCSV(idrDisplay(totalExpenses))]);
+        rows.push([escapeCSV("  - Rincian Belanja Kulakan Stok"), 1, totalStockPurchaseCost, escapeCSV(idrDisplay(totalStockPurchaseCost))]);
+        rows.push([escapeCSV("Estimasi Beban Gaji Staff (Periode)"), 1, totalSalaryBudget, escapeCSV(idrDisplay(totalSalaryBudget))]);
+        rows.push([escapeCSV("Estimasi Laba Bersih (Net Profit)"), 1, netProfit, escapeCSV(idrDisplay(netProfit))]);
+        rows.push([escapeCSV("Nilai Aset Stok Gudang Saat Ini"), 1, totalInventoryAssetVal, escapeCSV(idrDisplay(totalInventoryAssetVal))]);
+        rows.push([escapeCSV("Surplus Arus Kas Laci Kasir"), 1, cashflowSurplus, escapeCSV(idrDisplay(cashflowSurplus))]);
+        rows.push([escapeCSV("Rata-Rata per Transaksi (AOV)"), totalTrx > 0 ? 1 : 0, avgTrx, escapeCSV(idrDisplay(avgTrx))]);
         rows.push([]);
 
         if (scope === 'global' && Array.isArray(branchBreakdown) && branchBreakdown.length > 0) {
@@ -25230,13 +26136,33 @@ window.downloadLaporanCSV = async function() {
             rows.push([escapeCSV("-"), escapeCSV("Tidak ada data kategori"), 0, escapeCSV("-"), 0, escapeCSV("0.00%")]);
         }
 
-        const csvContent = rows.map(r => r.join(',')).join('\r\n');
+        const formatCleanCsvRow = (r) => Array.isArray(r) ? r.join(',') : '';
+        const csvContent = rows.map(formatCleanCsvRow).join('\r\n');
         const BOM = '\uFEFF';
         const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' });
         const cleanStart = startDate.replace(/[^a-zA-Z0-9]/g, '-');
         const cleanEnd = endDate.replace(/[^a-zA-Z0-9]/g, '-');
         const cleanScope = String(scope || 'pusat').replace(/[^a-zA-Z0-9_-]/g, '-');
         const fileName = `Rekonsiliasi_Keuangan_${cleanScope}_${cleanStart}_sd_${cleanEnd}.csv`;
+
+        if (isDriveUpdate) {
+            if (!window.mainstayDriveBackup || typeof window.mainstayDriveBackup.uploadOrUpdateFile !== 'function') {
+                throw new Error('Modul Google Drive belum siap.');
+            }
+            const driveRes = await window.mainstayDriveBackup.uploadOrUpdateFile(
+                fileName,
+                blob,
+                'text/csv;charset=utf-8',
+                { updateExisting: true, interactive: true }
+            );
+            const msg = driveRes?.updated
+                ? `CSV "${fileName}" berhasil diperbarui di Google Drive!`
+                : `CSV "${fileName}" berhasil disimpan ke Google Drive!`;
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi(msg, 'success', 4200);
+            }
+            return;
+        }
 
         const link = document.createElement('a');
         const url = URL.createObjectURL(blob);
@@ -25248,10 +26174,16 @@ window.downloadLaporanCSV = async function() {
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
 
-        alert("Data laporan keuangan CSV berhasil diunduh untuk rekonsiliasi akuntansi!");
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi(`Laporan CSV "${fileName}" berhasil diunduh!`, 'success', 2800);
+        }
     } catch (err) {
         console.error("Gagal mengekspor data CSV laporan:", err);
-        alert("Terjadi kendala saat mengekspor berkas CSV: " + (err.message || err));
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi("Kendala ekspor CSV: " + (err.message || err), 'error');
+        } else {
+            alert("Terjadi kendala saat mengekspor berkas CSV: " + (err.message || err));
+        }
     } finally {
         csvButtons.forEach(btn => {
             btn.disabled = false;
@@ -28410,6 +29342,9 @@ window.applyStoreSettingsToUI = (settings) => {
         if (bid === 'pusat') btnBackPusat.classList.add('hidden');
         else btnBackPusat.classList.remove('hidden');
     }
+    if (typeof window.syncOwnerBranchSwitcherUI === 'function') {
+        window.syncOwnerBranchSwitcherUI();
+    }
     if (storeTitle) {
         document.title = `${storeTitle} - Sistem POS & Self-Order`;
     }
@@ -28533,6 +29468,8 @@ window.renderPanelSettings = () => {
     const ownerEmail = s.owner_email || '';
     const autoPdfReport = s.auto_pdf_report_email === true;
     const pdfReportFreq = s.pdf_report_frequency || 'harian';
+    const qrisAutoCancelEnabled = s.qris_auto_cancel_enabled !== false;
+    const qrisAutoCancelMinutes = [10, 15, 20, 30].includes(Number(s.qris_auto_cancel_minutes)) ? Number(s.qris_auto_cancel_minutes) : 15;
     const targetOmzetHarian = Number(s.target_omzet_harian || 0) || '';
     const receiptFooter = s.receipt_footer !== undefined ? s.receipt_footer : 'Terima kasih atas kunjungan Anda!\nNikmati kesegaran minuman kami.';
     const receiptSocialHandles = s.receipt_social_handles || '';
@@ -29236,6 +30173,32 @@ window.renderPanelSettings = () => {
                     </div>
                 </div>
 
+                <!-- Validasi QRIS & Batas Batal Otomatis -->
+                <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3">
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                            <h4 class="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
+                                <i class="fa-solid fa-qrcode text-rose-600"></i>
+                                <span>Validasi QRIS &amp; Batas Batal Otomatis</span>
+                            </h4>
+                            <p class="text-[11px] text-slate-500 mt-0.5 leading-snug">Pesanan self-order QRIS/non-tunai menunggu verifikasi kasir. Jika melewati batas waktu tanpa verifikasi, sistem otomatis membatalkan &amp; mencatat ke Log Audit.</p>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer shrink-0" title="Aktifkan batal otomatis pesanan QRIS kedaluwarsa">
+                            <input type="checkbox" id="fset-qris-auto-cancel-enabled" class="sr-only peer" ${qrisAutoCancelEnabled ? 'checked' : ''}>
+                            <div class="w-10 h-5 bg-slate-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-rose-600"></div>
+                        </label>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                        <label for="fset-qris-auto-cancel-minutes" class="text-[11px] font-black text-slate-700">Batas Waktu Pembayaran QRIS:</label>
+                        <select id="fset-qris-auto-cancel-minutes" class="bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-rose-500">
+                            <option value="10" ${qrisAutoCancelMinutes === 10 ? 'selected' : ''}>10 Menit</option>
+                            <option value="15" ${qrisAutoCancelMinutes === 15 ? 'selected' : ''}>15 Menit (Standar)</option>
+                            <option value="20" ${qrisAutoCancelMinutes === 20 ? 'selected' : ''}>20 Menit</option>
+                            <option value="30" ${qrisAutoCancelMinutes === 30 ? 'selected' : ''}>30 Menit</option>
+                        </select>
+                    </div>
+                </div>
+
                 <!-- Tombol Simpan Utama -->
                 <div class="pt-2 pb-6 space-y-2">
                     <div id="store-settings-bottom-status" class="hidden px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black flex items-center justify-center gap-2">
@@ -29814,10 +30777,15 @@ window.simpanSemuaPengaturanToko = async () => {
         carousel_slides: window._tempCarouselSlides || [],
         isStoreOpen: isStoreOpen,
         auto_schedule_active: document.getElementById('fset-auto-schedule') ? document.getElementById('fset-auto-schedule').checked : (window.storeSettings?.auto_schedule_active !== false),
-        auto_daily_report_wa: document.getElementById('fset-auto-daily-report') ? document.getElementById('fset-auto-daily-report').checked : (window.storeSettings?.auto_daily_report_wa !== false)
+        auto_daily_report_wa: document.getElementById('fset-auto-daily-report') ? document.getElementById('fset-auto-daily-report').checked : (window.storeSettings?.auto_daily_report_wa !== false),
+        qris_auto_cancel_enabled: document.getElementById('fset-qris-auto-cancel-enabled') ? document.getElementById('fset-qris-auto-cancel-enabled').checked : (window.storeSettings?.qris_auto_cancel_enabled !== false),
+        qris_auto_cancel_minutes: Math.max(5, Math.min(120, Number(document.getElementById('fset-qris-auto-cancel-minutes')?.value ?? window.storeSettings?.qris_auto_cancel_minutes ?? 15) || 15))
     };
 
     const prevSettingsSnap = window.storeSettings || {};
+    const prevQrisEnabled = prevSettingsSnap.qris_auto_cancel_enabled !== false;
+    const prevQrisMinutes = Number(prevSettingsSnap.qris_auto_cancel_minutes) || 15;
+    const qrisAutoCancelUpdated = (prevQrisEnabled !== payload.qris_auto_cancel_enabled || prevQrisMinutes !== payload.qris_auto_cancel_minutes);
     const prevThermalMargins = typeof window.getThermalReceiptMargins === 'function' ? window.getThermalReceiptMargins(prevSettingsSnap) : { top: 2, right: 2, bottom: 4, left: 2 };
     const receiptFooterUpdated = (
         String(prevSettingsSnap.receipt_footer || '') !== payload.receipt_footer ||
@@ -29938,6 +30906,18 @@ window.simpanSemuaPengaturanToko = async () => {
             summary: `Memperbarui kustomisasi footer struk (Footer Message / Social Handles / Holiday Greeting).`
         });
     }
+    if (qrisAutoCancelUpdated && typeof window.catatLogAktivitas === 'function') {
+        window.catatLogAktivitas({
+            category: 'settings_update',
+            actionType: 'QRIS Auto-Cancel Setting',
+            targetType: 'store_settings',
+            targetKey: 'qris_auto_cancel',
+            targetName: 'Batas Batal Otomatis QRIS',
+            beforeVal: `${prevQrisEnabled ? 'Aktif' : 'Nonaktif'} • ${prevQrisMinutes} menit`,
+            afterVal: `${payload.qris_auto_cancel_enabled ? 'Aktif' : 'Nonaktif'} • ${payload.qris_auto_cancel_minutes} menit`,
+            summary: `Memperbarui pengaturan validasi pembayaran QRIS dan batas waktu batal otomatis.`
+        });
+    }
     if (thermalMarginUpdated && typeof window.catatLogAktivitas === 'function') {
         window.catatLogAktivitas({
             category: 'settings_update',
@@ -29984,46 +30964,50 @@ window.simpanSemuaPengaturanToko = async () => {
         }
     };
 
-    try {
-        await update(ref(db, 'store_settings'), payload);
-        const curBid = window.ACTIVE_BRANCH_ID || 'pusat';
-        if (curBid === 'pusat') {
-            window.pusatStoreSettings = { ...(window.pusatStoreSettings || {}), ...payload };
-        } else {
-            await update(_firebaseRef(db, `branches/${curBid}`), {
-                restoName: payload.store_title || 'Mainstay Drink',
-                logo: payload.store_logo || 'logo-192.png',
-                location: payload.banner_location_text || '',
-                marquee: payload.promo_marquee || '',
-                updatedAt: Date.now()
-            });
-            window.globalBranches = window.globalBranches || {};
-            if (window.globalBranches[curBid]) {
-                window.globalBranches[curBid].restoName = payload.store_title || 'Mainstay Drink';
-                window.globalBranches[curBid].logo = payload.store_logo || 'logo-192.png';
+    // OPTIMISTIC INSTANT SAVE: terapkan lokal & aktifkan kembali tombol seketika, sinkronkan ke cloud di background
+    markSavedIndicator(true);
+    if (typeof window.tampilkanNotifikasi === 'function') {
+        window.tampilkanNotifikasi('Pengaturan toko disimpan & langsung diterapkan!', 'success', 2600);
+    }
+
+    (async () => {
+        try {
+            await update(ref(db, 'store_settings'), payload);
+            const curBid = window.ACTIVE_BRANCH_ID || 'pusat';
+            if (curBid === 'pusat') {
+                window.pusatStoreSettings = { ...(window.pusatStoreSettings || {}), ...payload };
+            } else {
+                await update(_firebaseRef(db, `branches/${curBid}`), {
+                    restoName: payload.store_title || 'Mainstay Drink',
+                    logo: payload.store_logo || 'logo-192.png',
+                    location: payload.banner_location_text || '',
+                    marquee: payload.promo_marquee || '',
+                    updatedAt: Date.now()
+                });
+                window.globalBranches = window.globalBranches || {};
+                if (window.globalBranches[curBid]) {
+                    window.globalBranches[curBid].restoName = payload.store_title || 'Mainstay Drink';
+                    window.globalBranches[curBid].logo = payload.store_logo || 'logo-192.png';
+                }
+            }
+            window._branchMetricsCache = window._branchMetricsCache || {};
+            window._branchMetricsCache[curBid] = {
+                ...(window._branchMetricsCache[curBid] || {}),
+                storeTitle: payload.store_title || 'Mainstay Drink',
+                storeLogo: payload.store_logo || 'logo-192.png',
+                targetOmzet: payload.target_omzet_harian || 0
+            };
+            if (typeof window.renderOwnerBranchesSection === 'function') {
+                window.renderOwnerBranchesSection();
+            }
+        } catch(err) {
+            console.warn("Penyimpanan RTDB ditunda/gagal:", err);
+            markSavedIndicator(false);
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi('Tersimpan lokal (sinkron cloud tertunda).', 'info', 3000);
             }
         }
-        window._branchMetricsCache = window._branchMetricsCache || {};
-        window._branchMetricsCache[curBid] = {
-            ...(window._branchMetricsCache[curBid] || {}),
-            storeTitle: payload.store_title || 'Mainstay Drink',
-            storeLogo: payload.store_logo || 'logo-192.png',
-            targetOmzet: payload.target_omzet_harian || 0
-        };
-        if (typeof window.renderOwnerBranchesSection === 'function') {
-            window.renderOwnerBranchesSection();
-        }
-        markSavedIndicator(true);
-        if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi('Pengaturan toko berhasil disimpan & langsung diterapkan ke sistem!', 'success', 3500);
-        }
-    } catch(err) {
-        console.warn("Penyimpanan RTDB ditunda/gagal:", err);
-        markSavedIndicator(false);
-        if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi('Pengaturan toko tersimpan ke sistem lokal aplikasi.', 'info', 3500);
-        }
-    }
+    })();
 };
 
 // ---------------------------------------------------------
@@ -35590,18 +36574,20 @@ window.mainstayBackupEngine = {
             // 3. Simpan ke Google Drive jika diminta atau sudah terhubung
             let driveSaved = false;
             let driveError = '';
+            let driveNeedsReauth = false;
             let uploadedFileName = '';
             if (shouldAttemptDrive && window.mainstayDriveBackup) {
                 try {
-                    const token = await window.googleDriveAuth.ensureValidToken({ interactive: interactiveDrive && target === 'drive' });
+                    const token = await window.googleDriveAuth.ensureValidToken({ interactive: Boolean(interactiveDrive) });
                     if (token) {
                         const dateTag = new Date().toISOString().slice(0, 10);
                         const fileName = `Mainstay_Backup_${dateTag}_${backupId.slice(-8)}.json`;
-                        const uploaded = await window.mainstayDriveBackup.uploadBackupJson(fileName, JSON.stringify(snapshot, null, 2), { interactive: interactiveDrive });
+                        const uploaded = await window.mainstayDriveBackup.uploadBackupJson(fileName, jsonString, { interactive: Boolean(interactiveDrive) });
                         uploadedFileName = uploaded?.name || fileName;
                         driveSaved = true;
                     } else {
-                        driveError = 'Sesi Google Drive belum aktif atau perlu login ulang.';
+                        driveNeedsReauth = true;
+                        driveError = 'Sesi Google Drive belum aktif. Klik "Hubungkan / Login Google Drive" untuk mengunggah.';
                     }
                 } catch (e) {
                     driveError = e.message || 'Gagal mengunggah ke Google Drive.';
@@ -35613,7 +36599,7 @@ window.mainstayBackupEngine = {
 
             if (driveSaved) {
                 this.clearDriveFailure();
-            } else if (source === 'daily_schedule' && (target === 'drive' || target === 'both') && driveError) {
+            } else if (source === 'daily_schedule' && (target === 'drive' || target === 'both') && driveError && !driveNeedsReauth) {
                 this.recordDriveFailure(driveError, { source, target });
             }
 
@@ -35888,7 +36874,8 @@ window.mainstayBackupEngine = {
                         localSaved: res.localSaved,
                         error: res.driveError || ''
                     });
-                    if ((sched.target === 'drive' || sched.target === 'both') && !res.driveSaved) {
+                    const hasToken = Boolean(window.googleDriveAuth?.getAccessToken?.());
+                    if ((sched.target === 'drive' || sched.target === 'both') && !res.driveSaved && hasToken) {
                         this.recordDriveFailure(res.driveError || 'Backup harian ke Google Drive gagal.', { source: 'daily_schedule', target: sched.target });
                     }
                     if (typeof window._refreshBackupJobsDashboard === 'function') {
@@ -37375,7 +38362,10 @@ window.renderPanelAktivitasOwner = (presetCat = null) => {
                                 <option value="all" ${activeCat === 'all' ? 'selected' : ''}>Semua Kategori</option>
                                 <option value="stock_adjustment" ${activeCat === 'stock_adjustment' ? 'selected' : ''}>Penyesuaian Stok &amp; Waste</option>
                                 <option value="price_menu" ${activeCat === 'price_menu' ? 'selected' : ''}>Perubahan Harga / Edit Menu</option>
+                                <option value="order_edit" ${activeCat === 'order_edit' ? 'selected' : ''}>Edit Pesanan</option>
+                                <option value="diskon_manual" ${activeCat === 'diskon_manual' ? 'selected' : ''}>Diskon Manual / Voucher</option>
                                 <option value="order_deletion" ${activeCat === 'order_deletion' ? 'selected' : ''}>Pembatalan / Hapus Order</option>
+                                <option value="auto_cancel_qris" ${activeCat === 'auto_cancel_qris' ? 'selected' : ''}>Auto-Cancel QRIS</option>
                                 <option value="settings_update" ${activeCat === 'settings_update' ? 'selected' : ''}>Pengaturan Toko &amp; Struk</option>
                             </select>
                             <select id="aktivitas-shift-filter" onchange="window.renderTabAktivitas()" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 outline-none focus:border-blue-500">
@@ -37393,8 +38383,13 @@ window.renderPanelAktivitasOwner = (presetCat = null) => {
                                 <option value="Waste Kasir">Waste Kasir</option>
                                 <option value="Price Change">Price Change</option>
                                 <option value="Menu Edit">Menu Edit</option>
+                                <option value="Edit Pesanan">Edit Pesanan</option>
+                                <option value="Diskon Manual">Diskon Manual</option>
+                                <option value="Diskon Voucher">Diskon Voucher</option>
                                 <option value="Order Deletion">Order Deletion</option>
+                                <option value="Auto-Cancel QRIS">Auto-Cancel QRIS</option>
                                 <option value="Receipt Settings">Receipt Settings</option>
+                                <option value="QRIS Auto-Cancel Setting">QRIS Auto-Cancel Setting</option>
                             </select>
                             <input type="date" id="aktivitas-date-start" onchange="window.renderTabAktivitas()" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 outline-none focus:border-blue-500">
                             <input type="date" id="aktivitas-date-end" onchange="window.renderTabAktivitas()" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 outline-none focus:border-blue-500">
@@ -37402,9 +38397,12 @@ window.renderPanelAktivitasOwner = (presetCat = null) => {
 
                         <div id="aktivitas-filter-buttons" class="flex items-center gap-1.5 overflow-x-auto hide-scrollbar pt-1">
                             <button type="button" data-act-filter="all" onclick="window.setFilterAktivitasLog('all')" class="${pillCls('all')}">Semua</button>
+                            <button type="button" data-act-filter="order_edit" onclick="window.setFilterAktivitasLog('order_edit')" class="${pillCls('order_edit')}">Edit Pesanan</button>
+                            <button type="button" data-act-filter="diskon_manual" onclick="window.setFilterAktivitasLog('diskon_manual')" class="${pillCls('diskon_manual')}">Diskon Manual</button>
+                            <button type="button" data-act-filter="order_deletion" onclick="window.setFilterAktivitasLog('order_deletion')" class="${pillCls('order_deletion')}">Batal Order</button>
+                            <button type="button" data-act-filter="auto_cancel_qris" onclick="window.setFilterAktivitasLog('auto_cancel_qris')" class="${pillCls('auto_cancel_qris')}">Auto-Cancel QRIS</button>
                             <button type="button" data-act-filter="stock_adjustment" onclick="window.setFilterAktivitasLog('stock_adjustment')" class="${pillCls('stock_adjustment')}">Stok &amp; Waste</button>
                             <button type="button" data-act-filter="price_menu" onclick="window.setFilterAktivitasLog('price_menu')" class="${pillCls('price_menu')}">Harga &amp; Menu</button>
-                            <button type="button" data-act-filter="order_deletion" onclick="window.setFilterAktivitasLog('order_deletion')" class="${pillCls('order_deletion')}">Hapus Order</button>
                             <button type="button" data-act-filter="settings_update" onclick="window.setFilterAktivitasLog('settings_update')" class="${pillCls('settings_update')}">Setting Toko</button>
                         </div>
                     </div>
@@ -37504,7 +38502,10 @@ window.getFilteredActivityLogsList = () => {
         const cat = String(item.category || 'system');
         if (activeCat === 'stock_adjustment' && cat !== 'stock_adjustment') return false;
         if (activeCat === 'price_menu' && cat !== 'price_change' && cat !== 'menu_edit') return false;
+        if (activeCat === 'order_edit' && cat !== 'order_edit') return false;
+        if (activeCat === 'diskon_manual' && cat !== 'diskon_manual') return false;
         if (activeCat === 'order_deletion' && cat !== 'order_deletion') return false;
+        if (activeCat === 'auto_cancel_qris' && cat !== 'auto_cancel_qris') return false;
         if (activeCat === 'settings_update' && cat !== 'settings_update') return false;
 
         if (shiftFilter && shiftFilter !== 'all') {
@@ -37578,7 +38579,10 @@ window.renderTabAktivitas = () => {
         if (cat === 'stock_adjustment') return { cls: 'bg-amber-50 text-amber-800 border-amber-200', icon: 'fa-boxes-stacked', catLabel: 'Stok' };
         if (cat === 'price_change') return { cls: 'bg-indigo-50 text-indigo-800 border-indigo-200', icon: 'fa-tags', catLabel: 'Harga' };
         if (cat === 'menu_edit') return { cls: 'bg-blue-50 text-blue-800 border-blue-200', icon: 'fa-utensils', catLabel: 'Menu' };
+        if (cat === 'order_edit') return { cls: 'bg-blue-50 text-blue-800 border-blue-200', icon: 'fa-pen-to-square', catLabel: 'Edit Order' };
+        if (cat === 'diskon_manual') return { cls: 'bg-amber-50 text-amber-800 border-amber-200', icon: 'fa-tag', catLabel: 'Diskon' };
         if (cat === 'order_deletion') return { cls: 'bg-rose-50 text-rose-800 border-rose-200', icon: 'fa-trash-can', catLabel: 'Pesanan' };
+        if (cat === 'auto_cancel_qris') return { cls: 'bg-rose-50 text-rose-800 border-rose-200', icon: 'fa-clock', catLabel: 'QRIS Timeout' };
         if (cat === 'settings_update') return { cls: 'bg-emerald-50 text-emerald-800 border-emerald-200', icon: 'fa-sliders', catLabel: 'Setting' };
         return { cls: 'bg-slate-100 text-slate-700 border-slate-200', icon: 'fa-bolt', catLabel: 'Sistem' };
     };
@@ -41745,6 +42749,25 @@ window.ambilDataOrderUntukStruk = (orderKey) => {
         }
     } catch (e) {}
 
+    // Fallback: ambil dari daftar pesanan yang dilacak perangkat pelanggan
+    try {
+        if (typeof window.getCustomerTrackedOrders === 'function') {
+            const trackedList = window.getCustomerTrackedOrders();
+            if (Array.isArray(trackedList)) {
+                trackedList.forEach(o => {
+                    if (o && (
+                        o.orderId === target ||
+                        o.id === target ||
+                        o.firebaseKey === target ||
+                        String(o.orderId || o.id || '').toUpperCase() === targetUpper
+                    )) {
+                        candidates.push(o);
+                    }
+                });
+            }
+        }
+    } catch (e) {}
+
     if (candidates.length === 0) return null;
 
     // Pilih kandidat paling mutakhir (mengutamakan lastEditedAt/updatedAt terbaru)
@@ -41770,13 +42793,14 @@ window.fetchLatestOrderUntukStruk = async (orderKey) => {
         )
     );
 
-    // Jika data belum ada di memori lokal ATAU pesanan bertipe Pre-Order saat online, verifikasi ke Firebase dengan timeout aman
-    if (navigator.onLine && typeof db !== 'undefined' && typeof get === 'function' && (!localLatest || isPreLocal)) {
+    // Jika data sudah ada lokal & bukan Pre-Order belum lunas, pakai langsung agar cetak/unduh struk instan!
+    const preNeedsRefresh = isPreLocal && localLatest?.paymentStatus !== 'lunas';
+    if (navigator.onLine && typeof db !== 'undefined' && typeof get === 'function' && (!localLatest || preNeedsRefresh)) {
         try {
             const directKey = localLatest?.firebaseKey || target;
             const snapDirect = await Promise.race([
                 get(ref(db, `orders/${directKey}`)),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2200))
+                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 900))
             ]);
             if (snapDirect && typeof snapDirect.exists === 'function' && snapDirect.exists()) {
                 const cloudVal = snapDirect.val();
@@ -41788,8 +42812,8 @@ window.fetchLatestOrderUntukStruk = async (orderKey) => {
                 }
             } else if (!localLatest) {
                 const snapAll = await Promise.race([
-                    get(query(ref(db, 'orders'), limitToLast(100))),
-                    new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2800))
+                    get(query(ref(db, 'orders'), limitToLast(60))),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1100))
                 ]);
                 if (snapAll && typeof snapAll.exists === 'function' && snapAll.exists()) {
                     const allMap = snapAll.val() || {};
@@ -42933,7 +43957,10 @@ window.btThermalPrinter = {
     device: null,
     characteristic: null,
     writeMode: 'withoutResponse',
+    chunkSize: 100,
     isScanning: false,
+    isPrinting: false,
+    _boundDisconnectHandler: null,
 
     KNOWN_SERVICES: [
         '000018f0-0000-1000-8000-00805f9b34fb',
@@ -42946,10 +43973,15 @@ window.btThermalPrinter = {
         'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'
     ],
 
+    isConnected() {
+        return Boolean(this.characteristic && this.device?.gatt?.connected);
+    },
+
     updateUI(statusText, subText, connected = false) {
         const nameEl = document.getElementById('bt-printer-name-label');
         const statusEl = document.getElementById('bt-printer-status-label');
         const iconWrap = document.getElementById('bt-printer-icon-wrap');
+        const discBtn = document.getElementById('btn-bt-disconnect');
         if (nameEl) nameEl.innerText = statusText;
         if (statusEl) statusEl.innerText = subText;
         if (iconWrap) {
@@ -42957,15 +43989,41 @@ window.btThermalPrinter = {
                 ? 'w-6 h-6 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0 text-xs'
                 : 'w-6 h-6 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center shrink-0 text-xs';
         }
+        if (discBtn) {
+            if (connected) discBtn.classList.remove('hidden');
+            else discBtn.classList.add('hidden');
+        }
+    },
+
+    async disconnect() {
+        try {
+            if (this.device && this._boundDisconnectHandler) {
+                this.device.removeEventListener('gattserverdisconnected', this._boundDisconnectHandler);
+            }
+            if (this.device?.gatt?.connected) {
+                this.device.gatt.disconnect();
+            }
+        } catch (e) {}
+        this.characteristic = null;
+        this.chunkSize = 100;
+        this.updateUI('Printer Bluetooth Diputus', 'Klik "Pindai" untuk menghubungkan ulang', false);
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Koneksi printer Bluetooth diputuskan.', 'info');
+        }
     },
 
     async _connectDevice(device) {
         if (!device || !device.gatt) return false;
+        if (this.device && this._boundDisconnectHandler) {
+            try { this.device.removeEventListener('gattserverdisconnected', this._boundDisconnectHandler); } catch (e) {}
+        }
         this.device = device;
-        device.addEventListener('gattserverdisconnected', () => {
+        this.characteristic = null;
+        this._boundDisconnectHandler = () => {
             this.characteristic = null;
-            this.updateUI('Printer Terputus', 'Klik Deteksi untuk menyambungkan ulang', false);
-        });
+            this.updateUI('Printer Terputus', 'Klik Pindai untuk menyambungkan ulang', false);
+        };
+        device.addEventListener('gattserverdisconnected', this._boundDisconnectHandler);
 
         const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
         let services = [];
@@ -42980,6 +44038,7 @@ window.btThermalPrinter = {
             }
         }
 
+        let fallbackWriteChar = null;
         for (const service of services) {
             try {
                 const chars = await service.getCharacteristics();
@@ -42987,15 +44046,20 @@ window.btThermalPrinter = {
                     if (c.properties.writeWithoutResponse) {
                         this.characteristic = c;
                         this.writeMode = 'withoutResponse';
+                        this.chunkSize = 100;
                         break;
                     }
-                    if (c.properties.write && !this.characteristic) {
-                        this.characteristic = c;
-                        this.writeMode = 'write';
+                    if (c.properties.write && !fallbackWriteChar) {
+                        fallbackWriteChar = c;
                     }
                 }
                 if (this.characteristic) break;
             } catch (_) {}
+        }
+        if (!this.characteristic && fallbackWriteChar) {
+            this.characteristic = fallbackWriteChar;
+            this.writeMode = 'write';
+            this.chunkSize = 20;
         }
 
         if (!this.characteristic) {
@@ -43007,17 +44071,17 @@ window.btThermalPrinter = {
         if (/80/i.test(pName)) {
             window.setThermalPaperWidth('80mm');
         }
-        this.updateUI(`Tersambung: ${pName}`, `Siap cetak (${window._thermalPaperWidth}) via Bluetooth`, true);
+        this.updateUI(`Tersambung: ${pName}`, `Siap cetak (${window._thermalPaperWidth || '58mm'}) • Teks & QR`, true);
         return true;
     },
 
     async autoDetectKnown() {
-        if (this.characteristic && this.device?.gatt?.connected) {
-            this.updateUI(`Tersambung: ${this.device.name || 'Printer Thermal'}`, `Siap cetak (${window._thermalPaperWidth}) via Bluetooth`, true);
+        if (this.isConnected()) {
+            this.updateUI(`Tersambung: ${this.device.name || 'Printer Thermal'}`, `Siap cetak (${window._thermalPaperWidth || '58mm'}) • Teks & QR`, true);
             return true;
         }
         if (!navigator.bluetooth) {
-            this.updateUI('Web Bluetooth Tidak Didukung Browser Ini', 'Gunakan Chrome Android/Desktop atau pilih Mode Print', false);
+            this.updateUI('Web Bluetooth Tidak Didukung Browser Ini', 'Gunakan Chrome Android/Desktop atau pilih Buka Tab Cetak', false);
             return false;
         }
         if (typeof navigator.bluetooth.getDevices === 'function') {
@@ -43026,8 +44090,8 @@ window.btThermalPrinter = {
                 const devices = await navigator.bluetooth.getDevices();
                 const savedName = localStorage.getItem('mainstay_last_bt_printer') || '';
                 const ordered = [...devices].sort((a, b) => {
-                    const aMatch = (a.name && savedName && a.name === savedName) || /print|pos|rpp|mpt|mtp| thermal|58|80|xprinter|epson/i.test(a.name || '');
-                    const bMatch = (b.name && savedName && b.name === savedName) || /print|pos|rpp|mpt|mtp| thermal|58|80|xprinter|epson/i.test(b.name || '');
+                    const aMatch = (a.name && savedName && a.name === savedName) || /print|pos|rpp|mpt|mtp|thermal|58|80|xprinter|epson|panda|vsc|zj/i.test(a.name || '');
+                    const bMatch = (b.name && savedName && b.name === savedName) || /print|pos|rpp|mpt|mtp|thermal|58|80|xprinter|epson|panda|vsc|zj/i.test(b.name || '');
                     return (bMatch ? 1 : 0) - (aMatch ? 1 : 0);
                 });
                 for (const dev of ordered) {
@@ -43041,7 +44105,7 @@ window.btThermalPrinter = {
         const saved = localStorage.getItem('mainstay_last_bt_printer');
         this.updateUI(
             saved ? `Siap Hubungkan: ${saved}` : 'Printer Bluetooth Belum Tersambung',
-            'Klik "Deteksi" untuk memilih printer thermal Bluetooth Anda',
+            'Klik "Pindai" untuk memilih printer thermal Bluetooth Anda',
             false
         );
         return false;
@@ -43049,7 +44113,10 @@ window.btThermalPrinter = {
 
     async scanAndConnect(userInitiated = true) {
         if (!navigator.bluetooth) {
-            alert('Browser ini belum mendukung Web Bluetooth. Gunakan Chrome/Edge atau pilih Mode Print.');
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi('Web Bluetooth hanya didukung di Chrome/Edge Android & Desktop. Gunakan "Buka Tab Cetak" pada iOS/browser ini.', 'warning');
+            }
+            this.updateUI('Web Bluetooth Tidak Didukung', 'Gunakan Chrome Android atau tombol Buka Tab Cetak', false);
             return false;
         }
         if (this.isScanning) return false;
@@ -43062,29 +44129,156 @@ window.btThermalPrinter = {
             });
             return await this._connectDevice(dev);
         } catch (err) {
-            if (err?.name !== 'NotFoundError' && userInitiated) {
-                alert('Deteksi printer Bluetooth dibatalkan atau gagal: ' + (err.message || err));
+            if (err?.name !== 'NotFoundError' && userInitiated && typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi('Deteksi printer Bluetooth dibatalkan atau gagal: ' + (err.message || err), 'warning');
             }
-            this.updateUI('Printer Belum Tersambung', 'Klik "Deteksi" untuk mencari printer thermal Bluetooth', false);
+            this.updateUI('Printer Belum Tersambung', 'Klik "Pindai" untuk mencari printer thermal Bluetooth', false);
             return false;
         } finally {
             this.isScanning = false;
         }
     },
 
-    buildEscPosBytesFromHtml(htmlContent, widthMode = '58mm') {
+    _concatBytes(chunks) {
+        const totalLen = chunks.reduce((sum, arr) => sum + (arr ? arr.length : 0), 0);
+        const out = new Uint8Array(totalLen);
+        let offset = 0;
+        for (const arr of chunks) {
+            if (!arr || arr.length === 0) continue;
+            out.set(arr, offset);
+            offset += arr.length;
+        }
+        return out;
+    },
+
+    // Generator perintah native ESC/POS QR Code (GS ( k) — tajam & mudah dipindai kamera HP
+    buildEscPosQrBytes(qrText, moduleSize = 6) {
+        const text = String(qrText || '').trim();
+        if (!text) return new Uint8Array(0);
+        const encoder = new TextEncoder();
+        const data = encoder.encode(text);
+        const storeLen = data.length + 3;
+        const pL = storeLen & 0xFF;
+        const pH = (storeLen >> 8) & 0xFF;
+        const safeMod = Math.max(3, Math.min(8, Number(moduleSize) || 6));
+
+        return this._concatBytes([
+            new Uint8Array([0x1B, 0x61, 0x01]),                               // ESC a 1 (center)
+            new Uint8Array([0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00]), // Model 2
+            new Uint8Array([0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, safeMod]),    // Module size
+            new Uint8Array([0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, 0x31]),       // Error correction M (15%)
+            new Uint8Array([0x1D, 0x28, 0x6B, pL, pH, 0x31, 0x50, 0x30]),           // Store QR data
+            data,
+            new Uint8Array([0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30]),       // Print QR
+            new Uint8Array([0x0A, 0x1B, 0x61, 0x00])                                // LF + ESC a 0 (left)
+        ]);
+    },
+
+    // Konversi gambar (logo / QR code data:URL / QRIS) menjadi ESC/POS GS v 0 1-bit monochrome
+    async buildEscPosRasterBytesFromImg(imgEl, maxWidthDots = 384, isQr = false) {
+        if (!imgEl) return new Uint8Array(0);
+        const rawSrc = String(imgEl.getAttribute('src') || imgEl.src || '').trim();
+        if (!rawSrc || rawSrc.startsWith('chrome-extension://')) return new Uint8Array(0);
+
+        const loadImg = (src) => new Promise((resolve) => {
+            const loader = new Image();
+            if (/^https?:\/\//i.test(src) && !src.startsWith(window.location.origin)) {
+                loader.crossOrigin = 'anonymous';
+            }
+            const timer = setTimeout(() => resolve(null), 2500);
+            loader.onload = () => { clearTimeout(timer); resolve(loader); };
+            loader.onerror = () => { clearTimeout(timer); resolve(null); };
+            loader.src = src;
+        });
+
+        const img = await loadImg(rawSrc);
+        if (!img || !img.naturalWidth || !img.naturalHeight) return new Uint8Array(0);
+
+        const targetMaxW = isQr
+            ? Math.min(maxWidthDots - 32, maxWidthDots >= 500 ? 320 : 256)
+            : Math.min(maxWidthDots - 48, 160);
+        const targetMaxH = isQr ? targetMaxW : 120;
+
+        let drawW = img.naturalWidth;
+        let drawH = img.naturalHeight;
+        const scale = Math.min(targetMaxW / drawW, targetMaxH / drawH, isQr ? 3 : 1);
+        drawW = Math.max(8, Math.round(drawW * scale));
+        drawH = Math.max(8, Math.round(drawH * scale));
+        // Bulatkan lebar ke kelipatan 8 bit untuk raster GS v 0
+        drawW = Math.ceil(drawW / 8) * 8;
+        if (drawW > maxWidthDots) {
+            drawW = Math.floor(maxWidthDots / 8) * 8;
+        }
+        const bytesPerRow = drawW / 8;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = drawW;
+        canvas.height = drawH;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return new Uint8Array(0);
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, drawW, drawH);
+        ctx.imageSmoothingEnabled = !isQr;
+        ctx.drawImage(img, 0, 0, drawW, drawH);
+
+        let imageData;
+        try {
+            imageData = ctx.getImageData(0, 0, drawW, drawH).data;
+        } catch (taintErr) {
+            return new Uint8Array(0);
+        }
+
+        const threshold = isQr ? 165 : 172;
+        const bitmap = new Uint8Array(bytesPerRow * drawH);
+        for (let y = 0; y < drawH; y++) {
+            for (let xByte = 0; xByte < bytesPerRow; xByte++) {
+                let byteVal = 0;
+                for (let bit = 0; bit < 8; bit++) {
+                    const x = xByte * 8 + bit;
+                    const idx = (y * drawW + x) * 4;
+                    const r = imageData[idx];
+                    const g = imageData[idx + 1];
+                    const b = imageData[idx + 2];
+                    const a = imageData[idx + 3];
+                    // Luminansi dengan komposit putih untuk pixel transparan
+                    const lum = a < 128 ? 255 : (0.299 * r + 0.587 * g + 0.114 * b);
+                    if (lum < threshold) {
+                        byteVal |= (0x80 >> bit);
+                    }
+                }
+                bitmap[y * bytesPerRow + xByte] = byteVal;
+            }
+        }
+
+        const xL = bytesPerRow & 0xFF;
+        const xH = (bytesPerRow >> 8) & 0xFF;
+        const yL = drawH & 0xFF;
+        const yH = (drawH >> 8) & 0xFF;
+
+        return this._concatBytes([
+            new Uint8Array([0x1B, 0x61, 0x01]),                             // ESC a 1 (center)
+            new Uint8Array([0x1D, 0x76, 0x30, 0x00, xL, xH, yL, yH]),       // GS v 0
+            bitmap,
+            new Uint8Array([0x0A, 0x1B, 0x61, 0x00])                        // LF + ESC a 0 (left)
+        ]);
+    },
+
+    async buildEscPosBytesFromHtml(htmlContent, widthMode = '58mm') {
         const tm = typeof window.getThermalReceiptMargins === 'function'
             ? window.getThermalReceiptMargins()
             : { top: 2, right: 2, bottom: 4, left: 2 };
         const baseCols = widthMode === '80mm' ? 48 : 32;
-        const leftSpaces = Math.max(0, Math.min(8, Math.floor(tm.left / 2)));
-        const rightMarginChars = Math.max(0, Math.min(8, Math.floor(tm.right / 2)));
+        const maxWidthDots = widthMode === '80mm' ? 576 : 384;
+        const leftSpaces = Math.max(0, Math.min(6, Math.floor(tm.left / 2)));
+        const rightMarginChars = Math.max(0, Math.min(6, Math.floor(tm.right / 2)));
         const cols = Math.max(20, baseCols - leftSpaces - rightMarginChars);
         const leftPadPrefix = leftSpaces > 0 ? ' '.repeat(leftSpaces) : '';
-        const topFeedLines = Math.max(0, Math.min(6, Math.round(tm.top / 4)));
-        const bottomFeedLines = Math.max(2, Math.min(10, 2 + Math.ceil(tm.bottom / 2)));
+        const topFeedLines = Math.max(0, Math.min(5, Math.round(tm.top / 4)));
+        const bottomFeedLines = Math.max(3, Math.min(8, 2 + Math.ceil(tm.bottom / 2)));
 
         const hr = '-'.repeat(cols);
+        const sanitizeAscii = (txt) => String(txt || '').replace(/[^\x20-\x7E\n]/g, ' ').replace(/ +(\n)/g, '$1');
         const padPair = (left, right) => {
             const l = String(left || '').replace(/\s+/g, ' ').trim();
             const r = String(right || '').replace(/\s+/g, ' ').trim();
@@ -43103,24 +44297,42 @@ window.btThermalPrinter = {
         const temp = document.createElement('div');
         temp.innerHTML = String(htmlContent || '');
 
-        const lines = [];
-        const walk = (node) => {
+        // Kumpulkan token berurutan (teks, bold, divider, gambar/QR)
+        const tokens = [];
+        const pushLine = (text, opts = {}) => {
+            const t = String(text || '');
+            if (t === hr && tokens.length > 0 && tokens[tokens.length - 1].type === 'hr') return;
+            tokens.push({ type: t === hr ? 'hr' : 'text', text: t, bold: Boolean(opts.bold), center: Boolean(opts.center) });
+        };
+
+        const walk = (node, inheritedBold = false, inheritedCenter = false) => {
             if (!node) return;
             if (node.nodeType === Node.TEXT_NODE) {
                 const t = node.textContent.replace(/\s+/g, ' ').trim();
-                if (t) lines.push(t);
+                if (t) pushLine(inheritedCenter ? centerLine(t) : t, { bold: inheritedBold, center: inheritedCenter });
                 return;
             }
             if (node.nodeType !== Node.ELEMENT_NODE) return;
 
             const tag = node.tagName.toLowerCase();
-            if (tag === 'img' || tag === 'script' || tag === 'style') return;
+            if (tag === 'script' || tag === 'style') return;
+            if (tag === 'img') {
+                const cls = (node.className || '').toString().toLowerCase();
+                const alt = String(node.getAttribute('alt') || '').toLowerCase();
+                const src = String(node.getAttribute('src') || '').toLowerCase();
+                const styleAttr = String(node.getAttribute('style') || '').toLowerCase();
+                const isQr = /qr|barcode|qris/.test(cls) || /qr|qris/.test(alt) || /qr|qris/.test(src) || /44mm|40mm|38mm|36mm|150px|160px|180px|200px/.test(styleAttr);
+                tokens.push({ type: 'img', el: node, isQr });
+                return;
+            }
 
             const styleAttr = (node.getAttribute('style') || '').toLowerCase();
-            const cls = (node.className || '').toString();
+            const cls = (node.className || '').toString().toLowerCase();
+            const isBold = inheritedBold || tag === 'strong' || tag === 'b' || tag === 'h1' || tag === 'h2' || tag === 'h3' || cls.includes('bold') || cls.includes('title') || styleAttr.includes('font-weight: bold') || styleAttr.includes('font-weight: 900') || styleAttr.includes('font-weight: 800');
+            const isCenter = inheritedCenter || cls.includes('center') || cls.includes('title') || cls.includes('subtitle') || styleAttr.includes('text-align: center');
 
-            if (cls.includes('divider') || styleAttr.includes('border-bottom: 1px dashed') || styleAttr.includes('border-top: 1px dashed') && node.children.length === 0 && !node.textContent.trim()) {
-                lines.push(hr);
+            if (cls.includes('divider') || ((styleAttr.includes('border-bottom: 1px dashed') || styleAttr.includes('border-top: 1px dashed')) && node.children.length === 0 && !node.textContent.trim())) {
+                pushLine(hr);
                 return;
             }
             if (tag === 'tr') {
@@ -43128,91 +44340,205 @@ window.btThermalPrinter = {
                 if (cells.length >= 2) {
                     const leftTxt = cells[0].innerText.replace(/\n+/g, ' ').trim();
                     const rightTxt = cells[cells.length - 1].innerText.replace(/\n+/g, ' ').trim();
-                    lines.push(padPair(leftTxt, rightTxt));
+                    pushLine(padPair(leftTxt, rightTxt), { bold: isBold });
                     return;
                 }
             }
-            if (cls.split(/\s+/).includes('row') || (styleAttr.includes('display: flex') && styleAttr.includes('justify-content: space-between') && node.children.length === 2)) {
+            if (cls.split(/\s+/).includes('row') || (styleAttr.includes('display: flex') && styleAttr.includes('justify-content: space-between') && node.children.length === 2 && !node.querySelector('img'))) {
                 const leftTxt = node.children[0].innerText.replace(/\n+/g, ' ').trim();
                 const rightTxt = node.children[1].innerText.replace(/\n+/g, ' ').trim();
-                lines.push(padPair(leftTxt, rightTxt));
+                pushLine(padPair(leftTxt, rightTxt), { bold: isBold });
                 return;
             }
-            if ((cls.includes('center') || cls.includes('title') || cls.includes('subtitle') || styleAttr.includes('text-align: center')) && node.children.length === 0) {
-                const t = node.innerText.trim();
-                if (t) t.split('\n').forEach(sub => lines.push(centerLine(sub)));
-                return;
-            }
-
             if (tag === 'div' || tag === 'p' || tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
                 if (node.children.length === 0) {
-                    const t = node.innerText.trim();
+                    const t = (node.innerText || '').trim();
                     if (t) {
                         t.split('\n').forEach(sub => {
                             const s = sub.trim();
-                            if (s) lines.push((cls.includes('center') || styleAttr.includes('text-align: center')) ? centerLine(s) : s);
+                            if (s) pushLine(isCenter ? centerLine(s) : s, { bold: isBold, center: isCenter });
                         });
                     }
                     return;
                 }
                 if (styleAttr.includes('border-top: 1px dashed') || styleAttr.includes('border-top: 2px dashed')) {
-                    lines.push(hr);
+                    pushLine(hr);
                 }
-                Array.from(node.childNodes).forEach(walk);
+                Array.from(node.childNodes).forEach(child => walk(child, isBold, isCenter));
                 if (styleAttr.includes('border-bottom: 1px dashed') || styleAttr.includes('border-bottom: 2px dashed')) {
-                    lines.push(hr);
+                    pushLine(hr);
                 }
                 return;
             }
 
-            Array.from(node.childNodes).forEach(walk);
+            Array.from(node.childNodes).forEach(child => walk(child, isBold, isCenter));
         };
 
-        walk(temp);
-        const cleanLines = lines
-            .filter((ln, i) => !(ln === hr && lines[i - 1] === hr))
-            .map((ln) => (leftPadPrefix && ln) ? `${leftPadPrefix}${ln}` : ln);
-        const topPad = '\n'.repeat(topFeedLines);
-        const bottomPad = '\n'.repeat(bottomFeedLines);
-        const textBody = topPad + cleanLines.join('\n') + bottomPad;
-
-        // Susun byte ESC/POS standar (ASCII aman)
-        const asciiText = textBody
-            .replace(/[^\x20-\x7E\n]/g, ' ')
-            .replace(/ +(\n)/g, '$1');
+        walk(temp, false, false);
 
         const encoder = new TextEncoder();
-        const initCmd = new Uint8Array([0x1B, 0x40]); // ESC @
-        const bodyBytes = encoder.encode(asciiText);
-        const cutCmd = new Uint8Array([0x1D, 0x56, 0x42, 0x00]); // GS V 66 0
+        const byteChunks = [new Uint8Array([0x1B, 0x40])]; // ESC @ init
+        if (topFeedLines > 0) {
+            byteChunks.push(encoder.encode('\n'.repeat(topFeedLines)));
+        }
 
-        const result = new Uint8Array(initCmd.length + bodyBytes.length + cutCmd.length);
-        result.set(initCmd, 0);
-        result.set(bodyBytes, initCmd.length);
-        result.set(cutCmd, initCmd.length + bodyBytes.length);
-        return result;
+        let currentBold = false;
+        for (const tok of tokens) {
+            if (tok.type === 'img') {
+                if (currentBold) {
+                    byteChunks.push(new Uint8Array([0x1B, 0x45, 0x00]));
+                    currentBold = false;
+                }
+                try {
+                    const raster = await this.buildEscPosRasterBytesFromImg(tok.el, maxWidthDots, tok.isQr);
+                    if (raster && raster.length > 0) byteChunks.push(raster);
+                } catch (_) {}
+                continue;
+            }
+            const wantBold = Boolean(tok.bold && tok.type !== 'hr');
+            if (wantBold !== currentBold) {
+                byteChunks.push(new Uint8Array([0x1B, 0x45, wantBold ? 0x01 : 0x00]));
+                currentBold = wantBold;
+            }
+            const rawLine = (leftPadPrefix && tok.text) ? `${leftPadPrefix}${tok.text}` : tok.text;
+            byteChunks.push(encoder.encode(sanitizeAscii(rawLine) + '\n'));
+        }
+
+        if (currentBold) {
+            byteChunks.push(new Uint8Array([0x1B, 0x45, 0x00]));
+        }
+        byteChunks.push(encoder.encode('\n'.repeat(bottomFeedLines)));
+        byteChunks.push(new Uint8Array([0x1D, 0x56, 0x42, 0x00])); // GS V 66 0 cut
+        return this._concatBytes(byteChunks);
+    },
+
+    async _writeBytes(bytes) {
+        if (!this.characteristic || !this.device?.gatt?.connected) {
+            throw new Error('Printer Bluetooth terputus. Silakan hubungkan kembali.');
+        }
+        let chunk = this.chunkSize || (this.writeMode === 'withoutResponse' ? 100 : 20);
+        let useWithoutResp = this.writeMode === 'withoutResponse' && Boolean(this.characteristic.writeValueWithoutResponse);
+
+        for (let i = 0; i < bytes.length; ) {
+            const end = Math.min(bytes.length, i + chunk);
+            const slice = bytes.slice(i, end);
+            let sent = false;
+            let downgraded = false;
+            let lastErr = null;
+            for (let attempt = 0; attempt < 3 && !sent; attempt++) {
+                try {
+                    if (useWithoutResp) {
+                        await this.characteristic.writeValueWithoutResponse(slice);
+                        await new Promise(r => setTimeout(r, chunk > 40 ? 22 : 16));
+                    } else {
+                        await this.characteristic.writeValue(slice);
+                        await new Promise(r => setTimeout(r, 12));
+                    }
+                    sent = true;
+                } catch (err) {
+                    lastErr = err;
+                    // Turunkan ukuran chunk otomatis jika MTU printer lebih kecil
+                    if (chunk > 20) {
+                        chunk = 20;
+                        this.chunkSize = 20;
+                        downgraded = true;
+                        break;
+                    }
+                    if (useWithoutResp && this.characteristic.writeValue) {
+                        useWithoutResp = false;
+                        this.writeMode = 'write';
+                        downgraded = true;
+                        break;
+                    }
+                    await new Promise(r => setTimeout(r, 45 * (attempt + 1)));
+                }
+            }
+            if (sent) {
+                i = end;
+            } else if (!downgraded) {
+                throw lastErr || new Error('Gagal mengirim data ke printer thermal Bluetooth.');
+            }
+        }
     },
 
     async printHtml(htmlContent, widthMode = '58mm') {
-        if (!this.characteristic || !this.device?.gatt?.connected) {
+        if (this.isPrinting) {
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi('Sedang mencetak struk sebelumnya, mohon tunggu sebentar.', 'info');
+            }
+            return false;
+        }
+        if (!this.isConnected()) {
             const reconnected = await this.autoDetectKnown();
             if (!reconnected) {
                 const connected = await this.scanAndConnect(true);
                 if (!connected) return false;
             }
         }
-        const bytes = this.buildEscPosBytesFromHtml(htmlContent, widthMode);
-        const chunkSize = 20;
-        for (let i = 0; i < bytes.length; i += chunkSize) {
-            const slice = bytes.slice(i, i + chunkSize);
-            if (this.writeMode === 'withoutResponse' && this.characteristic.writeValueWithoutResponse) {
-                await this.characteristic.writeValueWithoutResponse(slice);
-            } else {
-                await this.characteristic.writeValue(slice);
-            }
-            await new Promise(r => setTimeout(r, 18));
+        this.isPrinting = true;
+        try {
+            const bytes = await this.buildEscPosBytesFromHtml(htmlContent, widthMode);
+            await this._writeBytes(bytes);
+            return true;
+        } finally {
+            this.isPrinting = false;
         }
-        return true;
+    },
+
+    async printQrCode(qrText, { title = 'MAINSTAY DRINK', subtitle = 'Scan QR dengan kamera HP', footer = '', widthMode = '58mm', moduleSize = 6 } = {}) {
+        if (this.isPrinting) return false;
+        if (!this.isConnected()) {
+            const reconnected = await this.autoDetectKnown();
+            if (!reconnected) {
+                const connected = await this.scanAndConnect(true);
+                if (!connected) return false;
+            }
+        }
+        this.isPrinting = true;
+        try {
+            const cols = widthMode === '80mm' ? 48 : 32;
+            const hr = '-'.repeat(cols);
+            const enc = new TextEncoder();
+            const safeCenter = (t) => {
+                const s = String(t || '').replace(/[^\x20-\x7E]/g, ' ').trim().slice(0, cols);
+                const pad = Math.max(0, Math.floor((cols - s.length) / 2));
+                return ' '.repeat(pad) + s + '\n';
+            };
+            const bytes = this._concatBytes([
+                new Uint8Array([0x1B, 0x40, 0x1B, 0x45, 0x01]), // init + bold
+                enc.encode(safeCenter(title)),
+                new Uint8Array([0x1B, 0x45, 0x00]),
+                enc.encode(hr + '\n'),
+                subtitle ? enc.encode(safeCenter(subtitle)) : new Uint8Array(0),
+                new Uint8Array([0x0A]),
+                this.buildEscPosQrBytes(qrText, moduleSize),
+                new Uint8Array([0x0A]),
+                footer ? enc.encode(safeCenter(footer)) : new Uint8Array(0),
+                enc.encode('\n\n\n'),
+                new Uint8Array([0x1D, 0x56, 0x42, 0x00])
+            ]);
+            await this._writeBytes(bytes);
+            return true;
+        } finally {
+            this.isPrinting = false;
+        }
+    },
+
+    async testPrint() {
+        const width = window._thermalPaperWidth || '58mm';
+        const storeName = (window.storeSettings?.store_title || window.storeSettings?.store_name || 'MAINSTAY DRINK').toUpperCase();
+        const url = window.location.origin || 'https://mainstay.id';
+        const ok = await this.printQrCode(url, {
+            title: storeName,
+            subtitle: `Tes Cetak Thermal (${width})`,
+            footer: 'Teks & QR Siap Digunakan',
+            widthMode: width,
+            moduleSize: width === '80mm' ? 7 : 5
+        });
+        if (ok && typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi(`Tes cetak & QR (${width}) berhasil dikirim ke printer!`, 'success');
+        }
+        return ok;
     }
 };
 
@@ -43230,7 +44556,7 @@ window.cetakLangsungAtauPindaiBluetooth = async ({ title = 'Struk Mainstay POS',
 
     try {
         const bt = window.btThermalPrinter;
-        if (!bt.characteristic || !bt.device?.gatt?.connected) {
+        if (!bt.isConnected()) {
             if (typeof window.tampilkanNotifikasi === 'function') {
                 window.tampilkanNotifikasi('Memeriksa / memindai printer thermal Bluetooth...', 'info');
             }
@@ -43972,7 +45298,7 @@ window.downloadStruk = async () => {
 window.downloadStrukLangsungTanpaPreview = async (orderKey, btnEl) => {
     const teksAsli = btnEl ? btnEl.innerHTML : '';
     if (btnEl) {
-        btnEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengunduh...`;
+        btnEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin shrink-0 text-[10px]"></i><span class="truncate">Unduh...</span>`;
         btnEl.disabled = true;
     }
 
@@ -44182,10 +45508,10 @@ window.downloadStrukLangsungTanpaPreview = async (orderKey, btnEl) => {
             await new Promise((resolve) => {
                 logoImg.addEventListener('load', resolve, { once: true });
                 logoImg.addEventListener('error', resolve, { once: true });
-                setTimeout(resolve, 1200);
+                setTimeout(resolve, 450);
             });
         }
-        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 60)));
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 16)));
 
         const canvas = await html2canvas(cloneEl, {
             scale: 2,
@@ -44195,14 +45521,14 @@ window.downloadStrukLangsungTanpaPreview = async (orderKey, btnEl) => {
         });
 
         const link = document.createElement('a');
-        link.download = `Struk_PreOrder_Mainstay_${orderId}.png`;
+        link.download = isPre ? `Struk_PreOrder_Mainstay_${orderId}.png` : `Struk_Mainstay_${orderId}.png`;
         link.href = canvas.toDataURL('image/png');
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
 
         if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi('Struk Pre-Order berhasil diunduh!', 'success');
+            window.tampilkanNotifikasi(isPre ? 'Struk Pre-Order berhasil diunduh!' : 'Struk pesanan berhasil diunduh!', 'success');
         }
     } catch (err) {
         console.error('[Struk Pre-Order Auto-Download] Gagal:', err);
@@ -49145,6 +50471,21 @@ window.prosesOrderanPOS = async () => {
     try {
         sessionStorage.removeItem('mainstay_pos_keranjang');
     } catch(e) {}
+
+    // Catat log audit jika transaksi POS menggunakan diskon/voucher
+    if (diskonPosNominal > 0 && typeof window.catatLogAktivitas === 'function') {
+        const appliedCode = window.posAppliedVoucher ? (window.posAppliedVoucher.kode || window.posAppliedVoucher.code || 'VOUCHER') : null;
+        window.catatLogAktivitas({
+            category: 'diskon_manual',
+            actionType: appliedCode ? 'Diskon Voucher' : 'Diskon Manual',
+            targetType: 'order',
+            targetKey: idTransaksi,
+            targetName: `${idTransaksi} (${namaPelangganFinal})`,
+            beforeVal: formatRupiah(subtotalPosKotor),
+            afterVal: formatRupiah(finalTotal),
+            summary: `${appliedCode ? `Voucher ${appliedCode}` : 'Diskon manual'} sebesar ${formatRupiah(diskonPosNominal)} diterapkan di POS oleh ${petugasAktif}.`
+        });
+    }
 
     // Reset Voucher & Member Scanned POS
     window.posAppliedVoucher = null;
