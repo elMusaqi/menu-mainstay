@@ -2127,6 +2127,68 @@
         .preorder-delay-3 {
             animation-delay: 165ms;
         }
+        /* Smooth Pre-Order Tracker Badge & Countdown Progress Bar Animations */
+        @keyframes poBadgePop {
+            0% { transform: scale(0.9); }
+            55% { transform: scale(1.07); }
+            100% { transform: scale(1); }
+        }
+        @keyframes poPulseSoon {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45); }
+            50% { box-shadow: 0 0 0 5px rgba(245, 158, 11, 0); }
+        }
+        @keyframes poPulseOverdue {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.5); }
+            50% { box-shadow: 0 0 0 5px rgba(225, 29, 72, 0); }
+        }
+        @keyframes poProgressShimmer {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+        .po-badge-transition {
+            transition: background-color 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+                        color 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+                        border-color 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+                        transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+                        box-shadow 0.35s ease;
+        }
+        .po-badge-pop {
+            animation: poBadgePop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .po-status-pulse-soon {
+            animation: poPulseSoon 2.2s ease-in-out infinite;
+        }
+        .po-status-pulse-overdue {
+            animation: poPulseOverdue 1.6s ease-in-out infinite;
+        }
+        .po-progress-track {
+            position: relative;
+            width: 100%;
+            height: 6px;
+            border-radius: 9999px;
+            background: rgba(148, 163, 184, 0.25);
+            overflow: hidden;
+        }
+        .po-progress-fill {
+            height: 100%;
+            border-radius: 9999px;
+            transition: width 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+                        background 0.45s ease;
+            will-change: width;
+        }
+        .po-progress-fill-normal {
+            background: linear-gradient(90deg, #10b981, #059669);
+        }
+        .po-progress-fill-soon {
+            background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 35%, #f97316 70%, #f59e0b 100%);
+            background-size: 200% 100%;
+            animation: poProgressShimmer 2.8s linear infinite;
+        }
+        .po-progress-fill-overdue {
+            background: linear-gradient(90deg, #e11d48 0%, #fb7185 45%, #be123c 80%, #e11d48 100%);
+            background-size: 200% 100%;
+            animation: poProgressShimmer 2.1s linear infinite;
+        }
         @media (prefers-reduced-motion: reduce) {
             html {
                 scroll-behavior: auto;
@@ -2135,7 +2197,12 @@
             .drive-sync-pulse-badge,
             .preorder-slide-in,
             .preorder-policy-slide,
-            .promo-marquee-track {
+            .promo-marquee-track,
+            .po-badge-pop,
+            .po-status-pulse-soon,
+            .po-status-pulse-overdue,
+            .po-progress-fill-soon,
+            .po-progress-fill-overdue {
                 animation: none !important;
             }
             img.smooth-img {
@@ -3092,7 +3159,7 @@
                             </div>
                             <div id="co-preorder-policy-box" class="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-[10px] font-bold text-rose-800 flex items-start gap-1.5 leading-snug preorder-policy-slide preorder-delay-1">
                                 <i class="fa-solid fa-circle-exclamation text-rose-600 text-xs mt-0.5 shrink-0"></i>
-                                <span>Pesanan Pre-Order <b>wajib bayar LUNAS 100% di awal</b> (masuk pencatatan pada hari pemesanan) &amp; wajib mengisi <b>Nomor WhatsApp aktif</b>. Pembatalan maksimal <b>H-1 sebelum jadwal ambil pada jam kerja toko</b> (refund melalui <b>Cash di toko</b> atau <b>Non-Tunai</b>).</span>
+                                <span>Pesanan Pre-Order <b>wajib bayar LUNAS 100% di awal</b> (dicatat sesuai tanggal pembayaran diterima) &amp; wajib mengisi <b>Nomor WhatsApp aktif</b>. Pembatalan maksimal <b>H-1 sebelum jadwal ambil pada jam kerja toko</b> (refund melalui <b>Cash di toko</b> atau <b>Non-Tunai</b>).</span>
                             </div>
                         </div>
                     </div>
@@ -3517,26 +3584,43 @@
                     </button>
                 </div>
 
-                <!-- Legend Warna Khusus Kanal Pesanan Masuk (Ojol & Non-Ojol) -->
-                <div class="flex items-center gap-1.5 mt-2 overflow-x-auto no-scrollbar py-1">
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#064e3b] text-white text-[9px] font-black shrink-0 shadow-2xs">
-                        <i class="fa-solid fa-motorcycle text-[8px] text-emerald-300"></i> Grab (Hijau Tua)
-                    </span>
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#22c55e] text-slate-950 text-[9px] font-black shrink-0 shadow-2xs">
-                        <i class="fa-solid fa-motorcycle text-[8px] text-slate-900"></i> GoFood (Hijau Muda)
-                    </span>
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#f97316] text-white text-[9px] font-black shrink-0 shadow-2xs">
-                        <i class="fa-solid fa-bag-shopping text-[8px] text-orange-200"></i> Shopee (Orange)
-                    </span>
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 text-white text-[9px] font-bold shrink-0 shadow-2xs">
-                        <i class="fa-solid fa-cash-register text-[8px] text-blue-200"></i> Kasir
-                    </span>
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-600 text-white text-[9px] font-bold shrink-0 shadow-2xs">
-                        <i class="fa-solid fa-mobile-screen text-[8px] text-purple-200"></i> Self
-                    </span>
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-700 text-white text-[9px] font-bold shrink-0 shadow-2xs">
-                        <i class="fa-solid fa-box text-[8px] text-slate-300"></i> Lainnya
-                    </span>
+                <!-- Filter Badge Kanal Pesanan (Merchant Online & Non-Ojol) -->
+                <div id="kasir-channel-filter-bar" role="group" aria-label="Filter Kanal Pesanan" class="flex items-center gap-1.5 mt-2 overflow-x-auto no-scrollbar py-1 px-0.5">
+                    <button type="button" data-channel-filter="all" onclick="window.setKasirChannelFilter('all')" class="kf-chip inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[10px] font-black shrink-0 shadow-sm ring-2 ring-amber-400 ring-offset-1 transition active:scale-95 cursor-pointer whitespace-nowrap">
+                        <i class="fa-solid fa-layer-group text-[9px] text-amber-300"></i>
+                        <span>Semua</span>
+                        <span id="kf-count-all" class="px-1.5 py-0.2 rounded bg-white/20 text-[9px] tabular-nums">0</span>
+                    </button>
+                    <button type="button" data-channel-filter="grab" onclick="window.setKasirChannelFilter('grab')" class="kf-chip inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#064e3b] text-white text-[10px] font-black shrink-0 shadow-2xs opacity-85 hover:opacity-100 transition active:scale-95 cursor-pointer whitespace-nowrap" title="Filter pesanan GrabFood">
+                        <i class="fa-solid fa-motorcycle text-[9px] text-emerald-300"></i>
+                        <span>Grab</span>
+                        <span id="kf-count-grab" class="px-1.5 py-0.2 rounded bg-white/20 text-[9px] tabular-nums">0</span>
+                    </button>
+                    <button type="button" data-channel-filter="gofood" onclick="window.setKasirChannelFilter('gofood')" class="kf-chip inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#22c55e] text-slate-950 text-[10px] font-black shrink-0 shadow-2xs opacity-85 hover:opacity-100 transition active:scale-95 cursor-pointer whitespace-nowrap" title="Filter pesanan GoFood">
+                        <i class="fa-solid fa-motorcycle text-[9px] text-slate-900"></i>
+                        <span>GoFood</span>
+                        <span id="kf-count-gofood" class="px-1.5 py-0.2 rounded bg-slate-950/15 text-[9px] tabular-nums">0</span>
+                    </button>
+                    <button type="button" data-channel-filter="shopee" onclick="window.setKasirChannelFilter('shopee')" class="kf-chip inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#f97316] text-white text-[10px] font-black shrink-0 shadow-2xs opacity-85 hover:opacity-100 transition active:scale-95 cursor-pointer whitespace-nowrap" title="Filter pesanan ShopeeFood">
+                        <i class="fa-solid fa-bag-shopping text-[9px] text-orange-100"></i>
+                        <span>Shopee</span>
+                        <span id="kf-count-shopee" class="px-1.5 py-0.2 rounded bg-white/20 text-[9px] tabular-nums">0</span>
+                    </button>
+                    <button type="button" data-channel-filter="kasir" onclick="window.setKasirChannelFilter('kasir')" class="kf-chip inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-[10px] font-bold shrink-0 shadow-2xs opacity-85 hover:opacity-100 transition active:scale-95 cursor-pointer whitespace-nowrap" title="Filter pesanan Kasir POS">
+                        <i class="fa-solid fa-cash-register text-[9px] text-blue-200"></i>
+                        <span>Kasir</span>
+                        <span id="kf-count-kasir" class="px-1.5 py-0.2 rounded bg-white/20 text-[9px] tabular-nums">0</span>
+                    </button>
+                    <button type="button" data-channel-filter="self" onclick="window.setKasirChannelFilter('self')" class="kf-chip inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-purple-600 text-white text-[10px] font-bold shrink-0 shadow-2xs opacity-85 hover:opacity-100 transition active:scale-95 cursor-pointer whitespace-nowrap" title="Filter pesanan Self-Order">
+                        <i class="fa-solid fa-mobile-screen text-[9px] text-purple-200"></i>
+                        <span>Self</span>
+                        <span id="kf-count-self" class="px-1.5 py-0.2 rounded bg-white/20 text-[9px] tabular-nums">0</span>
+                    </button>
+                    <button type="button" data-channel-filter="lainnya" onclick="window.setKasirChannelFilter('lainnya')" class="kf-chip inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-700 text-white text-[10px] font-bold shrink-0 shadow-2xs opacity-85 hover:opacity-100 transition active:scale-95 cursor-pointer whitespace-nowrap" title="Filter pesanan Lainnya">
+                        <i class="fa-solid fa-box text-[9px] text-slate-300"></i>
+                        <span>Lainnya</span>
+                        <span id="kf-count-lainnya" class="px-1.5 py-0.2 rounded bg-white/20 text-[9px] tabular-nums">0</span>
+                    </button>
                 </div>
             </div>
 
@@ -3865,8 +3949,8 @@
                                     <i class="fa-solid fa-camera"></i>
                                 </span>
                                 <div class="leading-relaxed min-w-0">
-                                    <span class="font-black text-purple-800 uppercase tracking-wider block text-[9px] mb-0.5">Alur Absensi Selfie:</span>
-                                    <span>1️⃣ Ketik PIN 6 Digit ➜ 2️⃣ Tekan <b>Masuk</b> / <b>Pulang</b> ➜ 3️⃣ Kamera menyala &amp; Jepret Foto ➜ 4️⃣ Preview 5 detik &amp; data otomatis tersimpan!</span>
+                                    <span class="font-black text-purple-800 uppercase tracking-wider block text-[9px] mb-0.5">Alur Absensi Cepat:</span>
+                                    <span>1️⃣ <b>Scan Kartu ID QR</b> (tanpa ketik PIN) atau ketik 6 Digit PIN ➜ 2️⃣ Kamera Selfie terbuka ➜ 3️⃣ Jepret &amp; tersimpan otomatis!</span>
                                 </div>
                             </div>
 
@@ -3878,6 +3962,17 @@
 
                             <!-- FORM PIN & IDENTIFIKASI KARYAWAN -->
                             <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm w-full">
+                                <!-- Tombol Cepat Scan Kartu ID QR -->
+                                <button type="button" onclick="window.bukaScannerQrAbsensi && window.bukaScannerQrAbsensi()" class="w-full min-h-[46px] mb-3.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-black text-xs shadow-md flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer whitespace-nowrap">
+                                    <i class="fa-solid fa-qrcode text-sm"></i>
+                                    <span>Scan Kartu ID QR Karyawan</span>
+                                </button>
+                                <div class="flex items-center gap-2 mb-3">
+                                    <span class="flex-1 h-px bg-slate-200"></span>
+                                    <span class="text-[9.5px] font-black uppercase tracking-wider text-slate-400">atau pilih / ketik PIN</span>
+                                    <span class="flex-1 h-px bg-slate-200"></span>
+                                </div>
+
                                 <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1.5">
                                     <i class="fa-solid fa-user-check text-purple-600 mr-1"></i> Pilih Karyawan
                                 </label>
@@ -5136,8 +5231,12 @@
                 </div>
             </div>
 
-            <!-- Tombol Waste Cepat, Keranjang & Scan QR Member / Voucher -->
-            <div class="flex items-center gap-2 shrink-0">
+            <!-- Tombol Suguhan Owner, Waste Cepat, Keranjang & Scan QR Member / Voucher -->
+            <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button type="button" onclick="window.bukaModalSuguhanKasir && window.bukaModalSuguhanKasir()" title="Catat Suguhan / Complimentary Owner (Wajib Kode/PIN Owner)" class="h-10 px-2.5 sm:px-3 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-black shadow-sm transition border border-indigo-400/40 shrink-0 whitespace-nowrap cursor-pointer">
+                    <i class="fa-solid fa-mug-hot"></i>
+                    <span class="hidden sm:inline">Suguhan</span>
+                </button>
                 <button type="button" onclick="window.bukaModalWasteKasir()" title="Catat Cepat Cup Pecah / Tumpah / Waste" class="h-10 px-2.5 sm:px-3 bg-rose-600 hover:bg-rose-500 active:scale-95 text-white rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-black shadow-sm transition border border-rose-400/40 shrink-0 whitespace-nowrap cursor-pointer">
                     <i class="fa-solid fa-burst"></i>
                     <span class="hidden sm:inline">Waste</span>
@@ -5375,12 +5474,15 @@
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                 <div class="min-w-0">
                                     <label class="block text-[10px] font-bold text-slate-600 mb-1">Tanggal Ambil (Maks 1 Minggu)</label>
-                                    <input type="date" id="pos-preorder-date" class="w-full min-h-[40px] bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
+                                    <input type="date" id="pos-preorder-date" onchange="window.updatePosPreOrderHint && window.updatePosPreOrderHint()" class="w-full min-h-[40px] bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
                                 </div>
                                 <div class="min-w-0">
                                     <label class="block text-[10px] font-bold text-slate-600 mb-1">Jam Ambil</label>
-                                    <input type="time" id="pos-preorder-time" value="13:00" class="w-full min-h-[40px] bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
+                                    <input type="time" id="pos-preorder-time" value="13:00" onchange="window.updatePosPreOrderHint && window.updatePosPreOrderHint()" class="w-full min-h-[40px] bg-white border border-amber-200 p-2 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500">
                                 </div>
+                            </div>
+                            <div id="pos-preorder-validation-hint" class="p-2 rounded-lg text-[10px] font-semibold bg-white border border-amber-200 text-slate-600">
+                                <i class="fa-regular fa-clock text-amber-600 mr-1"></i>Pilih jam ambil sesuai jam operasional toko.
                             </div>
                             <div>
                                 <label class="block text-[10px] font-bold text-slate-600 mb-1">Cara Bayar Pre-Order:</label>
@@ -5401,7 +5503,7 @@
                             </label>
                             <div class="p-2 bg-rose-50 border border-rose-300 rounded-lg text-[10px] font-bold text-rose-800 flex items-start gap-1.5 preorder-policy-slide preorder-delay-1">
                                 <i class="fa-solid fa-circle-exclamation text-rose-600 text-xs mt-0.5 shrink-0"></i>
-                                <span>Wajib bayar <b>LUNAS DI AWAL (100%)</b> dan langsung tercatat pada hari pemesanan. Pembatalan paling lambat <b>H-1 di jam kerja toko</b> dengan opsi refund <b>Cash Toko</b> atau <b>Non-Tunai</b>.</span>
+                                <span>Wajib bayar <b>LUNAS DI AWAL (100%)</b> dan omzet dicatat sesuai <b>tanggal pembayaran diterima kasir</b>. Pembatalan paling lambat <b>H-1 di jam kerja toko</b> dengan opsi refund <b>Cash Toko</b> atau <b>Non-Tunai</b>.</span>
                             </div>
                         </div>
 
@@ -5550,7 +5652,7 @@
     <!-- MODAL WASTE TERPADU KASIR (SATUAN & MASSAL JADI SATU)   -->
     <!-- ======================================================= -->
     <div id="modal-kasir-waste" onclick="if(event.target===this) window.tutupModalWasteKasir()" class="fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-[350] hidden items-center justify-center p-3 sm:p-4">
-        <div class="bg-white rounded-2xl w-full max-w-lg max-h-[92dvh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+        <div class="bg-white rounded-2xl w-full max-w-xl max-h-[92dvh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
             <div class="bg-slate-900 text-white px-4 py-3.5 flex items-center justify-between gap-2 shrink-0">
                 <div class="flex items-center gap-2.5 min-w-0">
                     <span class="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center text-sm shrink-0">
@@ -5558,24 +5660,28 @@
                     </span>
                     <div class="min-w-0">
                         <h3 class="font-black text-sm text-white leading-tight truncate">Catat Waste / Bahan Rusak</h3>
-                        <p class="text-[10px] text-slate-300 font-medium truncate">Pilih mode satuan cepat atau massal (banyak bahan sekaligus)</p>
+                        <p class="text-[10px] text-slate-300 font-medium truncate">Langsung potong stok &middot; hitung rugi HPP otomatis &middot; waktu WIB</p>
                     </div>
                 </div>
-                <button type="button" onclick="window.tutupModalWasteKasir()" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition shrink-0 cursor-pointer">
+                <button type="button" onclick="window.tutupModalWasteKasir()" aria-label="Tutup modal waste" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition shrink-0 cursor-pointer">
                     <i class="fa-solid fa-xmark text-sm"></i>
                 </button>
             </div>
 
-            <!-- Toggle Mode Satuan vs Massal -->
+            <!-- Toggle Mode: Satuan Cepat | Massal | Per Menu (Resep) -->
             <div class="px-4 pt-3 pb-2 bg-slate-50 border-b border-slate-200 shrink-0">
-                <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/75 rounded-xl">
-                    <button type="button" id="btn-waste-mode-satuan" onclick="window.switchModeWasteTerpadu('satuan')" class="min-h-[38px] py-1.5 px-3 rounded-lg text-xs font-black bg-white text-rose-700 shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer">
-                        <i class="fa-solid fa-bolt"></i>
-                        <span>Satuan Cepat</span>
+                <div class="grid grid-cols-3 gap-1 p-1 bg-slate-200/75 rounded-xl">
+                    <button type="button" id="btn-waste-mode-satuan" onclick="window.switchModeWasteTerpadu('satuan')" class="min-h-[38px] py-1.5 px-2 rounded-lg text-[11px] font-black bg-white text-rose-700 shadow-xs transition flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer">
+                        <i class="fa-solid fa-bolt text-[10px]"></i>
+                        <span>Satuan</span>
                     </button>
-                    <button type="button" id="btn-waste-mode-massal" onclick="window.switchModeWasteTerpadu('massal')" class="min-h-[38px] py-1.5 px-3 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition flex items-center justify-center gap-1.5 cursor-pointer">
-                        <i class="fa-solid fa-layer-group"></i>
-                        <span>Massal (Multi-Bahan)</span>
+                    <button type="button" id="btn-waste-mode-massal" onclick="window.switchModeWasteTerpadu('massal')" class="min-h-[38px] py-1.5 px-2 rounded-lg text-[11px] font-bold text-slate-600 hover:text-slate-900 transition flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer">
+                        <i class="fa-solid fa-layer-group text-[10px]"></i>
+                        <span>Massal</span>
+                    </button>
+                    <button type="button" id="btn-waste-mode-menu" onclick="window.switchModeWasteTerpadu('menu')" class="min-h-[38px] py-1.5 px-2 rounded-lg text-[11px] font-bold text-slate-600 hover:text-slate-900 transition flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer">
+                        <i class="fa-solid fa-mug-hot text-[10px]"></i>
+                        <span>Per Menu</span>
                     </button>
                 </div>
             </div>
@@ -5583,51 +5689,55 @@
             <div class="p-4 overflow-y-auto space-y-3.5 flex-1">
                 <!-- PANEL 1: MODE SATUAN CEPAT -->
                 <div id="waste-panel-satuan" class="space-y-3.5">
-                    <!-- Pilihan Cepat Item Populer (Cup / Sedotan / Tutup) -->
                     <div>
                         <label class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Pilih Cepat Kemasan / Bahan Sering Terkena</label>
                         <div id="waste-quick-chips" class="flex flex-wrap gap-1.5"></div>
                     </div>
 
-                    <!-- Dropdown Semua Bahan Gudang -->
                     <div>
                         <label for="waste-item-select" class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">Atau Pilih dari Daftar Stok Gudang *</label>
                         <select id="waste-item-select" onchange="window.onWasteItemSelectChange()" class="w-full min-h-[42px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-rose-500">
                             <option value="">-- Pilih Item Bahan / Cup --</option>
                         </select>
-                        <p id="waste-stock-info" class="text-[11px] font-bold text-slate-500 mt-1 tabular-nums">Sisa stok saat ini: -</p>
+                        <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold tabular-nums">
+                            <p id="waste-stock-info" class="text-slate-500">Sisa stok saat ini: -</p>
+                            <p id="waste-cost-preview" class="text-rose-700 font-black">Estimasi rugi: Rp 0</p>
+                        </div>
+                        <p id="waste-overqty-warning" class="hidden mt-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10.5px] font-bold flex items-center gap-1.5">
+                            <i class="fa-solid fa-triangle-exclamation text-amber-600 shrink-0"></i>
+                            <span>Jumlah melebihi sisa stok saat ini &mdash; stok akan dikunci di 0 (data tetap disimpan).</span>
+                        </p>
                     </div>
 
-                    <!-- Jumlah / Berat Waste Manual -->
                     <div>
                         <label for="waste-qty-input" class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">Jumlah / Berat Rusak / Terbuang *</label>
                         <div class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 focus-within:border-rose-500 focus-within:bg-white transition">
                             <input type="number" id="waste-qty-input" value="1" min="0.01" step="any" inputmode="decimal" oninput="window.onWasteItemSelectChange()" placeholder="Ketik manual (cth: 2, 0.5, 250)" class="flex-1 min-w-0 min-h-[38px] bg-transparent font-black text-sm text-slate-900 outline-none tabular-nums">
                             <span id="waste-qty-unit-badge" class="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 text-xs font-black uppercase shrink-0">Pcs</span>
                         </div>
-                        <p class="text-[10px] text-slate-400 font-semibold mt-1">Tulis angka manual sesuai satuan (pcs, gram, kg, ml, liter, dll &mdash; mendukung desimal).</p>
+                        <p class="text-[10px] text-slate-400 font-semibold mt-1">Mendukung angka desimal (pcs, gram, kg, ml, liter, dll).</p>
                     </div>
 
-                    <!-- Alasan Waste -->
                     <div>
-                        <label class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Alasan Kejadian *</label>
+                        <label class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Kategori Penyebab *</label>
                         <div id="waste-reason-pills" class="flex flex-wrap gap-1.5 mb-2">
-                            <button type="button" onclick="window.pilihAlasanWasteKasir('Cup Pecah / Penyok', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-black transition cursor-pointer">Cup Pecah / Penyok</button>
-                            <button type="button" onclick="window.pilihAlasanWasteKasir('Tumpah / Bocor', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold transition cursor-pointer">Tumpah / Bocor</button>
-                            <button type="button" onclick="window.pilihAlasanWasteKasir('Salah Racik', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold transition cursor-pointer">Salah Racik</button>
-                            <button type="button" onclick="window.pilihAlasanWasteKasir('Bahan Rusak', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold transition cursor-pointer">Bahan Rusak</button>
-                            <button type="button" onclick="window.pilihAlasanWasteKasir('Expired / Basi', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold transition cursor-pointer">Expired / Basi</button>
+                            <button type="button" onclick="window.pilihAlasanWasteKasir('Cup / Kemasan Rusak', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-black transition cursor-pointer whitespace-nowrap">Cup / Kemasan Rusak</button>
+                            <button type="button" onclick="window.pilihAlasanWasteKasir('Tumpah / Bocor', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold transition cursor-pointer whitespace-nowrap">Tumpah / Bocor</button>
+                            <button type="button" onclick="window.pilihAlasanWasteKasir('Salah Racik', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold transition cursor-pointer whitespace-nowrap">Salah Racik</button>
+                            <button type="button" onclick="window.pilihAlasanWasteKasir('Kedaluwarsa / Basi', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold transition cursor-pointer whitespace-nowrap">Kedaluwarsa / Basi</button>
+                            <button type="button" onclick="window.pilihAlasanWasteKasir('Kalibrasi / Tes', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold transition cursor-pointer whitespace-nowrap">Kalibrasi / Tes</button>
+                            <button type="button" onclick="window.pilihAlasanWasteKasir('Komplain Pelanggan', this)" class="waste-reason-btn min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold transition cursor-pointer whitespace-nowrap">Komplain Pelanggan</button>
                         </div>
-                        <input type="text" id="waste-reason-input" value="Cup Pecah / Penyok" placeholder="Tulis alasan atau detail tambahan..." class="w-full min-h-[40px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-rose-500">
+                        <input type="text" id="waste-reason-input" value="Cup / Kemasan Rusak" placeholder="Catatan detail tambahan (opsional)..." class="w-full min-h-[40px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-rose-500">
                     </div>
 
-                    <!-- Catatan Ringkas Hari Ini -->
-                    <div class="pt-2 border-t border-slate-100">
-                        <div class="flex items-center justify-between mb-1.5">
-                            <span class="text-[10px] font-black text-slate-500 uppercase tracking-wider">Riwayat Waste Hari Ini</span>
-                            <span id="waste-today-count" class="text-[10px] font-black text-rose-600 tabular-nums">0 kejadian</span>
+                    <!-- Riwayat Waste Hari Ini (Langsung dari waste_logs WIB) -->
+                    <div class="pt-2.5 border-t border-slate-100">
+                        <div class="flex items-center justify-between gap-2 mb-1.5">
+                            <span class="text-[10px] font-black text-slate-500 uppercase tracking-wider">Riwayat Waste Hari Ini (WIB)</span>
+                            <span id="waste-today-count" class="text-[10px] font-black text-rose-700 tabular-nums">0 kejadian &middot; Rp 0</span>
                         </div>
-                        <div id="waste-today-list" class="space-y-1.5 max-h-28 overflow-y-auto pr-0.5 text-[11px] text-slate-500"></div>
+                        <div id="waste-today-list" class="space-y-1.5 max-h-32 overflow-y-auto pr-0.5 text-[11px] text-slate-500"></div>
                     </div>
                 </div>
 
@@ -5639,38 +5749,76 @@
                             <input type="text" id="waste-massal-search" oninput="window.renderDaftarWasteMassal()" placeholder="Cari bahan, cup, sedotan..." class="w-full min-h-[38px] pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-amber-500">
                         </div>
                         <button type="button" onclick="window.pilihSemuaKemasanWasteMassal()" class="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-black transition cursor-pointer whitespace-nowrap">
-                            <i class="fa-solid fa-check-double mr-1"></i> Pilih Cup &amp; Kemasan
+                            <i class="fa-solid fa-check-double mr-1"></i> Cup &amp; Kemasan
                         </button>
-                        <button type="button" onclick="window.resetPilihanWasteMassal()" class="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold transition cursor-pointer">
+                        <button type="button" onclick="window.resetPilihanWasteMassal()" class="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold transition cursor-pointer whitespace-nowrap">
                             Reset
                         </button>
                     </div>
 
-                    <div id="waste-massal-list" class="space-y-2 max-h-60 overflow-y-auto pr-1">
-                        <!-- Di-render dinamis oleh renderDaftarWasteMassal -->
+                    <div id="waste-massal-list" class="space-y-2 max-h-60 overflow-y-auto pr-1"></div>
+
+                    <div>
+                        <label class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Kategori Penyebab Massal *</label>
+                        <div class="flex flex-wrap gap-1.5 mb-2">
+                            <button type="button" onclick="window.pilihAlasanWasteMassal('Tumpah / Bocor')" class="waste-massal-reason-btn min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-black transition cursor-pointer whitespace-nowrap">Tumpah / Bocor</button>
+                            <button type="button" onclick="window.pilihAlasanWasteMassal('Cup / Kemasan Rusak')" class="waste-massal-reason-btn min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap">Cup / Kemasan Rusak</button>
+                            <button type="button" onclick="window.pilihAlasanWasteMassal('Kedaluwarsa / Basi')" class="waste-massal-reason-btn min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap">Kedaluwarsa / Basi</button>
+                            <button type="button" onclick="window.pilihAlasanWasteMassal('Salah Racik')" class="waste-massal-reason-btn min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap">Salah Racik</button>
+                            <button type="button" onclick="window.pilihAlasanWasteMassal('Kalibrasi / Tes')" class="waste-massal-reason-btn min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap">Kalibrasi / Tes</button>
+                        </div>
+                        <input type="text" id="waste-massal-reason" value="Tumpah / Bocor" placeholder="Catatan sesi waste massal..." class="w-full min-h-[40px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-amber-500">
+                    </div>
+                </div>
+
+                <!-- PANEL 3: MODE PER MENU (POTONG RESEP OTOMATIS) -->
+                <div id="waste-panel-menu" class="hidden space-y-3.5">
+                    <p class="text-[11px] font-semibold text-slate-600 leading-snug bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                        Pilih minuman jadi yang tumpah/gagal &mdash; seluruh bahan baku sesuai resep otomatis terpotong sekaligus dengan snapshot kerugian HPP.
+                    </p>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_120px] gap-2.5">
+                        <div>
+                            <label for="waste-menu-select" class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">Pilih Menu Katalog *</label>
+                            <select id="waste-menu-select" onchange="window.onWasteMenuSelectionChange()" class="w-full min-h-[42px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
+                                <option value="">-- Pilih Menu --</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="waste-menu-qty" class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">Jumlah Cup *</label>
+                            <input type="number" id="waste-menu-qty" value="1" min="1" step="1" inputmode="numeric" oninput="window.onWasteMenuSelectionChange()" class="w-full min-h-[42px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black text-slate-900 text-right tabular-nums outline-none focus:border-indigo-500">
+                        </div>
                     </div>
 
                     <div>
-                        <label class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Alasan Sesi Waste Massal *</label>
-                        <div class="flex flex-wrap gap-1.5 mb-2">
-                            <button type="button" onclick="window.pilihAlasanWasteMassal('Kerusakan Batch / Tumpah')" class="min-h-[32px] px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 hover:bg-amber-200 text-[10px] font-black transition cursor-pointer">Kerusakan Batch / Tumpah</button>
-                            <button type="button" onclick="window.pilihAlasanWasteMassal('Cup & Tutup Penyok / Retak')" class="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold transition cursor-pointer">Cup &amp; Tutup Penyok</button>
-                            <button type="button" onclick="window.pilihAlasanWasteMassal('Kadaluarsa / Basi Akhir Shift')" class="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold transition cursor-pointer">Expired Akhir Shift</button>
-                            <button type="button" onclick="window.pilihAlasanWasteMassal('Audit Opname Kerusakan Gudang')" class="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold transition cursor-pointer">Audit Kerusakan</button>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <span class="text-[10px] font-black text-slate-500 uppercase tracking-wider">Rincian Bahan yang Akan Terpotong</span>
+                            <span id="waste-menu-total-loss" class="text-[11px] font-black text-rose-700 tabular-nums">Estimasi rugi: Rp 0</span>
                         </div>
-                        <input type="text" id="waste-massal-reason" value="Kerusakan Batch / Tumpah" placeholder="Catatan sesi waste massal..." class="w-full min-h-[40px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-amber-500">
+                        <div id="waste-menu-recipe-preview" class="space-y-1.5 max-h-44 overflow-y-auto pr-0.5 text-xs text-slate-500 border border-slate-200 rounded-xl p-2.5 bg-slate-50/70"></div>
+                    </div>
+
+                    <div>
+                        <label class="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Kategori Penyebab *</label>
+                        <div class="flex flex-wrap gap-1.5 mb-2">
+                            <button type="button" onclick="window.pilihAlasanWasteMenu('Salah Racik', this)" class="waste-menu-reason-btn min-h-[34px] px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black transition cursor-pointer whitespace-nowrap">Salah Racik</button>
+                            <button type="button" onclick="window.pilihAlasanWasteMenu('Tumpah / Bocor', this)" class="waste-menu-reason-btn min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap">Tumpah / Bocor</button>
+                            <button type="button" onclick="window.pilihAlasanWasteMenu('Komplain Pelanggan', this)" class="waste-menu-reason-btn min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap">Komplain Pelanggan</button>
+                            <button type="button" onclick="window.pilihAlasanWasteMenu('Kalibrasi / Tes', this)" class="waste-menu-reason-btn min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap">Kalibrasi / Tes</button>
+                        </div>
+                        <input type="text" id="waste-menu-reason" value="Salah Racik" placeholder="Detail kejadian (opsional)..." class="w-full min-h-[40px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500">
                     </div>
                 </div>
             </div>
 
             <div class="p-3.5 bg-slate-50 border-t border-slate-200 space-y-2 shrink-0">
-                <div id="waste-massal-summary-bar" class="hidden items-center justify-between text-[11px] font-bold text-slate-600">
-                    <span>Terpilih: <strong id="waste-massal-selected-count" class="text-rose-700">0 Bahan</strong></span>
-                    <span id="waste-massal-selected-summary" class="text-slate-500 truncate max-w-[60%] text-right">Centang bahan di daftar atas</span>
+                <div id="waste-massal-summary-bar" class="hidden items-center justify-between gap-2 text-[11px] font-bold text-slate-600 tabular-nums">
+                    <span class="truncate">Terpilih: <strong id="waste-massal-selected-count" class="text-rose-700">0 Bahan</strong> &middot; <strong id="waste-massal-selected-rp" class="text-slate-900">Rp 0</strong></span>
+                    <span id="waste-massal-selected-summary" class="text-slate-500 truncate max-w-[48%] text-right">Centang bahan di daftar atas</span>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button type="button" onclick="window.tutupModalWasteKasir()" class="min-h-[44px] px-4 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer">Batal</button>
-                    <button type="button" id="btn-submit-waste-terpadu" onclick="window.simpanWasteTerpadu()" class="flex-1 min-h-[44px] bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl shadow-sm transition active:scale-95 flex items-center justify-center gap-2 cursor-pointer">
+                    <button type="button" onclick="window.tutupModalWasteKasir()" class="min-h-[44px] px-4 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer whitespace-nowrap">Batal</button>
+                    <button type="button" id="btn-submit-waste-terpadu" onclick="window.simpanWasteTerpadu()" class="flex-1 min-h-[44px] bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl shadow-sm transition active:scale-95 flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap">
                         <i class="fa-solid fa-check"></i>
                         <span id="btn-submit-waste-terpadu-label">Potong Stok &amp; Catat Waste</span>
                     </button>
@@ -6289,12 +6437,30 @@
                 </button>
             </div>
 
-            <!-- Filter & Bar Info -->
-            <div class="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
-                <span id="label-preorder-total" class="text-xs font-black text-slate-700">0 Pesanan Pre-Order</span>
-                <span class="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full">
-                    Batal Maks H-1 Jam Kerja
-                </span>
+            <!-- 3 Tab Navigasi Terpadu -->
+            <div class="p-2.5 bg-slate-100 border-b border-slate-200 space-y-2 shrink-0">
+                <div class="grid grid-cols-3 gap-1 bg-slate-200/70 p-1 rounded-2xl">
+                    <button type="button" id="po-tab-hari_ini" onclick="window.switchPreOrderModalTab('hari_ini')" class="flex-1 py-2 px-2 rounded-xl bg-slate-900 text-amber-300 text-[11px] font-black transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
+                        <span>Hari Ini</span>
+                        <span id="po-tab-count-hari_ini" class="px-1.5 py-0.2 rounded-full bg-white/15 text-[10px] tabular-nums">0</span>
+                    </button>
+                    <button type="button" id="po-tab-mendatang" onclick="window.switchPreOrderModalTab('mendatang')" class="flex-1 py-2 px-2 rounded-xl bg-transparent hover:bg-slate-200/70 text-slate-600 text-[11px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
+                        <span>Mendatang</span>
+                        <span id="po-tab-count-mendatang" class="px-1.5 py-0.2 rounded-full bg-slate-300/60 text-slate-700 text-[10px] tabular-nums">0</span>
+                    </button>
+                    <button type="button" id="po-tab-riwayat" onclick="window.switchPreOrderModalTab('riwayat')" class="flex-1 py-2 px-2 rounded-xl bg-transparent hover:bg-slate-200/70 text-slate-600 text-[11px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
+                        <span>Riwayat</span>
+                        <span id="po-tab-count-riwayat" class="px-1.5 py-0.2 rounded-full bg-slate-300/60 text-slate-700 text-[10px] tabular-nums">0</span>
+                    </button>
+                </div>
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <span id="label-preorder-total" class="text-[11px] font-black text-slate-700">0 Pesanan Pre-Order</span>
+                    <div id="po-modal-filter-row" class="flex items-center gap-1.5">
+                        <button type="button" id="po-filter-semua" onclick="window.setPreOrderModalFilter('semua')" class="px-2.5 py-1 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black transition cursor-pointer whitespace-nowrap">Semua</button>
+                        <button type="button" id="po-filter-belum_lunas" onclick="window.setPreOrderModalFilter('belum_lunas')" class="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 text-[10px] font-bold transition cursor-pointer whitespace-nowrap">Belum Lunas</button>
+                        <button type="button" id="po-filter-mendesak" onclick="window.setPreOrderModalFilter('mendesak')" class="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 text-[10px] font-bold transition cursor-pointer whitespace-nowrap">Mendesak</button>
+                    </div>
+                </div>
             </div>
 
             <!-- Body List -->

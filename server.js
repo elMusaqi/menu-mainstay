@@ -1,6 +1,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { handleWebhookRequest } = require('./webhookHandler');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const HOST = '0.0.0.0';
@@ -33,11 +34,31 @@ const publicDir = path.join(__dirname, 'public');
 
 function safeResolve(baseDir, requestPath) {
   const safePath = path.normalize(requestPath).replace(/^(\.\.[\/\\])+/, '');
-  return path.join(baseDir, safePath);
+  const resolved = path.resolve(baseDir, '.' + path.sep + safePath);
+  const resolvedBase = path.resolve(baseDir);
+  if (resolved !== resolvedBase && !resolved.startsWith(resolvedBase + path.sep)) {
+    return null;
+  }
+  return resolved;
 }
 
-const server = http.createServer((req, res) => {
-  // CORS & Security headers
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  let pathname = decodeURIComponent(url.pathname);
+
+  // Universal Merchant Webhook API (tanpa wildcard CORS)
+  if (pathname.startsWith('/api/webhooks/')) {
+    try {
+      const handled = await handleWebhookRequest(req, res);
+      if (handled) return;
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Kesalahan internal handler webhook.' }));
+      return;
+    }
+  }
+
+  // CORS & Security headers untuk aset statis publik
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -47,9 +68,6 @@ const server = http.createServer((req, res) => {
     res.end();
     return;
   }
-
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  let pathname = decodeURIComponent(url.pathname);
 
   // Health check
   if (pathname === '/health' || pathname === '/healthz') {
@@ -61,25 +79,30 @@ const server = http.createServer((req, res) => {
   // Determine potential file path
   let candidateFile = null;
 
+  const isBlockedFile = (p) => {
+    const base = path.basename(p).toLowerCase();
+    return base.startsWith('.env') || base === 'server.js' || base === 'webhookhandler.js' || base === 'package.json' || base === 'bun.lock';
+  };
+
   if (pathname === '/' || pathname === '') {
     candidateFile = path.join(primaryDir, 'index.html');
   } else {
     // 1. Check in primaryDir (dist or root)
     const p1 = safeResolve(primaryDir, pathname);
-    if (fs.existsSync(p1) && fs.statSync(p1).isFile()) {
+    if (p1 && !isBlockedFile(p1) && fs.existsSync(p1) && fs.statSync(p1).isFile()) {
       candidateFile = p1;
     }
     // 2. Check in publicDir
     if (!candidateFile && fs.existsSync(publicDir)) {
       const p2 = safeResolve(publicDir, pathname);
-      if (fs.existsSync(p2) && fs.statSync(p2).isFile()) {
+      if (p2 && !isBlockedFile(p2) && fs.existsSync(p2) && fs.statSync(p2).isFile()) {
         candidateFile = p2;
       }
     }
     // 3. Check in root dir
     if (!candidateFile) {
       const p3 = safeResolve(__dirname, pathname);
-      if (fs.existsSync(p3) && fs.statSync(p3).isFile()) {
+      if (p3 && !isBlockedFile(p3) && fs.existsSync(p3) && fs.statSync(p3).isFile()) {
         candidateFile = p3;
       }
     }

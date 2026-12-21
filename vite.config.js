@@ -1,5 +1,36 @@
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+const { handleWebhookRequest } = require('./webhookHandler.js');
+
+function mainstayWebhookPlugin() {
+  const attach = (middlewares) => {
+    middlewares.use((req, res, next) => {
+      if (!req.url || !req.url.startsWith('/api/webhooks/')) return next();
+      handleWebhookRequest(req, res)
+        .then((handled) => {
+          if (!handled) next();
+        })
+        .catch(() => {
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'Kesalahan internal webhook middleware.' }));
+          }
+        });
+    });
+  };
+  return {
+    name: 'mainstay-merchant-webhook-plugin',
+    configureServer(server) {
+      attach(server.middlewares);
+    },
+    configurePreviewServer(server) {
+      attach(server.middlewares);
+    }
+  };
+}
 
 export default defineConfig(({ command }) => {
   const rawBase =
@@ -11,6 +42,7 @@ export default defineConfig(({ command }) => {
   return {
   base: basePath,
   plugins: [
+    mainstayWebhookPlugin(),
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: false,
@@ -22,7 +54,9 @@ export default defineConfig(({ command }) => {
       workbox: {
         globPatterns: [
           'index.html',
-          'assets/*.{js,css}',
+          'assets/app-*.js',
+          'assets/index-*.js',
+          'assets/*.css',
           'fontawesome/css/*.css',
           'fontawesome/webfonts/*.woff2',
           'manifest.json',
@@ -35,7 +69,17 @@ export default defineConfig(({ command }) => {
           'qris-mainstay.png',
           'notif-mainstay.mp3'
         ],
-        globIgnores: ['assets/aistudio/**', 'sw.js', 'workbox-*.js'],
+        globIgnores: [
+          'assets/aistudio/**',
+          'assets/vendor-jspdf-*.js',
+          'assets/vendor-qr-scanner-*.js',
+          'assets/vendor-d3-*.js',
+          'assets/html2canvas*.js',
+          'assets/purify*.js',
+          'assets/index.es-*.js',
+          'sw.js',
+          'workbox-*.js'
+        ],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         skipWaiting: true,
@@ -44,6 +88,21 @@ export default defineConfig(({ command }) => {
         navigateFallbackDenylist: [/^\/api\//],
         importScripts: [`${basePath}sw-custom.js`],
         runtimeCaching: [
+          {
+            urlPattern: ({ url }) =>
+              /\/assets\/(vendor-jspdf|vendor-qr-scanner|vendor-d3|vendor-qrcode|html2canvas|purify|index\.es)-.*\.js$/i.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'mainstay-pos-lazy-chunks-cache',
+              expiration: {
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 30
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
+          },
           {
             urlPattern: ({ url }) =>
               ((url.hostname.includes('firebasedatabase.app') || url.hostname.includes('firebaseio.com')) &&
