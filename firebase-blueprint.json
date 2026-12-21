@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "OwnerReportSnapshot": {
+      "title": "Owner Report Snapshot",
+      "description": "Cloud-saved financial report snapshot owned by a signed-in Google account, including Waste, Jamuan Bisnis, and Prive Owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner who created this snapshot."
+        },
+        "scopeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Outlet or consolidated scope label."
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Report start date (YYYY-MM-DD)."
+        },
+        "endDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Report end date (YYYY-MM-DD)."
+        },
+        "grandTotalOmzet": {
+          "type": "number",
+          "description": "Gross revenue in IDR."
+        },
+        "totalHpp": {
+          "type": "number",
+          "description": "Cost of goods sold (HPP) in IDR."
+        },
+        "totalBebanOperasional": {
+          "type": "number",
+          "description": "Operational expenses in IDR."
+        },
+        "totalWasteLoss": {
+          "type": "number",
+          "description": "Waste / spoilage loss in IDR."
+        },
+        "totalJamuanHpp": {
+          "type": "number",
+          "description": "Business complimentary hospitality (Jamuan) HPP in IDR."
+        },
+        "totalPriveHpp": {
+          "type": "number",
+          "description": "Owner personal withdrawal (Prive) HPP in IDR."
+        },
+        "labaUsahaSebelumPrive": {
+          "type": "number",
+          "description": "Operating profit before owner prive in IDR."
+        },
+        "netProfit": {
+          "type": "number",
+          "description": "Net profit in IDR."
+        },
+        "cashflowSurplus": {
+          "type": "number",
+          "description": "Real cashflow surplus in IDR."
+        },
+        "totalTrx": {
+          "type": "number",
+          "description": "Count of completed transactions."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional owner memo attached to the snapshot."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when snapshot was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when snapshot was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "scopeLabel",
+        "startDate",
+        "endDate",
+        "grandTotalOmzet",
+        "totalHpp",
+        "totalBebanOperasional",
+        "totalWasteLoss",
+        "totalJamuanHpp",
+        "totalPriveHpp",
+        "labaUsahaSebelumPrive",
+        "netProfit",
+        "cashflowSurplus",
+        "totalTrx",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OwnerNote": {
+      "title": "Owner Audit Note",
+      "description": "Private audit or operational memo saved by the owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Short memo title."
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Memo body text."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["keuangan", "stok", "operasional", "suguhan", "umum"],
+          "description": "Note category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "content",
+        "category",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/owner_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/OwnerReportSnapshot" },
+      "description": "Owner-scoped financial report snapshots synced from Mainstay Drink POS."
+    },
+    "/owner_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/OwnerNote" },
+      "description": "Owner-scoped private audit and operational notes."
+    }
+  }
+}

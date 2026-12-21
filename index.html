@@ -782,11 +782,111 @@
             container.classList.add('hidden');
         }
     };
+    window.bukaModalScannerPOS = window.bukaModalScannerPOS || function() {
+        window.isCustomerScanner = false;
+        var modal = document.getElementById('modal-scanner-pos');
+        if (!modal) return;
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        var statusEl = document.getElementById('pos-scanner-status');
+        if (statusEl) {
+            statusEl.className = 'text-xs font-bold text-slate-300 text-center mt-3 max-w-xs px-2';
+            statusEl.innerText = 'Memuat pemindai QR...';
+        }
+        var manualInput = document.getElementById('pos-manual-qr-input');
+        if (manualInput) {
+            manualInput.value = '';
+            manualInput.placeholder = 'No. WA, kode voucher, meja:1, atau ?menu=...';
+        }
+        if (typeof window.mulaiKameraScannerPOS === 'function') {
+            window.mulaiKameraScannerPOS();
+            return;
+        }
+        if (window._earlyScannerWaitTimer) clearInterval(window._earlyScannerWaitTimer);
+        var tries = 0;
+        window._earlyScannerWaitTimer = setInterval(function() {
+            tries += 1;
+            var m = document.getElementById('modal-scanner-pos');
+            if (!m || m.classList.contains('hidden')) {
+                clearInterval(window._earlyScannerWaitTimer);
+                window._earlyScannerWaitTimer = null;
+                return;
+            }
+            if (typeof window.mulaiKameraScannerPOS === 'function') {
+                clearInterval(window._earlyScannerWaitTimer);
+                window._earlyScannerWaitTimer = null;
+                window.mulaiKameraScannerPOS();
+            } else if (tries >= 60) {
+                clearInterval(window._earlyScannerWaitTimer);
+                window._earlyScannerWaitTimer = null;
+                if (statusEl) statusEl.innerText = 'Pemindai QR belum siap. Silakan coba ketuk ulang atau input manual.';
+            }
+        }, 250);
+    };
+    window.bukaModalScannerCustomer = window.bukaModalScannerCustomer || function() {
+        window.isCustomerScanner = true;
+        var modal = document.getElementById('modal-scanner-pos');
+        if (!modal) return;
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        var statusEl = document.getElementById('pos-scanner-status');
+        if (statusEl) {
+            statusEl.className = 'text-xs font-bold text-amber-300 text-center mt-3 max-w-xs px-2';
+            statusEl.innerText = 'Memuat pemindai QR...';
+        }
+        var manualInput = document.getElementById('pos-manual-qr-input');
+        if (manualInput) {
+            manualInput.value = '';
+            manualInput.placeholder = 'No. WA member, meja:1, kode voucher, atau menu...';
+        }
+        if (typeof window.mulaiKameraScannerPOS === 'function') {
+            window.mulaiKameraScannerPOS();
+            return;
+        }
+        if (window._earlyScannerWaitTimer) clearInterval(window._earlyScannerWaitTimer);
+        var tries = 0;
+        window._earlyScannerWaitTimer = setInterval(function() {
+            tries += 1;
+            var m = document.getElementById('modal-scanner-pos');
+            if (!m || m.classList.contains('hidden')) {
+                clearInterval(window._earlyScannerWaitTimer);
+                window._earlyScannerWaitTimer = null;
+                return;
+            }
+            if (typeof window.mulaiKameraScannerPOS === 'function') {
+                clearInterval(window._earlyScannerWaitTimer);
+                window._earlyScannerWaitTimer = null;
+                window.mulaiKameraScannerPOS();
+            } else if (tries >= 60) {
+                clearInterval(window._earlyScannerWaitTimer);
+                window._earlyScannerWaitTimer = null;
+                if (statusEl) statusEl.innerText = 'Pemindai QR belum siap. Silakan coba ketuk ulang atau input manual.';
+            }
+        }, 250);
+    };
+    window.tutupModalScannerPOS = window.tutupModalScannerPOS || function() {
+        if (window._earlyScannerWaitTimer) {
+            clearInterval(window._earlyScannerWaitTimer);
+            window._earlyScannerWaitTimer = null;
+        }
+        if (typeof window.stopKameraScannerPOS === 'function') {
+            Promise.resolve(window.stopKameraScannerPOS()).catch(function() {});
+        }
+        window.isCustomerScanner = false;
+        var modal = document.getElementById('modal-scanner-pos');
+        if (modal) {
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+    };
     var toggleSubPayPosPreorder = window.toggleSubPayPosPreorder;
     var toggleMetodeBayarPOS = window.toggleMetodeBayarPOS;
     var hitungKembalian = window.hitungKembalian;
     var setUangCepat = window.setUangCepat;
     var togglePreOrderOptions = window.togglePreOrderOptions;
+    var bukaModalScannerPOS = window.bukaModalScannerPOS;
+    var bukaModalScannerCustomer = window.bukaModalScannerCustomer;
+    var tutupModalScannerPOS = window.tutupModalScannerPOS;
     </script>
     <style id="early-session-style">
         /* Peran Kasir */
@@ -2002,8 +2102,9 @@
         body {
             overscroll-behavior-y: contain;
         }
-        button, a, label, [role="button"], [onclick] {
+        button, a, label, [role="button"], [onclick], .menu-card-item, .pos-menu-card {
             touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
         }
         .overflow-y-auto {
             -webkit-overflow-scrolling: touch;
@@ -2013,6 +2114,17 @@
             -webkit-overflow-scrolling: touch;
             overscroll-behavior-x: contain;
             overscroll-behavior-y: auto;
+        }
+        #container-filter-kategori,
+        #pos-kategori-container,
+        #kasir-channel-filter-bar {
+            scroll-snap-type: x proximity;
+            scroll-padding-inline: 12px;
+        }
+        #container-filter-kategori > *,
+        #pos-kategori-container > *,
+        #kasir-channel-filter-bar > * {
+            scroll-snap-align: start;
         }
         #modal-stamp-scroll-body {
             -webkit-overflow-scrolling: touch;
@@ -2036,15 +2148,15 @@
         #pos-katalog-menu,
         #kasir-orders-container,
         #container-promo-bestseller {
-            contain: layout style;
+            contain: layout style paint;
         }
         #menu-grid > .menu-card-item {
             content-visibility: auto;
-            contain-intrinsic-size: auto 248px;
+            contain-intrinsic-size: auto 240px;
         }
         #pos-katalog-menu > .pos-menu-card {
             content-visibility: auto;
-            contain-intrinsic-size: auto 66px;
+            contain-intrinsic-size: auto 64px;
         }
         #kasir-orders-container > div {
             content-visibility: auto;
@@ -2053,6 +2165,50 @@
         #customer-footer {
             content-visibility: auto;
             contain-intrinsic-size: auto 420px;
+        }
+        /* Responsivitas & minim latensi khusus layar HP kecil */
+        @media (max-width: 640px) {
+            #view-customer,
+            #view-kasir,
+            #panel-kasir-manual {
+                max-width: 100vw;
+            }
+            #search-menu,
+            #pos-nama,
+            #pos-wa,
+            #pos-meja-input,
+            #pos-tipe-pesanan {
+                font-size: 16px !important;
+            }
+            #view-kasir .backdrop-blur-md,
+            #customer-sticky-bar {
+                backdrop-filter: none !important;
+                -webkit-backdrop-filter: none !important;
+            }
+        }
+        @media (max-width: 390px) {
+            #pos-katalog-menu {
+                gap: 0.375rem !important;
+            }
+            #pos-katalog-menu > .pos-menu-card {
+                padding: 0.375rem !important;
+                gap: 0.375rem !important;
+                min-height: 58px !important;
+            }
+            #pos-katalog-menu > .pos-menu-card > div:first-child,
+            #pos-katalog-menu > .pos-menu-card > div:first-child img {
+                width: 2.5rem !important;
+                height: 2.5rem !important;
+            }
+            #menu-grid {
+                gap: 0.5rem !important;
+            }
+        }
+        @media (hover: none) and (pointer: coarse) {
+            .menu-card-item:hover,
+            .pos-menu-card:hover {
+                transform: none !important;
+            }
         }
         html.app-role-kasir .promo-marquee-track,
         html.app-role-owner .promo-marquee-track {
@@ -2609,10 +2765,10 @@
             </div>
 
             <!-- Search & Filter Kategori -->
-            <div id="customer-sticky-bar" class="px-5 py-3 sticky top-[73px] bg-slate-50/[0.98] z-20 border-b border-gray-100/80 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
-                <div class="relative mb-3">
-                    <i class="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
-                    <input type="text" id="search-menu" onkeyup="window.debouncedRenderKatalog ? window.debouncedRenderKatalog() : renderKatalog(); cekEnterSearch(event)" placeholder="Cari minuman, cemilan..." class="w-full bg-white border border-gray-200 rounded-2xl py-3 pl-10 pr-4 text-sm font-bold focus:outline-none focus:border-amber-500 shadow-sm transition">
+            <div id="customer-sticky-bar" class="px-3 sm:px-5 py-2.5 sm:py-3 sticky top-[72px] bg-slate-50/[0.98] z-20 border-b border-gray-100/80 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
+                <div class="relative mb-2 sm:mb-3">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3.5 sm:left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                    <input type="search" id="search-menu" enterkeyhint="search" autocomplete="off" oninput="window.debouncedRenderKatalog ? window.debouncedRenderKatalog() : renderKatalog()" onkeydown="cekEnterSearch(event)" placeholder="Cari minuman, cemilan..." class="w-full bg-white border border-gray-200 rounded-2xl py-2.5 sm:py-3 pl-9 sm:pl-10 pr-4 text-base sm:text-sm font-bold focus:outline-none focus:border-amber-500 shadow-sm transition">
                 </div>
                 
                 <!-- Pencarian Terakhir (Recent Searches) -->
@@ -2637,10 +2793,10 @@
             </div>
 
             <!-- Hub Status Pesanan Live, Estimasi Tunggu & Pesan Lagi (Pelanggan) -->
-            <div id="customer-order-hub" class="hidden px-5 pt-3 pb-1 space-y-3 max-w-7xl mx-auto"></div>
+            <div id="customer-order-hub" class="hidden px-3 sm:px-5 pt-2.5 sm:pt-3 pb-1 space-y-3 max-w-7xl mx-auto"></div>
 
             <!-- Bagian Produk Best Seller / Promo Spesial (Bergulir ke samping otomatis) -->
-            <div id="section-promo-bestseller" class="px-5 pt-3 pb-1">
+            <div id="section-promo-bestseller" class="px-3 sm:px-5 pt-2.5 sm:pt-3 pb-1">
                 <div class="flex items-center justify-between mb-2 px-1">
                     <div class="flex items-center gap-2">
                         <span class="relative flex h-2.5 w-2.5">
@@ -2685,8 +2841,8 @@
             </div>
 
             <!-- Katalog Grid Menu (Instant Hydration) -->
-<div class="px-5 pt-3 pb-8">
-    <div id="menu-grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-4 p-3 md:p-6">
+<div class="px-2.5 sm:px-5 pt-2.5 sm:pt-3 pb-[calc(6rem+env(safe-area-inset-bottom))]">
+    <div id="menu-grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3 md:gap-4 p-0.5 sm:p-3 md:p-6">
         <div class="w-full bg-white rounded-2xl p-2 shadow-sm border border-slate-100 flex flex-col gap-2" aria-hidden="true">
             <div class="w-full aspect-square rounded-xl skeleton-shimmer"></div>
             <div class="h-3.5 w-3/4 rounded skeleton-shimmer"></div>
@@ -2920,13 +3076,13 @@
         </button>
 
         <!-- Floating Cart Button (Tersembunyi jika keranjang kosong) -->
-        <button onclick="bukaModalCheckout()" id="btn-cart-floating" class="fixed bottom-24 right-5 bg-gray-900 text-white w-14 h-14 rounded-full shadow-[0_10px_22px_rgba(0,0,0,0.28)] hidden items-center justify-center text-xl hover:bg-black active:scale-95 transition-transform border-2 border-white z-30 group">
+        <button onclick="bukaModalCheckout()" id="btn-cart-floating" class="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 sm:right-5 bg-gray-900 text-white w-14 h-14 rounded-full shadow-[0_10px_22px_rgba(0,0,0,0.28)] hidden items-center justify-center text-xl hover:bg-black active:scale-95 transition-transform border-2 border-white z-30 group">
             <i class="fa-solid fa-basket-shopping group-hover:scale-110 transition-transform"></i>
             <span id="cart-badge" class="cart-badge-transition absolute -top-2 -right-2 bg-amber-500 text-white text-[10px] font-black w-6 h-6 rounded-full flex items-center justify-center border-2 border-white shadow-sm">0</span>
         </button>
 
         <!-- Tombol Kecil Roll-On-Top (Kembali ke Atas) -->
-        <button type="button" id="btn-roll-on-top" onclick="window.rollToTop()" title="Kembali ke Atas" aria-label="Kembali ke Atas" class="fixed bottom-16 left-5 z-[35] w-9 h-9 rounded-full bg-slate-900/95 hover:bg-slate-950 text-amber-400 border border-white/25 shadow-lg flex items-center justify-center transition-all duration-200 opacity-0 translate-y-3 pointer-events-none active:scale-90 touch-manipulation cursor-pointer print:hidden">
+        <button type="button" id="btn-roll-on-top" onclick="window.rollToTop()" title="Kembali ke Atas" aria-label="Kembali ke Atas" class="fixed bottom-[calc(3.75rem+env(safe-area-inset-bottom))] left-4 sm:left-5 z-[35] w-9 h-9 rounded-full bg-slate-900/95 hover:bg-slate-950 text-amber-400 border border-white/25 shadow-lg flex items-center justify-center transition-all duration-200 opacity-0 translate-y-3 pointer-events-none active:scale-90 touch-manipulation cursor-pointer print:hidden">
             <i class="fa-solid fa-arrow-up text-xs"></i>
         </button>
         <!-- ========================================== -->
@@ -3568,7 +3724,7 @@
             <div id="kasir-alert-preorder-container" class="max-w-7xl mx-auto px-4 sm:px-5 mb-3 hidden"></div>
 
             <!-- 3-Tab System Kitchen/Order Navigasi -->
-            <div class="max-w-7xl mx-auto px-4 sm:px-5 mb-4 sticky top-[72px] bg-slate-50/95 backdrop-blur-md z-10 py-2 border-b border-gray-100/80">
+            <div class="max-w-7xl mx-auto px-3 sm:px-5 mb-3 sm:mb-4 sticky top-[72px] bg-slate-50/[0.98] z-10 py-2 border-b border-gray-100/80">
                 <div class="grid grid-cols-3 bg-slate-200/75 p-1 rounded-xl gap-1.5">
                     <button onclick="window.switchKasirTab('tab-pending')" id="btn-tab-pending" class="kasir-action-btn w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-black rounded-lg text-white bg-amber-500 shadow text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
                         <span>Masuk</span>
@@ -3652,15 +3808,15 @@
                     </div>
                     <!-- Tombol Kontrol Owner -->
                     <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                        <button id="btn-owner-back-pusat" onclick="window.pindahCabangAktif('pusat')" title="Kembali ke Pusat Utama" class="hidden px-2.5 sm:px-3 h-10 shrink-0 whitespace-nowrap bg-amber-500/15 text-amber-300 rounded-xl flex items-center justify-center gap-1.5 border border-amber-400/30 hover:bg-amber-500 hover:text-slate-950 transition cursor-pointer text-[11px] font-black">
-                            <i class="fa-solid fa-house-flag shrink-0"></i>
-                            <span class="hidden sm:inline">Pusat</span>
+                        <button id="btn-owner-back-pusat" onclick="window.pindahCabangAktif('pusat')" title="Kembali ke Pusat Utama" class="hidden w-10 h-10 sm:w-auto sm:px-3 shrink-0 whitespace-nowrap bg-amber-500/15 text-amber-300 rounded-xl flex items-center justify-center sm:gap-1.5 border border-amber-400/30 hover:bg-amber-500 hover:text-slate-950 transition cursor-pointer">
+                            <i class="fa-solid fa-house-flag text-sm leading-none shrink-0"></i>
+                            <span class="hidden sm:inline text-[11px] font-black leading-none">Pusat</span>
                         </button>
                         <button onclick="ownerMasukKasirTanpaAbsen()" title="Buka Kasir (Tanpa Absen)" class="w-10 h-10 shrink-0 bg-indigo-500/15 text-indigo-300 rounded-xl flex items-center justify-center border border-indigo-400/25 hover:bg-indigo-500 hover:text-white transition cursor-pointer">
-                            <i class="fa-solid fa-cash-register"></i>
+                            <i class="fa-solid fa-cash-register text-sm leading-none"></i>
                         </button>
                         <button onclick="window.prosesLogout('owner')" title="Keluar Owner" class="w-10 h-10 shrink-0 bg-rose-500/15 text-rose-300 rounded-xl flex items-center justify-center border border-rose-400/25 hover:bg-rose-500 hover:text-white transition cursor-pointer">
-                            <i class="fa-solid fa-right-from-bracket"></i>
+                            <i class="fa-solid fa-right-from-bracket text-sm leading-none"></i>
                         </button>
                     </div>
                 </div>
@@ -5307,7 +5463,7 @@
                         <div id="pos-kategori-container" class="flex gap-1.5 overflow-x-auto pb-2 mb-3 no-scrollbar">
                         </div>
 
-                        <div id="pos-katalog-menu" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                        <div id="pos-katalog-menu" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-2.5">
                         </div>
                     </div>
                 </div>

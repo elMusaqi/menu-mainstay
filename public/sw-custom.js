@@ -210,12 +210,70 @@ self.addEventListener('message', (event) => {
       self.registration.showNotification(title, options)
     );
   }
+  if (event.data.type === 'TRIGGER_GENERAL_NOTIF' && event.data.payload) {
+    const payload = event.data.payload;
+    const title = payload.title || 'Mainstay Drink POS';
+    const options = {
+      body: payload.body || 'Ada pembaruan penting di Mainstay Drink POS.',
+      icon: './logo-192.png',
+      badge: './logo-192.png',
+      tag: payload.tag || 'mainstay-pos-notif',
+      renotify: payload.renotify !== false,
+      requireInteraction: Boolean(payload.requireInteraction),
+      vibrate: payload.vibrate || [180, 80, 180],
+      data: {
+        url: payload.url || '',
+        orderId: payload.orderId || '',
+        targetRole: payload.targetRole || ''
+      },
+      actions: Array.isArray(payload.actions) && payload.actions.length > 0
+        ? payload.actions
+        : [{ action: 'open_app', title: 'Buka Aplikasi' }]
+    };
+
+    event.waitUntil(
+      self.registration.showNotification(title, options)
+    );
+  }
+});
+
+// Web Push API handler (siap menerima payload push dari server VAPID bila diaktifkan)
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json() || {};
+    } catch (_) {
+      payload = { body: event.data.text() };
+    }
+  }
+  const title = payload.title || 'Mainstay Drink POS';
+  const options = {
+    body: payload.body || 'Notifikasi baru dari Mainstay Drink POS.',
+    icon: payload.icon || './logo-192.png',
+    badge: payload.badge || './logo-192.png',
+    tag: payload.tag || 'mainstay-web-push',
+    renotify: true,
+    requireInteraction: Boolean(payload.requireInteraction),
+    vibrate: payload.vibrate || [200, 100, 200],
+    data: {
+      url: payload.url || '',
+      waUrl: payload.waUrl || '',
+      orderId: payload.orderId || '',
+      targetRole: payload.targetRole || ''
+    },
+    actions: Array.isArray(payload.actions) && payload.actions.length > 0
+      ? payload.actions
+      : [{ action: 'open_app', title: 'Buka Aplikasi' }]
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const waUrl = data.waUrl;
+  const targetUrl = data.url;
 
   if (event.action === 'open_wa' && waUrl) {
     event.waitUntil(self.clients.openWindow(waUrl));
@@ -231,11 +289,19 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if (client.url && 'focus' in client) {
+          try {
+            client.postMessage({
+              type: 'NOTIF_OPEN_ORDER',
+              orderId: data.orderId || '',
+              targetRole: data.targetRole || ''
+            });
+          } catch (_) {}
           return client.focus();
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow((self.registration && self.registration.scope) ? self.registration.scope : './');
+        const fallbackScope = (self.registration && self.registration.scope) ? self.registration.scope : './';
+        return self.clients.openWindow(targetUrl || fallbackScope);
       }
     })
   );
