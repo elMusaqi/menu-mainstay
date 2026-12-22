@@ -67,14 +67,10 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-a454db71'], (function (workbox) { 'use strict';
+define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
 
   importScripts("/sw-custom.js");
-  self.addEventListener('message', event => {
-    if (event.data && event.data.type === 'SKIP_WAITING') {
-      self.skipWaiting();
-    }
-  });
+  self.skipWaiting();
   workbox.clientsClaim();
   /**
    * The precacheAndRoute() method efficiently caches and responds to
@@ -83,7 +79,7 @@ define(['./workbox-a454db71'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.ghhoi9jt4sg"
+    "revision": "0.8i9aiqjjnfo"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
@@ -92,19 +88,33 @@ define(['./workbox-a454db71'], (function (workbox) { 'use strict';
   }));
   workbox.registerRoute(({
     url
-  }) => /\/(menus|inventory|stok|master_topping|master_kategori|master_varian|store_settings)/i.test(url.pathname) || url.pathname.endsWith("menus.json") || url.pathname.endsWith("inventory_raw.json"), new workbox.StaleWhileRevalidate({
-    "cacheName": "mainstay-pos-data-cache",
+  }) => /\/assets\/(vendor-jspdf|vendor-qr-scanner|vendor-d3|vendor-qrcode|core-workspace|core-qr-meja|html2canvas|purify|index\.es)-.*\.js$/i.test(url.pathname), new workbox.CacheFirst({
+    "cacheName": "mainstay-pos-lazy-chunks-cache",
     plugins: [new workbox.ExpirationPlugin({
-      maxEntries: 60,
-      maxAgeSeconds: 604800
+      maxEntries: 24,
+      maxAgeSeconds: 2592000
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
     })]
   }), 'GET');
   workbox.registerRoute(({
-    request
-  }) => request.destination === "image", new workbox.StaleWhileRevalidate({
+    url
+  }) => (url.hostname.includes("firebasedatabase.app") || url.hostname.includes("firebaseio.com")) && /\/(menus|master_kategori|master_topping|master_varian|store_settings|inventory_raw)\.json$/i.test(url.pathname) || /\/(menus|inventory|stok|master_topping|master_kategori|master_varian|store_settings)(\.json)?$/i.test(url.pathname) || url.pathname.endsWith("menus.json") || url.pathname.endsWith("inventory_raw.json"), new workbox.StaleWhileRevalidate({
+    "cacheName": "mainstay-pos-menu-catalog-swr",
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 80,
+      maxAgeSeconds: 604800
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
+    })]
+  }), 'GET');
+  workbox.registerRoute(({
+    request,
+    url
+  }) => request.destination === "image" || url.hostname.includes("firebasestorage.googleapis.com") || url.hostname.includes("firebasestorage.app"), new workbox.StaleWhileRevalidate({
     "cacheName": "mainstay-pos-images-cache",
     plugins: [new workbox.ExpirationPlugin({
-      maxEntries: 150,
+      maxEntries: 180,
       maxAgeSeconds: 2592000
     }), new workbox.CacheableResponsePlugin({
       statuses: [0, 200]

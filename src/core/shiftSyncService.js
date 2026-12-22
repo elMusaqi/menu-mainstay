@@ -1,10 +1,34 @@
-// Modular Shift Close Orchestrator: Idempotent parallel sync to Drive, Sheets, Gmail, Calendar & Firestore
+// Modular Shift Close Orchestrator: Instant optimistic UI, prewarm, single-flight dedupe, and parallel formatted sync to Drive, Sheets, Gmail & Calendar
 
-import { escapeHtml } from './dialogService.js';
+import { escapeHtml, safeUrl } from './dialogService.js';
 
 const CFG_KEY = 'mainstay_shift_sync_cfg_v1';
 const QUEUE_KEY = 'mainstay_shift_sync_queue_v1';
 const MAX_HISTORY = 15;
+const SHIFT_TAB = 'TutupShift';
+const DAILY_TAB = 'LaporanHarian';
+const SHEET_FORMAT_VERSION = 2;
+
+// Cache sesi in-memory agar klik Sinkron berikutnya tidak mengulang GET metadata & lazy import
+let _verifiedSpreadsheetId = '';
+const _inFlightKeys = new Set();
+let _formatBusy = false;
+let _prewarmed = false;
+
+const SHIFT_HEADERS = [
+    'Sync Key', 'Tanggal', 'Cabang', 'Kasir', 'Total Omzet',
+    'Tunai', 'QRIS', 'Jumlah Nota', 'Kas Masuk', 'Kas Keluar',
+    'Uang Seharusnya', 'Uang Fisik', 'Selisih'
+];
+
+const DAILY_HEADERS = [
+    'Sync Key', 'Tanggal', 'Cabang', 'Kasir', 'Total Omzet',
+    'Tunai', 'QRIS', 'Jumlah Nota', 'Selisih Kas', 'Total Bahan Baku',
+    'Stok Aman', 'Stok Menipis', 'Stok Habis', 'Daftar Stok Kritis', 'Staf Hadir'
+];
+
+const SHIFT_COL_WIDTHS = [175, 108, 110, 125, 130, 120, 120, 96, 115, 115, 135, 125, 125];
+const DAILY_COL_WIDTHS = [175, 108, 110, 125, 130, 120, 120, 96, 125, 115, 96, 102, 96, 280, 240];
 
 const DEFAULT_CFG = {
     enabled: true,
@@ -15,13 +39,20 @@ const DEFAULT_CFG = {
     firestore: true,
     autoStockReminder: true,
     ownerEmail: '',
-    spreadsheetId: ''
+    spreadsheetId: '',
+    spreadsheetUrl: '',
+    formattedSpreadsheetId: '',
+    formattedTabsVersion: 0
 };
 
 export function getConfig() {
     try {
         const raw = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
-        return { ...DEFAULT_CFG, ...(raw && typeof raw === 'object' ? raw : {}) };
+        const merged = { ...DEFAULT_CFG, ...(raw && typeof raw === 'object' ? raw : {}) };
+        if (merged.spreadsheetId && !merged.spreadsheetUrl) {
+            merged.spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(merged.spreadsheetId)}/edit`;
+        }
+        return merged;
     } catch (_) {
         return { ...DEFAULT_CFG };
     }
@@ -29,6 +60,9 @@ export function getConfig() {
 
 export function saveConfig(patch = {}) {
     const next = { ...getConfig(), ...patch };
+    if (next.spreadsheetId && !patch.spreadsheetUrl && !next.spreadsheetUrl) {
+        next.spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(next.spreadsheetId)}/edit`;
+    }
     try {
         localStorage.setItem(CFG_KEY, JSON.stringify(next));
     } catch (_) {}
@@ -63,8 +97,417 @@ function formatRp(v) {
     return `Rp ${Number(v || 0).toLocaleString('id-ID')}`;
 }
 
+function rgb(hex) {
+    const clean = hex.replace('#', '');
+    return {
+        red: parseInt(clean.slice(0, 2), 16) / 255,
+        green: parseInt(clean.slice(2, 4), 16) / 255,
+        blue: parseInt(clean.slice(4, 6), 16) / 255
+    };
+}
+
+function notifyCardRefresh() {
+    if (typeof window.renderShiftSyncControlCard === 'function') {
+        window.renderShiftSyncControlCard();
+    }
+}
+
+export function prewarm() {
+    if (_prewarmed || typeof window === 'undefined') return;
+    if (!window.googleDriveAuth?.getAccessToken?.()) return;
+    if (typeof window.ensureGoogleWorkspaceSuite !== 'function') return;
+    _prewarmed = true;
+    const run = () => {
+        window.ensureGoogleWorkspaceSuite().catch(() => {
+            _prewarmed = false;
+        });
+    };
+    if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(run, { timeout: 1500 });
+    } else {
+        setTimeout(run, 180);
+    }
+}
+
+function extractDailySummary(dailyData) {
+    const st = dailyData?.stok || {};
+    const ab = dailyData?.absensi || {};
+    const rawCritical = Array.isArray(st.criticalItems)
+        ? st.criticalItems
+        : (Array.isArray(dailyData?.gudang?.kritisList) ? dailyData.gudang.kritisList : []);
+    const lowStockItems = rawCritical.map((i) => (
+        typeof i === 'object' && i !== null
+            ? `${i.name || i.nama || 'Bahan'} (sisa ${i.qty ?? i.stok ?? 0} ${i.unit || ''})`.trim()
+            : String(i)
+    ));
+    const hadirList = Array.isArray(ab.hadirList) ? ab.hadirList : [];
+    const hadirText = hadirList.length > 0
+        ? hadirList.slice(0, 15).map((h) => `${h.nama || 'Staf'} (${h.waktuMasuk || '-'}-${h.waktuPulang || 'Aktif'})`).join('; ')
+        : '-';
+    return {
+        lowStockItems,
+        dailySummary: {
+            totalBahan: Number(st.totalBahan || 0),
+            amanCount: Number(st.amanCount || 0),
+            menipisCount: Number(st.menipisCount || 0),
+            habisCount: Number(st.habisCount || 0),
+            criticalText: lowStockItems.length > 0 ? lowStockItems.slice(0, 15).join('; ') : 'Semua aman',
+            totalStaffHadir: Number(ab.totalStaffHadir || hadirList.length || 0),
+            hadirText
+        }
+    };
+}
+
+export function buildTabFormattingRequests({
+    sheetId,
+    colCount,
+    colWidths,
+    dateCols = [1],
+    currencyCols = [],
+    integerCols = [],
+    wrapCols = [],
+    selisihCol = -1,
+    stokHabisCol = -1,
+    hasBanding = false
+}) {
+    const reqs = [];
+    reqs.push({
+        repeatCell: {
+            range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: colCount },
+            cell: {
+                userEnteredFormat: {
+                    backgroundColor: rgb('#0F172A'),
+                    horizontalAlignment: 'CENTER',
+                    verticalAlignment: 'MIDDLE',
+                    wrapStrategy: 'WRAP',
+                    padding: { top: 6, bottom: 6, left: 6, right: 6 },
+                    textFormat: { foregroundColor: rgb('#FFFFFF'), fontSize: 10, bold: true }
+                }
+            },
+            fields: 'userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,wrapStrategy,padding,textFormat)'
+        }
+    });
+    reqs.push({
+        updateDimensionProperties: {
+            range: { sheetId, dimension: 'ROWS', startIndex: 0, endIndex: 1 },
+            properties: { pixelSize: 38 },
+            fields: 'pixelSize'
+        }
+    });
+    reqs.push({
+        updateSheetProperties: {
+            properties: { sheetId, gridProperties: { frozenRowCount: 1 } },
+            fields: 'gridProperties.frozenRowCount'
+        }
+    });
+    colWidths.forEach((px, idx) => {
+        reqs.push({
+            updateDimensionProperties: {
+                range: { sheetId, dimension: 'COLUMNS', startIndex: idx, endIndex: idx + 1 },
+                properties: { pixelSize: px },
+                fields: 'pixelSize'
+            }
+        });
+    });
+    dateCols.forEach((colIdx) => {
+        reqs.push({
+            repeatCell: {
+                range: { sheetId, startRowIndex: 1, endRowIndex: 1000, startColumnIndex: colIdx, endColumnIndex: colIdx + 1 },
+                cell: {
+                    userEnteredFormat: {
+                        numberFormat: { type: 'DATE', pattern: 'yyyy-mm-dd' },
+                        horizontalAlignment: 'CENTER',
+                        verticalAlignment: 'MIDDLE'
+                    }
+                },
+                fields: 'userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment)'
+            }
+        });
+    });
+    currencyCols.forEach((colIdx) => {
+        reqs.push({
+            repeatCell: {
+                range: { sheetId, startRowIndex: 1, endRowIndex: 1000, startColumnIndex: colIdx, endColumnIndex: colIdx + 1 },
+                cell: {
+                    userEnteredFormat: {
+                        numberFormat: { type: 'CURRENCY', pattern: '"Rp "#,##0' },
+                        horizontalAlignment: 'RIGHT',
+                        verticalAlignment: 'MIDDLE'
+                    }
+                },
+                fields: 'userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment)'
+            }
+        });
+    });
+    integerCols.forEach((colIdx) => {
+        reqs.push({
+            repeatCell: {
+                range: { sheetId, startRowIndex: 1, endRowIndex: 1000, startColumnIndex: colIdx, endColumnIndex: colIdx + 1 },
+                cell: {
+                    userEnteredFormat: {
+                        numberFormat: { type: 'NUMBER', pattern: '#,##0' },
+                        horizontalAlignment: 'CENTER',
+                        verticalAlignment: 'MIDDLE'
+                    }
+                },
+                fields: 'userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment)'
+            }
+        });
+    });
+    wrapCols.forEach((colIdx) => {
+        reqs.push({
+            repeatCell: {
+                range: { sheetId, startRowIndex: 1, endRowIndex: 1000, startColumnIndex: colIdx, endColumnIndex: colIdx + 1 },
+                cell: {
+                    userEnteredFormat: { wrapStrategy: 'WRAP', verticalAlignment: 'MIDDLE' }
+                },
+                fields: 'userEnteredFormat(wrapStrategy,verticalAlignment)'
+            }
+        });
+    });
+    reqs.push({
+        setBasicFilter: {
+            filter: { range: { sheetId, startRowIndex: 0, endRowIndex: 1000, startColumnIndex: 0, endColumnIndex: colCount } }
+        }
+    });
+    if (!hasBanding) {
+        reqs.push({
+            addBanding: {
+                bandedRange: {
+                    range: { sheetId, startRowIndex: 0, endRowIndex: 1000, startColumnIndex: 0, endColumnIndex: colCount },
+                    rowProperties: {
+                        headerColor: rgb('#0F172A'),
+                        firstBandColor: rgb('#FFFFFF'),
+                        secondBandColor: rgb('#F8FAFC')
+                    }
+                }
+            }
+        });
+    }
+    if (selisihCol >= 0) {
+        const range = { sheetId, startRowIndex: 1, endRowIndex: 1000, startColumnIndex: selisihCol, endColumnIndex: selisihCol + 1 };
+        reqs.push(
+            {
+                addConditionalFormatRule: {
+                    rule: {
+                        ranges: [range],
+                        booleanRule: {
+                            condition: { type: 'NUMBER_EQ', values: [{ userEnteredValue: '0' }] },
+                            format: { backgroundColor: rgb('#DCFCE7'), textFormat: { foregroundColor: rgb('#166534'), bold: true } }
+                        }
+                    },
+                    index: 0
+                }
+            },
+            {
+                addConditionalFormatRule: {
+                    rule: {
+                        ranges: [range],
+                        booleanRule: {
+                            condition: { type: 'NUMBER_GREATER', values: [{ userEnteredValue: '0' }] },
+                            format: { backgroundColor: rgb('#DBEAFE'), textFormat: { foregroundColor: rgb('#1E40AF'), bold: true } }
+                        }
+                    },
+                    index: 1
+                }
+            },
+            {
+                addConditionalFormatRule: {
+                    rule: {
+                        ranges: [range],
+                        booleanRule: {
+                            condition: { type: 'NUMBER_LESS', values: [{ userEnteredValue: '0' }] },
+                            format: { backgroundColor: rgb('#FEE2E2'), textFormat: { foregroundColor: rgb('#991B1B'), bold: true } }
+                        }
+                    },
+                    index: 2
+                }
+            }
+        );
+    }
+    if (stokHabisCol >= 0) {
+        reqs.push({
+            addConditionalFormatRule: {
+                rule: {
+                    ranges: [{ sheetId, startRowIndex: 1, endRowIndex: 1000, startColumnIndex: stokHabisCol, endColumnIndex: stokHabisCol + 1 }],
+                    booleanRule: {
+                        condition: { type: 'NUMBER_GREATER', values: [{ userEnteredValue: '0' }] },
+                        format: { backgroundColor: rgb('#FEE2E2'), textFormat: { foregroundColor: rgb('#991B1B'), bold: true } }
+                    }
+                },
+                index: 0
+            }
+        });
+    }
+    return reqs;
+}
+
+async function applyTableFormatting(spreadsheetId, sheetInfoMap, { force = false } = {}) {
+    const cfg = getConfig();
+    if (!force && cfg.formattedSpreadsheetId === spreadsheetId && Number(cfg.formattedTabsVersion || 0) >= SHEET_FORMAT_VERSION) {
+        return false;
+    }
+    const requests = [];
+    const shiftMeta = sheetInfoMap[SHIFT_TAB];
+    if (shiftMeta && Number.isInteger(shiftMeta.sheetId)) {
+        requests.push(...buildTabFormattingRequests({
+            sheetId: shiftMeta.sheetId,
+            colCount: SHIFT_HEADERS.length,
+            colWidths: SHIFT_COL_WIDTHS,
+            dateCols: [1],
+            currencyCols: [4, 5, 6, 8, 9, 10, 11, 12],
+            integerCols: [7],
+            wrapCols: [0, 3],
+            selisihCol: 12,
+            hasBanding: shiftMeta.hasBanding
+        }));
+    }
+    const dailyMeta = sheetInfoMap[DAILY_TAB];
+    if (dailyMeta && Number.isInteger(dailyMeta.sheetId)) {
+        requests.push(...buildTabFormattingRequests({
+            sheetId: dailyMeta.sheetId,
+            colCount: DAILY_HEADERS.length,
+            colWidths: DAILY_COL_WIDTHS,
+            dateCols: [1],
+            currencyCols: [4, 5, 6, 8],
+            integerCols: [7, 9, 10, 11, 12],
+            wrapCols: [0, 13, 14],
+            selisihCol: 8,
+            stokHabisCol: 12,
+            hasBanding: dailyMeta.hasBanding
+        }));
+    }
+    if (requests.length === 0) return false;
+
+    const fmtRes = await window.mainstaySheets._apiFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+        {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ requests })
+        },
+        { interactive: false }
+    );
+    if (!fmtRes.ok) {
+        const txt = await fmtRes.text().catch(() => '');
+        throw new Error(`Format tabel Sheets gagal (${fmtRes.status})${txt ? ': ' + txt.slice(0, 100) : ''}`);
+    }
+    saveConfig({ formattedSpreadsheetId: spreadsheetId, formattedTabsVersion: SHEET_FORMAT_VERSION });
+    return true;
+}
+
+async function ensureWorkspaceLoaded() {
+    if (window.mainstaySheets && window.mainstayGmail && window.mainstayCalendar) return;
+    if (typeof window.ensureGoogleWorkspaceSuite === 'function') {
+        await window.ensureGoogleWorkspaceSuite();
+    }
+}
+
+async function writeHeaderRow(spreadsheetId, range, values) {
+    await window.mainstaySheets._apiFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${range}?valueInputOption=USER_ENTERED`,
+        {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ values: [values] })
+        },
+        { interactive: false }
+    );
+}
+
+function buildSheetInfoMap(sheetsArr) {
+    const map = {};
+    (sheetsArr || []).forEach((s) => {
+        const title = s?.properties?.title;
+        if (title) {
+            map[title] = {
+                sheetId: s.properties.sheetId,
+                hasBanding: Array.isArray(s.bandedRanges) && s.bandedRanges.length > 0
+            };
+        }
+    });
+    return map;
+}
+
+async function ensureRequiredTabs(spreadsheetId, { forceFormat = false } = {}) {
+    // Skip round-trip metadata call bila spreadsheet sudah terverifikasi di sesi ini
+    if (!forceFormat && _verifiedSpreadsheetId === spreadsheetId) {
+        return { missingSpreadsheet: false, spreadsheetId };
+    }
+    const metaRes = await window.mainstaySheets._apiFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=spreadsheetUrl,sheets(properties(sheetId,title),bandedRanges.bandedRangeId)`,
+        { method: 'GET' },
+        { interactive: false }
+    );
+    if (metaRes.status === 404) {
+        _verifiedSpreadsheetId = '';
+        return { missingSpreadsheet: true };
+    }
+    if (!metaRes.ok) {
+        const txt = await metaRes.text().catch(() => '');
+        throw new Error(`Sheets metadata gagal (${metaRes.status})${txt ? ': ' + txt.slice(0, 100) : ''}`);
+    }
+    const meta = await metaRes.json();
+    const sheetInfoMap = buildSheetInfoMap(meta.sheets);
+    const addRequests = [];
+    const needShiftHeader = !sheetInfoMap[SHIFT_TAB];
+    const needDailyHeader = !sheetInfoMap[DAILY_TAB];
+
+    if (needShiftHeader) {
+        addRequests.push({ addSheet: { properties: { title: SHIFT_TAB, gridProperties: { frozenRowCount: 1 } } } });
+    }
+    if (needDailyHeader) {
+        addRequests.push({ addSheet: { properties: { title: DAILY_TAB, gridProperties: { frozenRowCount: 1 } } } });
+    }
+
+    if (addRequests.length > 0) {
+        const batchRes = await window.mainstaySheets._apiFetch(
+            `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ requests: addRequests })
+            },
+            { interactive: false }
+        );
+        if (!batchRes.ok) {
+            const txt = await batchRes.text().catch(() => '');
+            throw new Error(`Pembuatan tab Sheets gagal (${batchRes.status})${txt ? ': ' + txt.slice(0, 100) : ''}`);
+        }
+        const batchData = await batchRes.json();
+        (batchData.replies || []).forEach((rep) => {
+            const prop = rep?.addSheet?.properties;
+            if (prop?.title) {
+                sheetInfoMap[prop.title] = { sheetId: prop.sheetId, hasBanding: false };
+            }
+        });
+        await Promise.all([
+            needShiftHeader ? writeHeaderRow(spreadsheetId, `${SHIFT_TAB}!A1:M1`, SHIFT_HEADERS) : Promise.resolve(),
+            needDailyHeader ? writeHeaderRow(spreadsheetId, `${DAILY_TAB}!A1:O1`, DAILY_HEADERS) : Promise.resolve()
+        ]);
+    }
+
+    const url = meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit`;
+    saveConfig({ spreadsheetId, spreadsheetUrl: url });
+    _verifiedSpreadsheetId = spreadsheetId;
+
+    // Jalankan formatting secara non-blocking agar penambahan baris terasa instan
+    const needsFormat = forceFormat || addRequests.length > 0;
+    if (needsFormat) {
+        await applyTableFormatting(spreadsheetId, sheetInfoMap, { force: true }).catch(() => {});
+    } else {
+        applyTableFormatting(spreadsheetId, sheetInfoMap, { force: false }).catch(() => {});
+    }
+
+    return { missingSpreadsheet: false, spreadsheetId, spreadsheetUrl: url };
+}
+
 async function ensureShiftSpreadsheet(cfg) {
-    if (cfg.spreadsheetId) return cfg.spreadsheetId;
+    if (cfg.spreadsheetId) {
+        const checked = await ensureRequiredTabs(cfg.spreadsheetId);
+        if (!checked.missingSpreadsheet) return checked.spreadsheetId;
+    }
+
     const createRes = await window.mainstaySheets._apiFetch(
         'https://sheets.googleapis.com/v4/spreadsheets',
         {
@@ -72,12 +515,10 @@ async function ensureShiftSpreadsheet(cfg) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 properties: { title: 'Rekap_Tutup_Shift_Mainstay_POS' },
-                sheets: [{
-                    properties: {
-                        title: 'TutupShift',
-                        gridProperties: { frozenRowCount: 1 }
-                    }
-                }]
+                sheets: [
+                    { properties: { title: SHIFT_TAB, gridProperties: { frozenRowCount: 1 } } },
+                    { properties: { title: DAILY_TAB, gridProperties: { frozenRowCount: 1 } } }
+                ]
             })
         },
         { interactive: false }
@@ -89,25 +530,47 @@ async function ensureShiftSpreadsheet(cfg) {
     const created = await createRes.json();
     const id = created.spreadsheetId;
     if (!id) throw new Error('Spreadsheet ID tidak dikembalikan oleh Google Sheets.');
+    const url = created.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit`;
+    const sheetInfoMap = buildSheetInfoMap(created.sheets);
 
-    // Tulis baris header sekali
-    await window.mainstaySheets._apiFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}/values/TutupShift!A1:M1?valueInputOption=USER_ENTERED`,
+    await Promise.all([
+        writeHeaderRow(id, `${SHIFT_TAB}!A1:M1`, SHIFT_HEADERS),
+        writeHeaderRow(id, `${DAILY_TAB}!A1:O1`, DAILY_HEADERS)
+    ]);
+
+    saveConfig({ spreadsheetId: id, spreadsheetUrl: url, formattedSpreadsheetId: '', formattedTabsVersion: 0 });
+    _verifiedSpreadsheetId = id;
+    applyTableFormatting(id, sheetInfoMap, { force: true }).catch(() => {});
+    return id;
+}
+
+async function hasSyncKeyInTab(spreadsheetId, tabName, syncKey) {
+    const colRes = await window.mainstaySheets._apiFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(tabName)}!A:A`,
+        { method: 'GET' },
+        { interactive: false }
+    );
+    if (!colRes.ok) return false;
+    const colData = await colRes.json();
+    const existingKeys = new Set((colData.values || []).map((r) => String(r[0] || '')));
+    return existingKeys.has(syncKey);
+}
+
+async function appendRowToTab(spreadsheetId, range, rowValues) {
+    const appendRes = await window.mainstaySheets._apiFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
         {
-            method: 'PUT',
+            method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                values: [[
-                    'Sync Key', 'Tanggal', 'Cabang', 'Kasir', 'Total Omzet',
-                    'Tunai', 'QRIS', 'Jumlah Nota', 'Kas Masuk', 'Kas Keluar',
-                    'Uang Seharusnya', 'Uang Fisik', 'Selisih'
-                ]]
-            })
+            body: JSON.stringify({ values: [rowValues] })
         },
         { interactive: false }
     );
-    saveConfig({ spreadsheetId: id });
-    return id;
+    if (!appendRes.ok) {
+        const txt = await appendRes.text().catch(() => '');
+        if (appendRes.status === 404) _verifiedSpreadsheetId = '';
+        throw new Error(`Sheets append ${range} gagal (${appendRes.status})${txt ? ': ' + txt.slice(0, 120) : ''}`);
+    }
 }
 
 async function syncToSheets(job, cfg) {
@@ -118,53 +581,44 @@ async function syncToSheets(job, cfg) {
     if (!window.mainstaySheets?._apiFetch) {
         return { status: 'terlewati', note: 'Layanan Sheets belum siap' };
     }
-    const p = job.payload;
+    const p = job.payload || {};
+    const ds = job.dailySummary || {};
     const spreadsheetId = await ensureShiftSpreadsheet(cfg);
+    const tgl = p.date || new Date().toISOString().slice(0, 10);
 
-    // Idempotency check: cek kolom A agar retry tidak menggandakan baris shift
-    const colRes = await window.mainstaySheets._apiFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/TutupShift!A:A`,
-        { method: 'GET' },
-        { interactive: false }
-    );
-    if (colRes.ok) {
-        const colData = await colRes.json();
-        const existingKeys = new Set((colData.values || []).map(r => String(r[0] || '')));
-        if (existingKeys.has(job.syncKey)) {
-            return { status: 'berhasil', note: 'Sudah tercatat (anti-duplikat)' };
-        }
+    const [shiftExists, dailyExists] = await Promise.all([
+        hasSyncKeyInTab(spreadsheetId, SHIFT_TAB, job.syncKey),
+        hasSyncKeyInTab(spreadsheetId, DAILY_TAB, job.syncKey)
+    ]);
+
+    const actions = [];
+    if (!shiftExists) {
+        actions.push(appendRowToTab(spreadsheetId, `${SHIFT_TAB}!A:M`, [
+            job.syncKey, tgl, job.branchId || 'pusat', p.kasir || 'Kasir',
+            Number(p.totalOmzet || 0), Number(p.cashSales || 0), Number(p.qrisSales || 0),
+            Number(p.notaCount || 0), Number(p.kasMasuk || 0), Number(p.kasKeluar || 0),
+            Number(p.expectedCash || 0), Number(p.actualCash || 0), Number(p.selisih || 0)
+        ]));
+    }
+    if (!dailyExists) {
+        const criticalFallback = Array.isArray(job.lowStockItems) && job.lowStockItems.length > 0
+            ? job.lowStockItems.slice(0, 15).join('; ')
+            : 'Semua aman';
+        actions.push(appendRowToTab(spreadsheetId, `${DAILY_TAB}!A:O`, [
+            job.syncKey, tgl, job.branchId || 'pusat', p.kasir || 'Kasir',
+            Number(p.totalOmzet || 0), Number(p.cashSales || 0), Number(p.qrisSales || 0),
+            Number(p.notaCount || 0), Number(p.selisih || 0), Number(ds.totalBahan || 0),
+            Number(ds.amanCount || 0), Number(ds.menipisCount || 0), Number(ds.habisCount || 0),
+            ds.criticalText || criticalFallback,
+            ds.totalStaffHadir ? `${ds.totalStaffHadir} staf (${ds.hadirText || '-'})` : (ds.hadirText || '-')
+        ]));
     }
 
-    const row = [
-        job.syncKey,
-        p.date || new Date().toISOString().slice(0, 10),
-        job.branchId || 'pusat',
-        p.kasir || 'Kasir',
-        Number(p.totalOmzet || 0),
-        Number(p.cashSales || 0),
-        Number(p.qrisSales || 0),
-        Number(p.notaCount || 0),
-        Number(p.kasMasuk || 0),
-        Number(p.kasKeluar || 0),
-        Number(p.expectedCash || 0),
-        Number(p.actualCash || 0),
-        Number(p.selisih || 0)
-    ];
-
-    const appendRes = await window.mainstaySheets._apiFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/TutupShift!A:M:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
-        {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ values: [row] })
-        },
-        { interactive: false }
-    );
-    if (!appendRes.ok) {
-        const txt = await appendRes.text().catch(() => '');
-        throw new Error(`Sheets append gagal (${appendRes.status})${txt ? ': ' + txt.slice(0, 120) : ''}`);
+    if (actions.length === 0) {
+        return { status: 'berhasil', note: 'Tabel TutupShift & LaporanHarian rapi (anti-duplikat)' };
     }
-    return { status: 'berhasil', note: 'Baris rekap ditambahkan' };
+    await Promise.all(actions);
+    return { status: 'berhasil', note: 'TutupShift & LaporanHarian tersimpan rapi' };
 }
 
 async function syncToDrive(job, cfg) {
@@ -241,7 +695,6 @@ async function syncToCalendar(job, cfg) {
         return { status: 'terlewati', note: 'Layanan Calendar belum siap' };
     }
     const p = job.payload;
-    // Idempotency check via privateExtendedProperty
     const qUrl = `https://www.googleapis.com/calendar/v3/calendars/primary/events?privateExtendedProperty=${encodeURIComponent(`mainstaySyncKey=${job.syncKey}`)}&maxResults=1`;
     const checkRes = await window.mainstayCalendar._apiFetch(qUrl, { method: 'GET' }, { interactive: false });
     if (checkRes.ok) {
@@ -257,7 +710,8 @@ async function syncToCalendar(job, cfg) {
         ? `\nStok Kritis:\n- ${job.lowStockItems.slice(0, 10).join('\n- ')}`
         : '';
 
-    const createRes = await window.mainstayCalendar._apiFetch(
+    // Jalankan pembuatan agenda tutup shift & pengingat kulakan secara paralel
+    const mainEventReq = window.mainstayCalendar._apiFetch(
         'https://www.googleapis.com/calendar/v3/calendars/primary/events',
         {
             method: 'POST',
@@ -267,28 +721,19 @@ async function syncToCalendar(job, cfg) {
                 description: `Kasir: ${p.kasir || '-'}\nNota: ${Number(p.notaCount || 0)}\nTunai: ${formatRp(p.cashSales)}\nQRIS: ${formatRp(p.qrisSales)}\nSelisih: ${formatRp(p.selisih)}${lowStockNote}`,
                 start: { dateTime: startDt.toISOString() },
                 end: { dateTime: endDt.toISOString() },
-                extendedProperties: {
-                    private: { mainstaySyncKey: job.syncKey }
-                }
+                extendedProperties: { private: { mainstaySyncKey: job.syncKey } }
             })
         },
         { interactive: false }
     );
-    if (!createRes.ok) {
-        const txt = await createRes.text().catch(() => '');
-        throw new Error(`Calendar gagal (${createRes.status})${txt ? ': ' + txt.slice(0, 120) : ''}`);
-    }
 
-    // Jika ada stok kritis & pengingat aktif, buat pengingat kulakan esok pagi pukul 09:00 WIB
+    let reminderReq = Promise.resolve();
     if (cfg.autoStockReminder && Array.isArray(job.lowStockItems) && job.lowStockItems.length > 0) {
         const tomorrow = new Date(startDt.getTime() + 24 * 60 * 60 * 1000);
         const y = tomorrow.getFullYear();
         const m = String(tomorrow.getMonth() + 1).padStart(2, '0');
         const d = String(tomorrow.getDate()).padStart(2, '0');
-        const remKey = `${job.syncKey}_stock`;
-        const remStart = `${y}-${m}-${d}T09:00:00+07:00`;
-        const remEnd = `${y}-${m}-${d}T09:30:00+07:00`;
-        await window.mainstayCalendar._apiFetch(
+        reminderReq = window.mainstayCalendar._apiFetch(
             'https://www.googleapis.com/calendar/v3/calendars/primary/events',
             {
                 method: 'POST',
@@ -296,70 +741,99 @@ async function syncToCalendar(job, cfg) {
                 body: JSON.stringify({
                     summary: `Kulakan Stok Kritis (${job.lowStockItems.length} item) — ${job.branchId || 'pusat'}`,
                     description: `Bahan baku perlu segera dibeli:\n- ${job.lowStockItems.slice(0, 15).join('\n- ')}`,
-                    start: { dateTime: remStart },
-                    end: { dateTime: remEnd },
-                    extendedProperties: {
-                        private: { mainstaySyncKey: remKey }
-                    }
+                    start: { dateTime: `${y}-${m}-${d}T09:00:00+07:00` },
+                    end: { dateTime: `${y}-${m}-${d}T09:30:00+07:00` },
+                    extendedProperties: { private: { mainstaySyncKey: `${job.syncKey}_stock` } }
                 })
             },
             { interactive: false }
         ).catch(() => {});
     }
+
+    const [createRes] = await Promise.all([mainEventReq, reminderReq]);
+    if (!createRes.ok) {
+        const txt = await createRes.text().catch(() => '');
+        throw new Error(`Calendar gagal (${createRes.status})${txt ? ': ' + txt.slice(0, 120) : ''}`);
+    }
     return { status: 'berhasil', note: 'Agenda tutup shift tercatat' };
+}
+
+function withTimeout(promise, ms, label) {
+    let timer;
+    const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} melebihi batas waktu (${Math.round(ms / 1000)} dtk).`)), ms);
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
 }
 
 async function runJob(job, onlyPending = false) {
     const cfg = getConfig();
     if (!cfg.enabled) return job;
-    const prev = job.results || {};
-    const shouldRun = (key) => !onlyPending || !prev[key] || prev[key].status === 'gagal' || prev[key].status === 'menunggu';
+    if (_inFlightKeys.has(job.syncKey)) return job;
+    _inFlightKeys.add(job.syncKey);
 
-    const tasks = [
-        ['driveBackup', () => syncToDrive(job, cfg)],
-        ['sheets', () => syncToSheets(job, cfg)],
-        ['gmail', () => syncToGmail(job, cfg)],
-        ['calendar', () => syncToCalendar(job, cfg)]
-    ];
+    try {
+        const prev = job.results || {};
+        const shouldRun = (key) => !onlyPending || !prev[key] || prev[key].status === 'gagal' || prev[key].status === 'menunggu';
 
-    const settled = await Promise.allSettled(
-        tasks.map(([k, fn]) => (shouldRun(k) ? fn() : Promise.resolve(prev[k])))
-    );
+        // Optimistic UI: langsung tampilkan status "proses" di frame yang sama saat tombol diklik
+        const liveResults = { ...prev };
+        ['driveBackup', 'sheets', 'gmail', 'calendar'].forEach((k) => {
+            if (shouldRun(k) && cfg[k]) {
+                liveResults[k] = { status: 'proses', note: 'Sedang menyinkronkan...' };
+            }
+        });
+        let workingJob = { ...job, results: liveResults };
+        upsertJob(workingJob);
+        notifyCardRefresh();
 
-    const results = { ...prev };
-    settled.forEach((out, idx) => {
-        const key = tasks[idx][0];
-        if (out.status === 'fulfilled') {
-            results[key] = out.value;
-        } else {
-            results[key] = { status: 'gagal', note: out.reason?.message || 'Gagal sinkronisasi' };
-        }
-    });
+        // Muat modul Google Workspace sekali saja secara terpusat sebelum semua task paralel berjalan
+        await withTimeout(ensureWorkspaceLoaded(), 12000, 'Memuat modul Google Workspace').catch(() => {});
 
-    const updated = {
-        ...job,
-        lastAttemptAt: Date.now(),
-        results
-    };
-    upsertJob(updated);
-    if (typeof window.renderShiftSyncControlCard === 'function') {
-        window.renderShiftSyncControlCard();
+        const tasks = [
+            ['driveBackup', 'Google Drive', () => syncToDrive(job, cfg), 35000],
+            ['sheets', 'Google Sheets', () => syncToSheets(job, cfg), 20000],
+            ['gmail', 'Gmail', () => syncToGmail(job, cfg), 20000],
+            ['calendar', 'Google Calendar', () => syncToCalendar(job, cfg), 20000]
+        ];
+
+        // Progressive updates: perbarui pill status tiap layanan begitu selesai tanpa menunggu layanan paling lambat
+        const finalResults = { ...prev };
+        await Promise.allSettled(
+            tasks.map(async ([key, label, fn, limitMs]) => {
+                if (!shouldRun(key)) {
+                    finalResults[key] = prev[key];
+                    return;
+                }
+                try {
+                    finalResults[key] = await withTimeout(fn(), limitMs, label);
+                } catch (err) {
+                    finalResults[key] = { status: 'gagal', note: err?.message || `Gagal sinkron ${label}` };
+                }
+                workingJob = {
+                    ...workingJob,
+                    lastAttemptAt: Date.now(),
+                    results: { ...workingJob.results, [key]: finalResults[key] }
+                };
+                upsertJob(workingJob);
+                notifyCardRefresh();
+            })
+        );
+
+        const updated = { ...job, lastAttemptAt: Date.now(), results: finalResults };
+        upsertJob(updated);
+        notifyCardRefresh();
+        return updated;
+    } finally {
+        _inFlightKeys.delete(job.syncKey);
     }
-    return updated;
 }
 
 export function runAfterShiftClose(shiftPayload, dailyData = null) {
     const cfg = getConfig();
     if (!cfg.enabled) return null;
     const syncKey = String(shiftPayload?.id || `shift_${Date.now()}`);
-    const rawCritical = Array.isArray(dailyData?.stok?.criticalItems)
-        ? dailyData.stok.criticalItems
-        : (Array.isArray(dailyData?.gudang?.kritisList) ? dailyData.gudang.kritisList : []);
-    const lowStockItems = rawCritical.map(i => (
-        typeof i === 'object' && i !== null
-            ? `${i.name || i.nama || 'Bahan'} (sisa ${i.qty ?? i.stok ?? 0} ${i.unit || ''})`.trim()
-            : String(i)
-    ));
+    const { lowStockItems, dailySummary } = extractDailySummary(dailyData);
     const job = {
         syncKey,
         branchId: String(window.ACTIVE_BRANCH_ID || 'pusat'),
@@ -380,30 +854,37 @@ export function runAfterShiftClose(shiftPayload, dailyData = null) {
             timestamp: shiftPayload.timestamp || Date.now()
         },
         lowStockItems,
+        dailySummary,
         results: {}
     };
     upsertJob(job);
+    notifyCardRefresh();
 
-    // Jalankan di latar belakang tanpa memblokir proses cetak struk tutup shift
-    return runJob(job, false).then((doneJob) => {
-        const vals = Object.values(doneJob.results || {});
-        const okCount = vals.filter(v => v.status === 'berhasil').length;
-        const waitCount = vals.filter(v => v.status === 'menunggu').length;
-        const failCount = vals.filter(v => v.status === 'gagal').length;
-        if (typeof window.tampilkanNotifikasi === 'function') {
-            if (failCount > 0) {
-                window.tampilkanNotifikasi(`Otomasi tutup shift: ${okCount} berhasil, ${failCount} gagal (bisa diulang di menu Database & Backup).`, 'warning', 4500);
-            } else if (waitCount > 0) {
-                window.tampilkanNotifikasi(`Otomasi tutup shift: ${okCount} berhasil, ${waitCount} menunggu login Google.`, 'info', 4200);
-            } else if (okCount > 0) {
-                window.tampilkanNotifikasi(`Otomasi tutup shift selesai: ${okCount} layanan Google Workspace tersinkron.`, 'success', 4000);
-            }
-        }
-        return doneJob;
-    }).catch(() => job);
+    // Jadwalkan di task berikutnya agar render struk tutup shift selesai instan (0ms blocking)
+    return new Promise((resolve) => {
+        setTimeout(() => {
+            runJob(job, false).then((doneJob) => {
+                const vals = Object.values(doneJob.results || {});
+                const okCount = vals.filter(v => v.status === 'berhasil').length;
+                const waitCount = vals.filter(v => v.status === 'menunggu').length;
+                const failCount = vals.filter(v => v.status === 'gagal').length;
+                if (typeof window.tampilkanNotifikasi === 'function') {
+                    if (failCount > 0) {
+                        window.tampilkanNotifikasi(`Otomasi tutup shift: ${okCount} berhasil, ${failCount} gagal (bisa diulang di menu Database & Backup).`, 'warning', 4500);
+                    } else if (waitCount > 0) {
+                        window.tampilkanNotifikasi(`Otomasi tutup shift: ${okCount} berhasil, ${waitCount} menunggu login Google.`, 'info', 4200);
+                    } else if (okCount > 0) {
+                        window.tampilkanNotifikasi(`Otomasi tutup shift selesai: ${okCount} layanan Google Workspace tersinkron.`, 'success', 4000);
+                    }
+                }
+                resolve(doneJob);
+            }).catch(() => resolve(job));
+        }, 0);
+    });
 }
 
 export async function retryShiftSync(syncKey) {
+    if (_inFlightKeys.has(syncKey)) return null;
     const job = getQueue().find(j => j.syncKey === syncKey);
     if (!job) return null;
     if (!window.googleDriveAuth?.getAccessToken?.()) {
@@ -423,38 +904,127 @@ export async function retryShiftSync(syncKey) {
     return updated;
 }
 
+export async function formatTablesNow() {
+    if (_formatBusy) return false;
+    if (!window.googleDriveAuth?.getAccessToken?.()) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Masuk ke akun Google terlebih dahulu untuk merapikan format tabel Sheets.', 'warning');
+        }
+        return false;
+    }
+    const cfg = getConfig();
+    if (!cfg.spreadsheetId) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Belum ada spreadsheet rekap. Klik Sinkron Sekarang terlebih dahulu.', 'info');
+        }
+        return false;
+    }
+    _formatBusy = true;
+    notifyCardRefresh();
+    try {
+        await ensureWorkspaceLoaded();
+        await ensureRequiredTabs(cfg.spreadsheetId, { forceFormat: true });
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Format tabel TutupShift & LaporanHarian berhasil dirapikan!', 'success');
+        }
+        return true;
+    } catch (err) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi(err?.message || 'Gagal merapikan format tabel Google Sheets.', 'error');
+        }
+        return false;
+    } finally {
+        _formatBusy = false;
+        notifyCardRefresh();
+    }
+}
+
+export async function syncLatestNow() {
+    if (!window.googleDriveAuth?.getAccessToken?.()) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Masuk ke akun Google terlebih dahulu untuk menyinkronkan Laporan Harian ke Sheets.', 'warning');
+        }
+        return null;
+    }
+    const cfg = getConfig();
+    if (!cfg.sheets) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Aktifkan opsi Rekap Sheets terlebih dahulu lalu Simpan Pengaturan.', 'warning');
+        }
+        return null;
+    }
+    const latestJob = getQueue()[0];
+    if (latestJob) {
+        return retryShiftSync(latestJob.syncKey);
+    }
+    const dailyData = typeof window.kumpulkanDataLaporanHarian === 'function'
+        ? window.kumpulkanDataLaporanHarian()
+        : null;
+    const today = new Date().toISOString().slice(0, 10);
+    const kasir = (window.CURRENT_USER && (window.CURRENT_USER.nama || window.CURRENT_USER.name)) || 'Owner';
+    const dSales = dailyData?.penjualan || dailyData || {};
+    const snapshot = {
+        id: `manual_${today}_${Date.now()}`,
+        date: today,
+        kasir,
+        totalOmzet: Number(dSales.totalOmzet || 0),
+        cashSales: Number(dSales.cashSales || 0),
+        qrisSales: Number(dSales.qrisSales || 0),
+        notaCount: Number(dSales.notaCount || 0),
+        kasMasuk: Number(dSales.kasMasuk || 0),
+        kasKeluar: Number(dSales.kasKeluar || 0),
+        expectedCash: Number(dSales.expectedCash || 0),
+        actualCash: Number(dSales.actualCash || 0),
+        selisih: 0,
+        catatan: 'Sinkronisasi manual laporan harian'
+    };
+    return runAfterShiftClose(snapshot, dailyData);
+}
+
 function statusPill(label, st) {
     const s = st?.status || 'menunggu';
     const cls = s === 'berhasil'
         ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
         : (s === 'gagal'
             ? 'bg-rose-100 text-rose-700 border-rose-200'
-            : (s === 'terlewati'
-                ? 'bg-slate-100 text-slate-400 border-slate-200'
-                : 'bg-amber-100 text-amber-800 border-amber-200'));
+            : (s === 'proses'
+                ? 'bg-blue-100 text-blue-700 border-blue-200'
+                : (s === 'terlewati'
+                    ? 'bg-slate-100 text-slate-400 border-slate-200'
+                    : 'bg-amber-100 text-amber-800 border-amber-200')));
+    const spin = s === 'proses' ? '<i class="fa-solid fa-circle-notch fa-spin mr-1 text-[8px]"></i>' : '';
     const title = escapeHtml(st?.note || s);
-    return `<span title="${title}" class="px-1.5 py-0.5 rounded border text-[9px] font-black ${cls}">${escapeHtml(label)}: ${escapeHtml(s)}</span>`;
+    return `<span title="${title}" class="px-1.5 py-0.5 rounded border text-[9px] font-black inline-flex items-center ${cls}">${spin}${escapeHtml(label)}: ${escapeHtml(s)}</span>`;
 }
 
 export function renderControlCard(containerId = 'db-shift-automation-card') {
     const el = document.getElementById(containerId);
     if (!el) return;
+    // Pre-warm modul Google Workspace di waktu idle agar klik tombol sync terasa instan
+    prewarm();
+
     const cfg = getConfig();
     const queue = getQueue().slice(0, 4);
     const hasCustomPin = Boolean(window.mainstaySecurity?.hasCustomOwnerPin?.());
     const auditCount = (window.mainstaySecurity?.getAuditLogs?.(20) || []).length;
+    const sheetHref = cfg.spreadsheetUrl ? safeUrl(cfg.spreadsheetUrl, '') : '';
+    const isFormatted = Boolean(cfg.spreadsheetId && cfg.formattedSpreadsheetId === cfg.spreadsheetId && Number(cfg.formattedTabsVersion || 0) >= SHEET_FORMAT_VERSION);
+    const anyBusy = _inFlightKeys.size > 0;
 
     const historyHtml = queue.length === 0
         ? `<p class="text-[10px] text-slate-400 italic py-2 text-center">Belum ada riwayat otomasi tutup shift.</p>`
         : queue.map(job => {
-            const hasRetry = Object.values(job.results || {}).some(r => r.status === 'gagal' || r.status === 'menunggu');
+            const isJobBusy = _inFlightKeys.has(job.syncKey);
+            const hasRetry = !isJobBusy && Object.values(job.results || {}).some(r => r.status === 'gagal' || r.status === 'menunggu');
             const safeKey = escapeHtml(job.syncKey).replace(/'/g, '');
             const tgl = job.payload?.date || new Date(job.createdAt).toLocaleDateString('id-ID');
             return `
                 <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
                     <div class="flex items-center justify-between gap-2">
                         <span class="text-[10px] font-black text-slate-800 truncate">${escapeHtml(tgl)} • ${escapeHtml(job.payload?.kasir || 'Kasir')} • ${formatRp(job.payload?.totalOmzet)}</span>
-                        ${hasRetry ? `<button type="button" onclick="window.mainstayShiftSync.retryShiftSync('${safeKey}')" class="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[9px] font-black cursor-pointer shrink-0">Ulangi</button>` : ''}
+                        ${isJobBusy
+                            ? `<span class="px-2 py-1 bg-blue-100 text-blue-700 rounded-lg text-[9px] font-black inline-flex items-center gap-1 shrink-0"><i class="fa-solid fa-circle-notch fa-spin"></i> Sinkron...</span>`
+                            : (hasRetry ? `<button type="button" onclick="window.mainstayShiftSync.retryShiftSync('${safeKey}')" class="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-lg text-[9px] font-black cursor-pointer shrink-0 touch-manipulation">Ulangi</button>` : '')}
                     </div>
                     <div class="flex flex-wrap gap-1">
                         ${statusPill('Drive', job.results?.driveBackup)}
@@ -474,36 +1044,50 @@ export function renderControlCard(containerId = 'db-shift-automation-card') {
                         <i class="fa-solid fa-bolt"></i>
                     </span>
                     <div class="min-w-0">
-                        <h4 class="text-xs font-black text-slate-900 uppercase tracking-wider">Otomasi Tutup Shift &amp; Keamanan PIN</h4>
-                        <p class="text-[10px] font-medium text-slate-500">Sinkronisasi paralel anti-duplikat saat kasir menyimpan laporan tutup shift.</p>
+                        <h4 class="text-xs font-black text-slate-900 uppercase tracking-wider">Otomasi Tutup Shift &amp; Laporan Harian Sheets</h4>
+                        <p class="text-[10px] font-medium text-slate-500">Sinkronisasi instan &amp; paralel (tab <strong>TutupShift</strong> &amp; <strong>LaporanHarian</strong>) dengan format tabel rapi.</p>
                     </div>
                 </div>
-                <label class="inline-flex items-center gap-1.5 text-[10px] font-black text-slate-700 cursor-pointer">
+                <label class="inline-flex items-center gap-1.5 text-[10px] font-black text-slate-700 cursor-pointer touch-manipulation">
                     <input type="checkbox" id="ssc-enabled" ${cfg.enabled ? 'checked' : ''} class="w-4 h-4 rounded accent-amber-500">
                     Aktif
                 </label>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] font-bold text-slate-700">
-                <label class="flex items-center gap-1.5 p-2 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer">
+                <label class="flex items-center gap-1.5 p-2 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer touch-manipulation">
                     <input type="checkbox" id="ssc-drive" ${cfg.driveBackup ? 'checked' : ''} class="accent-blue-600"> Drive GZIP
                 </label>
-                <label class="flex items-center gap-1.5 p-2 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer">
+                <label class="flex items-center gap-1.5 p-2 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer touch-manipulation">
                     <input type="checkbox" id="ssc-sheets" ${cfg.sheets ? 'checked' : ''} class="accent-emerald-600"> Rekap Sheets
                 </label>
-                <label class="flex items-center gap-1.5 p-2 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer">
+                <label class="flex items-center gap-1.5 p-2 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer touch-manipulation">
                     <input type="checkbox" id="ssc-gmail" ${cfg.gmail ? 'checked' : ''} class="accent-indigo-600"> Email Gmail
                 </label>
-                <label class="flex items-center gap-1.5 p-2 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer">
+                <label class="flex items-center gap-1.5 p-2 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer touch-manipulation">
                     <input type="checkbox" id="ssc-calendar" ${cfg.calendar ? 'checked' : ''} class="accent-cyan-600"> Calendar Log
                 </label>
             </div>
 
             <div class="flex flex-col sm:flex-row gap-2">
                 <input type="email" id="ssc-owner-email" value="${escapeHtml(cfg.ownerEmail || '')}" placeholder="Email tujuan laporan tutup shift (contoh: owner@toko.com)" class="flex-1 min-h-[38px] px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-amber-500">
-                <button type="button" onclick="window.saveShiftSyncConfigFromUI()" class="min-h-[38px] px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[11px] font-black transition cursor-pointer shrink-0">
+                <button type="button" onclick="window.saveShiftSyncConfigFromUI()" class="min-h-[38px] px-4 py-1.5 bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white rounded-xl text-[11px] font-black transition cursor-pointer shrink-0 touch-manipulation">
                     Simpan Pengaturan
                 </button>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl">
+                <div class="text-[10px] font-bold text-emerald-900 flex items-center gap-1.5 min-w-0">
+                    <i class="fa-solid fa-table text-emerald-600 shrink-0"></i>
+                    <span class="truncate">${sheetHref ? (isFormatted ? 'Tabel rapi terhubung (Rp, Filter, Warna Status).' : 'Spreadsheet terhubung — siap dirapikan.') : 'Spreadsheet tabel rapi dibuat otomatis saat sinkronisasi pertama.'}</span>
+                </div>
+                <div class="flex items-center flex-wrap gap-1.5 shrink-0">
+                    ${sheetHref ? `<a href="${sheetHref}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-lg text-[10px] font-black inline-flex items-center gap-1 touch-manipulation"><i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i> Buka Sheets</a>` : ''}
+                    ${sheetHref ? `<button type="button" ${_formatBusy ? 'disabled' : ''} onclick="window.mainstayShiftSync.formatTablesNow()" class="px-2.5 py-1.5 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 border border-slate-300 rounded-lg text-[10px] font-black cursor-pointer inline-flex items-center gap-1 touch-manipulation"><i class="fa-solid ${_formatBusy ? 'fa-circle-notch fa-spin text-amber-600' : 'fa-wand-magic-sparkles text-amber-500'} text-[9px]"></i> ${_formatBusy ? 'Merapikan...' : 'Rapikan Tabel'}</button>` : ''}
+                    <button type="button" ${anyBusy ? 'disabled' : ''} onclick="window.mainstayShiftSync.syncLatestNow()" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 active:scale-[0.98] text-white rounded-lg text-[10px] font-black cursor-pointer inline-flex items-center gap-1 touch-manipulation">
+                        <i class="fa-solid ${anyBusy ? 'fa-circle-notch fa-spin' : 'fa-rotate'} text-[9px]"></i> ${anyBusy ? 'Menyinkronkan...' : 'Sinkron Sekarang'}
+                    </button>
+                </div>
             </div>
 
             <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
@@ -512,10 +1096,10 @@ export function renderControlCard(containerId = 'db-shift-automation-card') {
                     Status PIN Owner: <strong class="${hasCustomPin ? 'text-emerald-700' : 'text-amber-700'}">${hasCustomPin ? 'PIN Kustom Ter-Hash Aktif' : 'PIN Bawaan Transisi'}</strong> • ${auditCount} log audit
                 </div>
                 <div class="flex items-center gap-1.5">
-                    <button type="button" onclick="window.bukaModalGantiPinOwner()" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-[10px] font-black cursor-pointer">
+                    <button type="button" onclick="window.bukaModalGantiPinOwner()" class="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-[10px] font-black cursor-pointer touch-manipulation">
                         Ganti PIN Owner
                     </button>
-                    <button type="button" onclick="window.bukaModalAuditLogOwner()" class="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[10px] font-black cursor-pointer">
+                    <button type="button" onclick="window.bukaModalAuditLogOwner()" class="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[10px] font-black cursor-pointer touch-manipulation">
                         Log Audit
                     </button>
                 </div>
@@ -533,7 +1117,11 @@ export const shiftSyncService = {
     getConfig,
     saveConfig,
     getQueue,
+    prewarm,
     runAfterShiftClose,
     retryShiftSync,
+    syncLatestNow,
+    formatTablesNow,
+    buildTabFormattingRequests,
     renderControlCard
 };

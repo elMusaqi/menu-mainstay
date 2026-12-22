@@ -74,6 +74,12 @@ export default defineConfig(({ command }) => {
           'assets/vendor-jspdf-*.js',
           'assets/vendor-qr-scanner-*.js',
           'assets/vendor-d3-*.js',
+          'assets/vendor-qrcode-*.js',
+          'assets/core-workspace-*.js',
+          'assets/core-qr-meja-*.js',
+          'assets/core-charts-*.js',
+          'assets/core-pdf-export-*.js',
+          'assets/core-analytics-*.js',
           'assets/html2canvas*.js',
           'assets/purify*.js',
           'assets/index.es-*.js',
@@ -90,12 +96,12 @@ export default defineConfig(({ command }) => {
         runtimeCaching: [
           {
             urlPattern: ({ url }) =>
-              /\/assets\/(vendor-jspdf|vendor-qr-scanner|vendor-d3|vendor-qrcode|html2canvas|purify|index\.es)-.*\.js$/i.test(url.pathname),
+              /\/assets\/(vendor-jspdf|vendor-qr-scanner|vendor-d3|vendor-qrcode|core-workspace|core-qr-meja|core-charts|core-pdf-export|core-analytics|html2canvas|purify|index\.es)-.*\.js$/i.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'mainstay-pos-lazy-chunks-cache',
               expiration: {
-                maxEntries: 20,
+                maxEntries: 30,
                 maxAgeSeconds: 60 * 60 * 24 * 30
               },
               cacheableResponse: {
@@ -200,6 +206,11 @@ export default defineConfig(({ command }) => {
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('src/core/googleWorkspaceSuite.js')) return 'core-workspace';
+          if (id.includes('src/core/laporanCharts.js')) return 'core-charts';
+          if (id.includes('src/core/laporanPdfExport.js')) return 'core-pdf-export';
+          if (id.includes('src/core/usageAnalytics.js')) return 'core-analytics';
+          if (id.includes('qrMejaGenerator.js')) return 'core-qr-meja';
           if (id.includes('node_modules')) {
             if (id.includes('jspdf')) return 'vendor-jspdf';
             if (id.includes('html5-qrcode')) return 'vendor-qr-scanner';

@@ -1143,17 +1143,31 @@
         body { font-family: 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; -webkit-tap-highlight-color: transparent; }
         .hide-scrollbar::-webkit-scrollbar { display: none; }
         .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-        .fade-in { animation: fadeIn 0.3s ease-in-out; }
-        .panel-slide-up { animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
+        .fade-in { animation: fadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both; }
+        .fade-out { animation: fadeOut 0.15s ease-in forwards; pointer-events: none; }
+        .scale-in { animation: scaleIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; transform-origin: center center; will-change: transform, opacity; }
+        .scale-out { animation: scaleOut 0.15s ease-in forwards; pointer-events: none; }
+        .panel-enter { animation: panelEnter 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; will-change: transform, opacity; }
+        .panel-slide-up { animation: slideUp 0.36s cubic-bezier(0.16, 1, 0.3, 1); }
         .tab-transition { animation: tabFadeSlide 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         .tab-transition-fade { animation: tabFadeSlide 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         .tab-transition-slide-next { animation: tabSlideNext 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         .tab-transition-slide-prev { animation: tabSlidePrev 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
+        @keyframes scaleIn { from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.94); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+        @keyframes scaleOut { from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } to { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.95); } }
+        @keyframes panelEnter { from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
         @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
         @keyframes tabFadeSlide { 0% { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.99); } 100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
         @keyframes tabSlideNext { 0% { opacity: 0; transform: translate3d(28px, 0, 0) scale(0.985); } 100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
         @keyframes tabSlidePrev { 0% { opacity: 0; transform: translate3d(-28px, 0, 0) scale(0.985); } 100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+        @media (prefers-reduced-motion: reduce) {
+            .fade-in, .fade-out, .scale-in, .scale-out, .panel-enter, .panel-slide-up, .tab-transition, .tab-transition-fade, .tab-transition-slide-next, .tab-transition-slide-prev {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
         @keyframes orderCardScaleIn {
             0% { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.96); }
             100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
@@ -2482,7 +2496,7 @@
             <!-- Hasil Foto / Biometric Avatar -->
             <div id="preview-foto-wrap" class="w-32 h-32 rounded-full overflow-hidden border-4 border-slate-100 shadow-md mb-3 relative bg-slate-100 flex items-center justify-center">
                 <!-- transform scale-x-[-1] agar hasil foto tidak terbalik (tetap seperti cermin) -->
-                <img id="preview-foto" src="" class="w-full h-full object-cover transform scale-x-[-1]" alt="Foto Absen">
+                <img decoding="async" loading="lazy" id="preview-foto" src="" class="w-full h-full object-cover transform scale-x-[-1]" alt="Foto Absen">
                 <div id="preview-pin-icon-wrap" class="hidden flex-col items-center justify-center p-2">
                     <div class="w-16 h-16 shrink-0 rounded-2xl bg-purple-100 text-purple-600 flex items-center justify-center text-3xl shadow-sm mb-1">
                         <i class="fa-solid fa-key"></i>
@@ -3099,7 +3113,7 @@
                 
                 <!-- Gambar Menu -->
                 <div class="w-full h-48 sm:h-56 bg-slate-100 relative shrink-0">
-                    <img id="detail-img" src="" class="w-full h-full object-cover">
+                    <img decoding="async" loading="lazy" id="detail-img" src="" class="w-full h-full object-cover">
                     <div class="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent"></div>
                 </div>
                 
@@ -3638,7 +3652,7 @@
                     <!-- KIRI: Profil Kasir -->
                     <div class="flex items-center gap-3 min-w-0">
                         <div id="kasir-active-avatar-wrap" class="w-11 h-11 bg-gray-800 rounded-full flex items-center justify-center border-2 border-amber-400 overflow-hidden shadow-md shrink-0 relative">
-                            <img id="kasir-active-avatar-img" src="logo-192.png" alt="Foto Kasir" class="w-full h-full object-cover hidden">
+                            <img decoding="async" loading="lazy" id="kasir-active-avatar-img" src="logo-192.png" alt="Foto Kasir" class="w-full h-full object-cover hidden">
                             <i id="kasir-active-avatar-icon" class="fa-solid fa-user-tie text-gray-400 text-lg"></i>
                         </div>
                         <div class="min-w-0 flex-1">
@@ -4139,7 +4153,7 @@
                                 <!-- Staff Info Card -->
                                 <div id="info-staff-terpilih-pin" class="hidden mb-3 p-2.5 bg-purple-50/80 border border-purple-200 rounded-xl items-center gap-2.5">
                                     <div class="w-10 h-10 rounded-full bg-purple-200 text-purple-700 flex items-center justify-center overflow-hidden shrink-0 font-black text-xs">
-                                        <img id="img-staff-terpilih-pin" src="" class="w-full h-full object-cover hidden">
+                                        <img decoding="async" loading="lazy" id="img-staff-terpilih-pin" src="" class="w-full h-full object-cover hidden">
                                         <span id="initial-staff-terpilih-pin">ST</span>
                                     </div>
                                     <div class="flex-1 min-w-0">
@@ -4603,7 +4617,7 @@
     
     <!-- LOGO STRUK -->
     <div class="flex justify-center mb-2">
-        <img id="struk-logo-img" src="logo-192.png" alt="Logo Mainstay" class="h-12 w-auto grayscale">
+        <img decoding="async" id="struk-logo-img" src="logo-192.png" alt="Logo Mainstay" class="h-12 w-auto grayscale">
     </div>
     
     <!-- Teks Judul Asli -->
@@ -4832,7 +4846,7 @@
                 
                 <!-- LOGO STRUK -->
                 <div class="flex justify-center mb-2">
-                    <img id="struk-shift-logo" src="logo-192.png" alt="Logo Mainstay" class="h-12 w-auto grayscale">
+                    <img decoding="async" id="struk-shift-logo" src="logo-192.png" alt="Logo Mainstay" class="h-12 w-auto grayscale">
                 </div>
                 
                 <!-- Nama Toko & Tagline -->
@@ -5144,7 +5158,7 @@
                 
                 <!-- LOGO STRUK -->
                 <div class="flex justify-center mb-2">
-                    <img id="struk-stok-logo" src="logo-192.png" alt="Logo Mainstay" class="h-12 w-auto grayscale">
+                    <img decoding="async" id="struk-stok-logo" src="logo-192.png" alt="Logo Mainstay" class="h-12 w-auto grayscale">
                 </div>
                 
                 <!-- Nama Toko & Tagline -->
@@ -5667,7 +5681,7 @@
                         <div id="pos-qris-container" class="hidden text-center p-3 bg-blue-50/50 rounded-xl border border-blue-100 mb-3">
                             <p class="text-[11px] font-bold text-slate-800 mb-2">Silakan Scan QRIS di Bawah Ini:</p>
                             <div class="relative inline-block group cursor-pointer" onclick="bukaQrisFull()">
-                                <img src="qris-mainstay.png" alt="QRIS Mainstay" onerror="this.onerror=null; this.src='logo-192.png'" class="w-40 h-40 md:w-48 md:h-48 lg:w-52 lg:h-52 object-contain mx-auto rounded-lg shadow-sm bg-white p-1.5 border border-slate-200 transition group-hover:scale-105">
+                                <img decoding="async" loading="lazy" src="qris-mainstay.png" alt="QRIS Mainstay" onerror="this.onerror=null; this.src='logo-192.png'" class="w-40 h-40 md:w-48 md:h-48 lg:w-52 lg:h-52 object-contain mx-auto rounded-lg shadow-sm bg-white p-1.5 border border-slate-200 transition group-hover:scale-105">
                                 <span class="absolute bottom-2 left-1/2 -translate-x-1/2 bg-slate-900/80 text-white text-[9px] px-2 py-0.5 rounded-full font-bold shadow whitespace-nowrap">🔍 Perbesar</span>
                             </div>
                             <button type="button" onclick="bukaQrisFull()" class="mt-2 min-h-[34px] text-[11px] font-bold text-blue-600 hover:underline inline-flex items-center justify-center mx-auto cursor-pointer px-3">Tampilkan QRIS Full Layar</button>
@@ -5686,7 +5700,7 @@
                                     </button>
                                 </div>
                                 <div class="w-full flex-1 min-h-0 flex items-center justify-center rounded-xl md:rounded-2xl border border-slate-200 bg-white p-2 sm:p-4 md:p-6 mb-4 overflow-hidden shadow-inner">
-                                    <img id="modal-qris-full-img" src="qris-mainstay.png" alt="QRIS Full" class="w-[min(82vw,340px)] sm:w-[min(80vw,420px)] md:w-[min(74vw,560px)] lg:w-[min(70vw,660px)] xl:w-[min(64vw,740px)] max-h-[64dvh] md:max-h-[70dvh] lg:max-h-[74dvh] h-auto object-contain mx-auto">
+                                    <img decoding="async" loading="lazy" id="modal-qris-full-img" src="qris-mainstay.png" alt="QRIS Full" class="w-[min(82vw,340px)] sm:w-[min(80vw,420px)] md:w-[min(74vw,560px)] lg:w-[min(70vw,660px)] xl:w-[min(64vw,740px)] max-h-[64dvh] md:max-h-[70dvh] lg:max-h-[74dvh] h-auto object-contain mx-auto">
                                 </div>
                                 <button type="button" onclick="tutupQrisFull()" class="w-full max-w-md min-h-[44px] bg-slate-900 hover:bg-slate-800 text-white py-2.5 md:py-3 rounded-xl text-xs md:text-sm font-bold transition shrink-0 cursor-pointer">Tutup</button>
                             </div>
@@ -6226,13 +6240,13 @@
             <!-- Tiket Kupon Fisik / Preview Digital -->
             <div id="printable-voucher-card" class="p-5 bg-gradient-to-b from-indigo-50/60 via-white to-amber-50/40 flex flex-col items-center text-center space-y-3">
                 <div class="flex items-center gap-2">
-                    <img src="logo-192.png" class="w-7 h-7 shrink-0 rounded-lg object-contain" alt="Logo">
+                    <img decoding="async" loading="lazy" src="logo-192.png" class="w-7 h-7 shrink-0 rounded-lg object-contain" alt="Logo">
                     <span class="text-xs font-black tracking-wider text-slate-800 uppercase">Mainstay Drink</span>
                 </div>
 
                 <!-- Gambar QR Code -->
                 <div class="p-3 bg-white rounded-2xl border-2 border-indigo-100 shadow-md">
-                    <img id="modal-qr-img" src="" alt="QR Voucher" class="w-44 h-44 object-contain">
+                    <img decoding="async" loading="lazy" id="modal-qr-img" src="" alt="QR Voucher" class="w-44 h-44 object-contain">
                 </div>
 
                 <!-- Info Kode Voucher & Diskon -->
@@ -6497,7 +6511,7 @@
                         
                         <!-- Preview Screenshot Thumbnail -->
                         <div id="izin-bukti-preview-wrap" class="hidden relative rounded-xl overflow-hidden border border-slate-200 max-h-36 bg-black flex items-center justify-center">
-                            <img id="izin-bukti-preview-img" src="" class="max-h-36 w-auto object-contain">
+                            <img decoding="async" loading="lazy" id="izin-bukti-preview-img" src="" class="max-h-36 w-auto object-contain">
                             <button type="button" onclick="window.hapusBuktiIzin()" class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-rose-600 text-white text-xs flex items-center justify-center font-black shadow">
                                 <i class="fa-solid fa-xmark"></i>
                             </button>
@@ -6568,7 +6582,7 @@
                 </div>
                 <div id="det-izin-bukti-wrap" class="space-y-1">
                     <p class="text-[10px] font-black uppercase text-slate-500">Bukti Screenshot Chat WA:</p>
-                    <img id="det-izin-bukti-img" src="" class="w-full rounded-xl border border-slate-200 max-h-60 object-contain bg-slate-900">
+                    <img decoding="async" loading="lazy" id="det-izin-bukti-img" src="" class="w-full rounded-xl border border-slate-200 max-h-60 object-contain bg-slate-900">
                 </div>
             </div>
         </div>
@@ -6937,26 +6951,26 @@
             <div class="p-3 sm:p-4 overflow-y-auto flex-1 min-h-0 flex flex-col items-center text-center">
                 <div id="qr-display-card-preview" class="relative w-full max-w-[290px] mx-auto bg-slate-900 border border-slate-200 rounded-2xl p-3.5 sm:p-4 flex flex-col items-center text-center shadow-lg overflow-hidden transition-colors shrink-0">
                     <!-- Background Layer Gambar Menu Full Bleed -->
-                    <img id="qr-preview-bg-img" src="" alt="" class="hidden absolute inset-0 w-full h-full object-cover scale-105 pointer-events-none select-none">
+                    <img decoding="async" loading="lazy" id="qr-preview-bg-img" src="" alt="" class="hidden absolute inset-0 w-full h-full object-cover scale-105 pointer-events-none select-none">
                     <div id="qr-preview-bg-scrim" class="hidden absolute inset-0 pointer-events-none"></div>
 
                     <!-- Symmetrical Centered Foreground Content -->
                     <div class="relative z-10 w-full flex flex-col items-center text-center">
                         <!-- Top Brand Row (Centered) -->
                         <div class="inline-flex items-center justify-center gap-2 mb-2 bg-white/95 backdrop-blur-xs px-3 py-1 rounded-full shadow-sm">
-                            <img id="qr-preview-logo" src="logo-192.png" class="w-4 h-4 shrink-0 object-contain rounded-md">
+                            <img decoding="async" loading="lazy" id="qr-preview-logo" src="logo-192.png" class="w-4 h-4 shrink-0 object-contain rounded-md">
                             <span id="qr-preview-store" class="text-[10px] font-black text-slate-900 uppercase tracking-widest">MAINSTAY DRINK</span>
                         </div>
 
                         <!-- Centered Menu Photo Medallion + Category + Title + Price -->
-                        <img id="qr-preview-menu-thumb" src="" alt="" class="hidden w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover border-2 border-white shadow-md mb-1.5 mx-auto">
+                        <img decoding="async" loading="lazy" id="qr-preview-menu-thumb" src="" alt="" class="hidden w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover border-2 border-white shadow-md mb-1.5 mx-auto">
                         <p id="qr-preview-category-badge" class="text-[9px] font-black uppercase tracking-widest text-amber-300 mb-0.5">Kategori Menu</p>
                         <h4 id="qr-preview-menu-name" class="text-sm sm:text-base font-black text-white leading-snug tracking-tight px-2 text-balance">Nama Produk</h4>
                         <p id="qr-preview-menu-price" class="inline-flex items-center justify-center text-xs font-black text-emerald-800 bg-white px-3 py-0.5 rounded-full mt-1 mb-2.5 shadow-sm tabular-nums">Rp 0</p>
 
                         <!-- Centered QR Code Container (Padding tenang agar mudah discan dan tidak terpotong) -->
                         <div id="qr-preview-qr-wrap" class="bg-white p-2.5 sm:p-3 rounded-2xl shadow-lg border-2 border-white/90 mb-2 mx-auto flex items-center justify-center transition-colors">
-                            <img id="qr-preview-image" src="" alt="QR Code Produk" class="w-36 h-36 sm:w-44 sm:h-44 object-contain">
+                            <img decoding="async" loading="lazy" id="qr-preview-image" src="" alt="QR Code Produk" class="w-36 h-36 sm:w-44 sm:h-44 object-contain">
                         </div>
 
                         <!-- Centered Scan Instruction -->
@@ -7169,7 +7183,7 @@
                     </div>
                     <div class="flex items-center gap-3 min-w-0">
                         <div class="w-14 h-14 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
-                            <img id="fcab-logo-preview" src="logo-192.png" alt="Logo Resto" class="w-full h-full object-cover" onerror="this.src='logo-192.png'">
+                            <img decoding="async" loading="lazy" id="fcab-logo-preview" src="logo-192.png" alt="Logo Resto" class="w-full h-full object-cover" onerror="this.src='logo-192.png'">
                         </div>
                         <div class="flex-1 min-w-0 space-y-1.5">
                             <div class="flex items-center gap-1.5 min-w-0">
@@ -7269,7 +7283,7 @@
                 <div class="w-32 h-32 rounded-full bg-amber-950/10 absolute -left-10 bottom-6 pointer-events-none"></div>
 
                 <div class="relative z-10 flex items-center gap-2">
-                    <img id="fs-member-logo" src="logo-192.png" alt="Logo" class="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-white p-1 object-contain shadow-sm shrink-0">
+                    <img decoding="async" loading="lazy" id="fs-member-logo" src="logo-192.png" alt="Logo" class="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-white p-1 object-contain shadow-sm shrink-0">
                 </div>
 
                 <div class="relative z-10">
@@ -7305,7 +7319,7 @@
                 </div>
 
                 <div class="relative z-10 shrink-0 bg-white rounded-2xl p-1 sm:p-1.5 shadow-lg border-2 border-amber-300 flex flex-col items-center justify-center text-center max-w-[42%]">
-                    <img id="fs-member-qr-img" src="" alt="QR Kartu Member" class="w-28 h-28 sm:w-36 sm:h-36 max-w-full aspect-square object-contain bg-white rounded-lg">
+                    <img decoding="async" loading="lazy" id="fs-member-qr-img" src="" alt="QR Kartu Member" class="w-28 h-28 sm:w-36 sm:h-36 max-w-full aspect-square object-contain bg-white rounded-lg">
                     <p class="text-[7.5px] sm:text-[8.5px] font-black text-slate-800 uppercase tracking-wider mt-1 leading-none">Scan QR Kasir</p>
                 </div>
             </div>
@@ -7325,7 +7339,7 @@
         <div class="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border border-slate-200 flex flex-col animate-scale-up">
             <div class="bg-gradient-to-r from-slate-900 to-amber-900 text-white p-4 flex items-center justify-between gap-2 shrink-0">
                 <div class="flex items-center gap-2.5 min-w-0">
-                    <img src="./logo-192.png" alt="Mainstay POS" class="w-9 h-9 rounded-xl bg-white p-0.5 object-contain shrink-0">
+                    <img decoding="async" loading="lazy" src="./logo-192.png" alt="Mainstay POS" class="w-9 h-9 rounded-xl bg-white p-0.5 object-contain shrink-0">
                     <div class="min-w-0">
                         <h3 class="text-sm font-black leading-tight truncate">Pasang Mainstay POS</h3>
                         <p class="text-[10px] text-amber-300 font-bold truncate">Akses Cepat &amp; Mode Offline Penuh</p>

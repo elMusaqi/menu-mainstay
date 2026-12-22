@@ -4,12 +4,141 @@
 import { dialogService } from './src/core/dialogService.js';
 import { securityService } from './src/core/securityService.js';
 import { shiftSyncService } from './src/core/shiftSyncService.js';
+import { backupIntegrity } from './src/core/backupIntegrity.js';
+import { posTransition } from './src/core/posTransition.js';
 
 window.mainstayDialog = dialogService;
 window.mainstaySecurity = securityService;
 window.mainstayShiftSync = shiftSyncService;
+window.mainstayBackupIntegrity = backupIntegrity;
+window.mainstayPosTransition = posTransition;
 window.renderShiftSyncControlCard = () => shiftSyncService.renderControlCard('db-shift-automation-card');
 dialogService.installAlertBridge();
+
+// Lazy-loaders agar beban awal pada perangkat mobile kecil tetap ringan & instan
+let _workspaceSuitePromise = null;
+window.ensureGoogleWorkspaceSuite = () => {
+    if (window.mainstaySheets && window.mainstayGmail && window.mainstayCalendar) {
+        return Promise.resolve(true);
+    }
+    if (!_workspaceSuitePromise) {
+        _workspaceSuitePromise = import('./src/core/googleWorkspaceSuite.js')
+            .then(() => true)
+            .catch((err) => {
+                _workspaceSuitePromise = null;
+                console.warn('Gagal memuat modul Google Workspace:', err);
+                throw err;
+            });
+    }
+    return _workspaceSuitePromise;
+};
+window.exportLaporanToSheetsLazy = async () => {
+    try {
+        await window.ensureGoogleWorkspaceSuite();
+        return await window.mainstaySheets?.exportCurrentLaporanToSheets?.();
+    } catch (err) {
+        dialogService.toast(err?.message || 'Gagal memuat layanan Google Sheets.', 'error');
+    }
+};
+
+let _qrCodeLibPromise = null;
+window.ensureQrCode = () => {
+    if (window.QRCode && typeof window.QRCode.toDataURL === 'function') {
+        return Promise.resolve(window.QRCode);
+    }
+    if (!_qrCodeLibPromise) {
+        _qrCodeLibPromise = import('qrcode')
+            .then((mod) => {
+                const lib = mod?.default || mod;
+                window.QRCode = lib;
+                return lib;
+            })
+            .catch((err) => {
+                _qrCodeLibPromise = null;
+                console.warn('Gagal memuat modul QRCode:', err);
+                return null;
+            });
+    }
+    return _qrCodeLibPromise;
+};
+
+let _qrMejaModulePromise = null;
+window.ensureQrMejaModule = () => {
+    if (typeof window.renderPanelQrMeja === 'function' && window.qrMejaState) {
+        return Promise.resolve(true);
+    }
+    if (!_qrMejaModulePromise) {
+        _qrMejaModulePromise = import('./qrMejaGenerator.js')
+            .then(() => true)
+            .catch((err) => {
+                _qrMejaModulePromise = null;
+                console.warn('Gagal memuat modul QR Meja:', err);
+                throw err;
+            });
+    }
+    return _qrMejaModulePromise;
+};
+
+let _laporanChartsPromise = null;
+window.ensureLaporanChartsModule = () => {
+    if (typeof window.computePast7DaysRevenue === 'function' && typeof window.renderSalesTrendChart === 'function') {
+        return Promise.resolve(true);
+    }
+    if (!_laporanChartsPromise) {
+        _laporanChartsPromise = import('./src/core/laporanCharts.js')
+            .then(() => true)
+            .catch((err) => {
+                _laporanChartsPromise = null;
+                console.warn('Gagal memuat modul grafik laporan:', err);
+                throw err;
+            });
+    }
+    return _laporanChartsPromise;
+};
+
+let _laporanPdfPromise = null;
+window.ensureLaporanPdfModule = () => {
+    if (window._laporanPdfModuleReady) return Promise.resolve(true);
+    if (!_laporanPdfPromise) {
+        _laporanPdfPromise = import('./src/core/laporanPdfExport.js')
+            .then(() => {
+                window._laporanPdfModuleReady = true;
+                return true;
+            })
+            .catch((err) => {
+                _laporanPdfPromise = null;
+                console.warn('Gagal memuat modul ekspor PDF:', err);
+                throw err;
+            });
+    }
+    return _laporanPdfPromise;
+};
+
+window.getGlobalOrdersMap = () => (typeof globalOrders === 'object' && globalOrders ? globalOrders : {});
+window._mainstayRtdb = {
+    getDb: () => (typeof db !== 'undefined' ? db : null),
+    ref: (...args) => ref(...args),
+    get: (...args) => get(...args),
+    update: (...args) => update(...args)
+};
+
+let _usageAnalyticsPromise = null;
+window.ensureUsageAnalyticsModule = () => {
+    if (window._usageAnalyticsModuleReady) return Promise.resolve(true);
+    if (!_usageAnalyticsPromise) {
+        _usageAnalyticsPromise = import('./src/core/usageAnalytics.js')
+            .then(() => {
+                window._usageAnalyticsModuleReady = true;
+                return true;
+            })
+            .catch((err) => {
+                _usageAnalyticsPromise = null;
+                console.warn('Gagal memuat modul analitik aplikasi:', err);
+                throw err;
+            });
+    }
+    return _usageAnalyticsPromise;
+};
 
 window.saveShiftSyncConfigFromUI = () => {
     const enabled = Boolean(document.getElementById('ssc-enabled')?.checked);
@@ -59,7 +188,7 @@ window.bukaModalAuditLogOwner = () => {
     if (existing) existing.remove();
     const modal = document.createElement('div');
     modal.id = 'mainstay-audit-log-modal';
-    modal.className = 'fixed inset-0 z-[9990] bg-slate-950/65 flex items-end sm:items-center justify-center p-3 sm:p-4';
+    modal.className = 'fixed inset-0 z-[9990] bg-slate-950/70 flex items-end sm:items-center justify-center p-3 sm:p-4 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]';
     const rows = logs.length === 0
         ? `<p class="text-xs text-slate-400 text-center py-6 italic">Belum ada catatan audit keamanan.</p>`
         : logs.map(item => {
@@ -79,17 +208,28 @@ window.bukaModalAuditLogOwner = () => {
             `;
         }).join('');
     modal.innerHTML = `
-        <div class="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[82vh]">
+        <div data-modal-card class="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[82vh] transform opacity-0 scale-[0.94] translate-y-3 sm:scale-[0.96] sm:translate-y-0 transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] mb-[env(safe-area-inset-bottom)]">
             <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
                 <h3 class="text-sm font-black">Log Audit Keamanan</h3>
-                <button type="button" data-close class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+                <button type="button" data-close class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer touch-manipulation" aria-label="Tutup"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <div class="p-3 space-y-2 overflow-y-auto">${rows}</div>
         </div>
     `;
-    modal.addEventListener('click', (ev) => { if (ev.target === modal) modal.remove(); });
-    modal.querySelector('[data-close]')?.addEventListener('click', () => modal.remove());
     document.body.appendChild(modal);
+    const cardEl = modal.querySelector('[data-modal-card]');
+    dialogService.animateIn(modal, cardEl);
+    let closing = false;
+    const closeSelf = () => {
+        if (closing) return;
+        closing = true;
+        document.removeEventListener('keydown', onKey);
+        dialogService.animateOut(modal, cardEl);
+    };
+    const onKey = (ev) => { if (ev.key === 'Escape') closeSelf(); };
+    document.addEventListener('keydown', onKey);
+    modal.addEventListener('click', (ev) => { if (ev.target === modal) closeSelf(); });
+    modal.querySelector('[data-close]')?.addEventListener('click', closeSelf);
 };
 
 // Lazy on-demand loaders for heavy libraries so initial boot stays fast ("anti lemot")
@@ -150,9 +290,7 @@ window.ensureHtml5QrcodeLoaded = async () => {
     return _html5QrcodeLoadingPromise;
 };
 
-import QRCode from "qrcode";
-window.QRCode = QRCode;
-import "./qrMejaGenerator.js";
+// QRCode & qrMejaGenerator dimuat secara lazy via window.ensureQrCode() / window.ensureQrMejaModule()
 import { registerSW } from "virtual:pwa-register";
 import oauthFirebaseConfig from "./firebase-applet-config.json";
 
@@ -1248,132 +1386,19 @@ window.mainstayDriveBackup = {
     },
 
     async _sha256Hex(bufferOrBytes) {
-        if (typeof crypto === 'undefined' || !crypto.subtle || typeof crypto.subtle.digest !== 'function') {
-            return '';
-        }
-        try {
-            const view = bufferOrBytes instanceof Uint8Array
-                ? bufferOrBytes
-                : new Uint8Array(bufferOrBytes);
-            const digest = await crypto.subtle.digest('SHA-256', view);
-            return Array.from(new Uint8Array(digest))
-                .map(b => b.toString(16).padStart(2, '0'))
-                .join('');
-        } catch (_) {
-            return '';
-        }
+        return backupIntegrity.sha256Hex(bufferOrBytes);
     },
 
     _validateBackupJsonText(rawText) {
-        const text = String(rawText || '').trim();
-        if (!text || (text[0] !== '{' && text[0] !== '[')) {
-            throw new Error('Isi backup tidak valid atau terpotong (bukan format JSON).');
-        }
-        let parsed;
-        try {
-            parsed = JSON.parse(text);
-        } catch (_) {
-            throw new Error('Data backup korup: struktur JSON gagal diurai.');
-        }
-        const dataObj = parsed && typeof parsed === 'object' ? (parsed.data || parsed) : null;
-        if (!dataObj || typeof dataObj !== 'object' || Array.isArray(dataObj)) {
-            throw new Error('Struktur backup tidak sesuai skema POS.');
-        }
-        const hasOrders = dataObj.orders && typeof dataObj.orders === 'object';
-        const hasMenus = dataObj.menus && typeof dataObj.menus === 'object';
-        if (!hasOrders && !hasMenus) {
-            throw new Error('Data inti (orders/menus) tidak ditemukan dalam file backup.');
-        }
-        return {
-            parsed,
-            dataObj,
-            ordersCount: hasOrders ? Object.keys(dataObj.orders).length : 0,
-            menusCount: hasMenus ? Object.keys(dataObj.menus).length : 0
-        };
+        return backupIntegrity.validateBackupJsonText(rawText);
     },
 
     async _compressJsonIfPossible(jsonString) {
-        const rawText = String(jsonString || '{}');
-        const rawBytesArr = new TextEncoder().encode(rawText);
-        const rawBytes = rawBytesArr.byteLength;
-        const rawSha256 = await this._sha256Hex(rawBytesArr);
-        if (typeof CompressionStream === 'function') {
-            try {
-                const cs = new CompressionStream('gzip');
-                const writer = cs.writable.getWriter();
-                const readPromise = new Response(cs.readable).arrayBuffer();
-                await writer.write(rawBytesArr);
-                await writer.close();
-                const buf = await readPromise;
-                const gzBytes = new Uint8Array(buf);
-                const validHeader = gzBytes.byteLength >= 18 && gzBytes[0] === 0x1f && gzBytes[1] === 0x8b;
-                if (validHeader && gzBytes.byteLength < rawBytes) {
-                    // Verifikasi round-trip dekompresi agar file terkompresi dijamin bebas korupsi sebelum diunggah
-                    const roundTripText = await this._decompressBufferToText(buf);
-                    const roundTripBytes = new TextEncoder().encode(roundTripText);
-                    const roundTripMatchesLen = roundTripBytes.byteLength === rawBytes;
-                    const roundTripSha = rawSha256 ? await this._sha256Hex(roundTripBytes) : '';
-                    const roundTripOk = roundTripMatchesLen && (!rawSha256 || roundTripSha === rawSha256);
-                    if (roundTripOk) {
-                        const finalSha256 = await this._sha256Hex(gzBytes);
-                        const savedPct = Math.round(((rawBytes - gzBytes.byteLength) / rawBytes) * 100);
-                        return {
-                            blob: new Blob([gzBytes], { type: 'application/gzip' }),
-                            mimeType: 'application/gzip',
-                            compressed: true,
-                            verified: true,
-                            rawBytes,
-                            finalBytes: gzBytes.byteLength,
-                            rawSha256,
-                            finalSha256,
-                            savedPct
-                        };
-                    }
-                }
-            } catch (_) {}
-        }
-        return {
-            blob: new Blob([rawBytesArr], { type: 'application/json; charset=UTF-8' }),
-            mimeType: 'application/json; charset=UTF-8',
-            compressed: false,
-            verified: true,
-            rawBytes,
-            finalBytes: rawBytes,
-            rawSha256,
-            finalSha256: rawSha256,
-            savedPct: 0
-        };
+        return backupIntegrity.compressJsonIfPossible(jsonString);
     },
 
     async _decompressBufferToText(arrayBuffer) {
-        const bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
-        if (!bytes || bytes.byteLength === 0) {
-            throw new Error('File backup kosong (0 byte).');
-        }
-        const isGzip = bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-        if (isGzip) {
-            if (bytes.byteLength < 18) {
-                throw new Error('File backup .gz terpotong atau rusak (header/footer tidak lengkap).');
-            }
-            if (typeof DecompressionStream !== 'function') {
-                throw new Error('Browser ini belum mendukung dekompresi file .json.gz. Gunakan Chrome/Edge/Safari versi terbaru.');
-            }
-            const ds = new DecompressionStream('gzip');
-            const writer = ds.writable.getWriter();
-            const readPromise = new Response(ds.readable).arrayBuffer();
-            await writer.write(bytes);
-            await writer.close();
-            const outBuf = await readPromise;
-            // Validasi ISIZE footer GZIP (4 byte terakhir little-endian, modulo 2^32)
-            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-            const expectedSizeMod = view.getUint32(bytes.byteLength - 4, true);
-            const actualSizeMod = outBuf.byteLength >>> 0;
-            if (actualSizeMod !== expectedSizeMod) {
-                throw new Error('Integritas file GZIP tidak cocok (ukuran hasil dekompresi berbeda).');
-            }
-            return new TextDecoder('utf-8', { fatal: true }).decode(outBuf);
-        }
-        return new TextDecoder('utf-8').decode(bytes);
+        return backupIntegrity.decompressBufferToText(arrayBuffer);
     },
 
     async _listAllBackupFilesInFolder(folderId, { interactive = false, maxPages = 5 } = {}) {
@@ -1904,28 +1929,7 @@ window.branchDbRef = ref;
 // ============================================================================
 // FORMATTER METODE PEMBAYARAN SERAGAM (STANDAR: "Tunai")
 // ============================================================================
-window.formatMetodeBayar = (m) => {
-    if (!m) return 'Tunai';
-    let str = String(m).trim();
-    // Standarkan penyebutan Tunai & bersihkan embel-embel
-    str = str.replace(/Cash/gi, 'Tunai')
-             .replace(/\(Kasir\)/gi, '')
-             .replace(/Tunai\s+Kasir/gi, 'Tunai')
-             .trim();
-    if (str.toLowerCase() === 'cash' || str.toLowerCase() === 'tunai (kasir)' || str.toLowerCase() === 'tunai kasir' || str === '') {
-        return 'Tunai';
-    }
-    // Standarkan penamaan Pre-Order
-    if (str.toLowerCase() === 'preorder' || str.toLowerCase() === 'pre-order') {
-        return 'Pre-Order';
-    }
-    if (/^preorder\s*\((.*?)\)$/i.test(str)) {
-        const sub = str.replace(/^preorder\s*\((.*?)\)$/i, '$1').trim();
-        const cleanSub = sub.toLowerCase() === 'cash' ? 'Tunai' : sub;
-        return `${cleanSub} (Pre-Order)`;
-    }
-    return str;
-};
+window.formatMetodeBayar = (m) => posTransition.formatMetodeBayar(m);
 
 // ============================================================================
 // GENERATOR DRAFT WHATSAPP BUKTI PEMESANAN PRE-ORDER RESMI
@@ -13049,12 +13053,15 @@ window.switchKasirTab = (tabId) => {
         window.syncKasirSelesaiFilterUI();
     }
 
-    // Memicu animasi transisi CSS arah gerak
+    // Memicu animasi transisi CSS arah gerak tanpa forced synchronous reflow
     const container = document.getElementById('kasir-orders-container');
     if (container) {
-        container.classList.remove('tab-transition', 'tab-transition-fade', 'tab-transition-slide-next', 'tab-transition-slide-prev');
-        void container.offsetWidth; // Memicu reflow untuk mengulang animasi
-        container.classList.add(animClass);
+        posTransition.runSmoothClassTransition(container, animClass, [
+            'tab-transition',
+            'tab-transition-fade',
+            'tab-transition-slide-next',
+            'tab-transition-slide-prev'
+        ]);
     }
     
     // Render ulang daftar pesanan sesuai dengan tab yang diklik
@@ -14980,106 +14987,16 @@ window.updateOrderStatus = async (orderKey, newStatus, opts = {}) => {
 // ==========================================
 // MODAL KONFIRMASI GLOBAL MODERN (PENGGANTI CONFIRM NATIVE)
 // ==========================================
-window.tampilkanKonfirmasiGlobal = ({
-    title = "Konfirmasi Tindakan",
-    message = "Apakah Anda yakin ingin melanjutkan tindakan ini?",
-    subtext = "Tindakan ini permanen dan tidak dapat dibatalkan.",
-    icon = "fa-trash-can",
-    confirmText = "Ya, Lanjutkan",
-    cancelText = "Batal",
-    isDanger = true,
-    onConfirm = null,
-    onCancel = null
-}) => {
-    const modalLama = document.getElementById('popup-konfirmasi-global');
-    if (modalLama) modalLama.remove();
-
-    const modal = document.createElement('div');
-    modal.id = 'popup-konfirmasi-global';
-    modal.className = "fixed inset-0 z-[999999] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4 opacity-0 transition-opacity duration-300";
-
-    const ringBg = isDanger ? 'bg-rose-50 text-rose-500 border-rose-100 ring-rose-100/60' : 'bg-amber-50 text-amber-500 border-amber-100 ring-amber-100/60';
-    const confirmBtnClass = isDanger 
-        ? 'bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-700 hover:to-red-700 text-white shadow-lg shadow-rose-500/25' 
-        : 'bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-900 shadow-lg shadow-amber-500/25';
-
-    modal.innerHTML = `
-        <div class="bg-white w-full max-w-sm rounded-[2rem] p-6 flex flex-col items-center text-center shadow-2xl border border-slate-100 ring-1 ring-black/5 transform scale-95 transition-all duration-300">
-            <div class="w-16 h-16 shrink-0 rounded-2xl ${ringBg} flex items-center justify-center text-2xl mb-4 border shadow-inner ring-4">
-                <i class="fa-solid ${icon}"></i>
-            </div>
-            <h3 class="text-base sm:text-lg font-black text-slate-900 tracking-tight mb-1.5">${title}</h3>
-            <p class="text-xs font-bold text-slate-600 mb-1 px-2 leading-relaxed">${message}</p>
-            ${subtext ? `<p class="text-[11px] text-slate-400 font-medium mb-6 px-2 leading-relaxed">${subtext}</p>` : '<div class="mb-5"></div>'}
-            
-            <div class="flex gap-2.5 w-full">
-                ${cancelText ? `
-                <button id="btn-global-modal-cancel" type="button" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-black py-3 rounded-xl transition text-xs tracking-wider uppercase active:scale-95">
-                    ${cancelText}
-                </button>
-                ` : ''}
-                <button id="btn-global-modal-confirm" type="button" class="${cancelText ? 'flex-1' : 'w-full'} ${confirmBtnClass} font-black py-3 rounded-xl transition text-xs tracking-wider uppercase active:scale-95 flex items-center justify-center gap-1.5">
-                    <i class="fa-solid ${icon} text-xs"></i> <span>${confirmText}</span>
-                </button>
-            </div>
-        </div>
-    `;
-
-    document.body.appendChild(modal);
-
-    setTimeout(() => {
-        modal.classList.remove('opacity-0');
-        const box = modal.querySelector('div');
-        if (box) box.classList.remove('scale-95');
-    }, 10);
-
-    const closeSelf = () => {
-        modal.classList.add('opacity-0');
-        const box = modal.querySelector('div');
-        if (box) box.classList.add('scale-95');
-        setTimeout(() => modal.remove(), 250);
-    };
-
-    const cancelBtn = document.getElementById('btn-global-modal-cancel');
-    if (cancelBtn) {
-        cancelBtn.onclick = () => {
-            closeSelf();
-            if (typeof onCancel === 'function') onCancel();
-        };
-    }
-
-    const confirmBtn = document.getElementById('btn-global-modal-confirm');
-    if (confirmBtn) {
-        confirmBtn.onclick = async () => {
-            confirmBtn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin text-xs"></i> <span>Memproses...</span>';
-            confirmBtn.disabled = true;
-            if (cancelBtn) cancelBtn.disabled = true;
-
-            try {
-                if (typeof onConfirm === 'function') {
-                    await onConfirm();
-                }
-                closeSelf();
-            } catch (err) {
-                console.error('Konfirmasi Error:', err);
-                confirmBtn.innerHTML = `<i class="fa-solid ${icon} text-xs"></i> <span>${confirmText}</span>`;
-                confirmBtn.disabled = false;
-                if (cancelBtn) cancelBtn.disabled = false;
-            }
-        };
-    }
+window.tampilkanKonfirmasiGlobal = (opts = {}) => {
+    dialogService.openConfirmModal(opts);
 };
 
-window.tampilkanAlertGlobal = (msg, title = "Pemberitahuan", icon = "fa-circle-info") => {
-    window.tampilkanKonfirmasiGlobal({
-        title: title,
-        message: msg,
-        subtext: "",
-        icon: icon,
-        confirmText: "Mengerti",
-        cancelText: null,
-        isDanger: false,
-        onConfirm: () => {}
+window.tampilkanAlertGlobal = (msg, title = 'Pemberitahuan', icon = 'fa-circle-info') => {
+    dialogService.alert({
+        title,
+        message: String(msg ?? ''),
+        icon,
+        type: dialogService.inferToastType(msg)
     });
 };
 
@@ -15089,8 +15006,11 @@ window.tampilkanNotifikasi = window.showNotification = (message, type = 'info', 
         if (!container) {
             container = document.createElement('div');
             container.id = 'mainstay-floating-toast-stack';
-            container.className = 'fixed top-4 right-4 z-[9999999] flex flex-col gap-2 max-w-xs w-[calc(100vw-2rem)] pointer-events-none';
+            container.className = 'fixed top-[max(1rem,env(safe-area-inset-top))] right-3 sm:right-4 z-[9999999] flex flex-col gap-2 max-w-xs w-[calc(100vw-1.5rem)] pointer-events-none';
             document.body.appendChild(container);
+        }
+        while (container.children.length >= 3) {
+            container.firstElementChild?.remove();
         }
 
         const palette = {
@@ -15108,7 +15028,9 @@ window.tampilkanNotifikasi = window.showNotification = (message, type = 'info', 
         const t = palette[type] ? type : 'info';
 
         const toast = document.createElement('div');
-        toast.className = `${palette[t]} px-3.5 py-2.5 rounded-2xl shadow-2xl border text-xs font-black flex items-center gap-2.5 pointer-events-auto transition-all duration-300 opacity-0 translate-y-1`;
+        toast.className = `${palette[t]} px-3.5 py-2.5 rounded-2xl shadow-2xl border text-xs font-black flex items-center gap-2.5 pointer-events-auto transition-all duration-200 opacity-0 translate-y-1`;
+        toast.setAttribute('role', 'status');
+        toast.setAttribute('aria-live', 'polite');
 
         const iconEl = document.createElement('i');
         iconEl.className = `fa-solid ${iconMap[t]} text-sm shrink-0`;
@@ -15127,37 +15049,14 @@ window.tampilkanNotifikasi = window.showNotification = (message, type = 'info', 
 
         setTimeout(() => {
             toast.classList.add('opacity-0', 'translate-y-1');
-            setTimeout(() => toast.remove(), 260);
+            setTimeout(() => toast.remove(), 220);
         }, durationMs);
     } catch (e) {
         console.log('[Notif]', type, message);
     }
 };
 
-// Safe modern interceptor for native window.alert to eliminate ugly browser alert popups
-try {
-    window.alert = function(message) {
-        try {
-            const strMsg = String(message || '');
-            const isDanger = strMsg.includes('⛔') || strMsg.includes('Gagal') || strMsg.includes('Ditolak') || strMsg.includes('Salah') || strMsg.includes('Tutup');
-            const isSuccess = strMsg.includes('✅') || strMsg.includes('Berhasil') || strMsg.includes('Selamat') || strMsg.includes('Diberikan');
-            const icon = isDanger ? 'fa-circle-exclamation' : (isSuccess ? 'fa-circle-check' : 'fa-bell');
-            const title = isDanger ? 'Peringatan Sistem' : (isSuccess ? 'Berhasil' : 'Pemberitahuan');
-            window.tampilkanKonfirmasiGlobal({
-                title: title,
-                message: strMsg,
-                subtext: '',
-                icon: icon,
-                confirmText: 'Mengerti',
-                cancelText: null,
-                isDanger: isDanger,
-                onConfirm: () => {}
-            });
-        } catch(e) {
-            console.warn('Native alert intercepted:', message);
-        }
-    };
-} catch(e) {}
+// Semua panggilan window.alert() ditangani oleh dialogService.installAlertBridge() (modal kustom berantrean).
 
 window.bukaModalAlasanBatal = ({ code = '-', name = 'Pelanggan', onConfirm = null } = {}) => {
     const old = document.getElementById('modal-alasan-batal-audit');
@@ -15171,10 +15070,12 @@ window.bukaModalAlasanBatal = ({ code = '-', name = 'Pelanggan', onConfirm = nul
     ];
     const modal = document.createElement('div');
     modal.id = 'modal-alasan-batal-audit';
-    modal.className = 'fixed inset-0 z-[100020] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 fade-in';
-    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    modal.className = 'fixed inset-0 z-[100020] bg-slate-950/75 flex items-center justify-center p-4 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] touch-manipulation';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    const esc = (v) => dialogService.escapeHtml(v);
     modal.innerHTML = `
-        <div class="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl border border-rose-100 space-y-3.5">
+        <div data-batal-card class="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl border border-rose-100 space-y-3.5 opacity-0 scale-[0.94] translate-y-3 sm:scale-[0.96] sm:translate-y-0 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[transform,opacity]">
             <div class="flex items-start gap-3">
                 <div class="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center shrink-0">
                     <i class="fa-solid fa-ban"></i>
@@ -15186,17 +15087,33 @@ window.bukaModalAlasanBatal = ({ code = '-', name = 'Pelanggan', onConfirm = nul
             </div>
             <div class="flex flex-wrap gap-1.5" id="batal-reason-chips">
                 ${reasons.map((r, i) => `
-                    <button type="button" data-reason="${esc(r)}" class="batal-chip-btn px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${i === 0 ? 'bg-rose-600 text-white border-rose-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-rose-300'}">${esc(r)}</button>
+                    <button type="button" data-reason="${esc(r)}" class="batal-chip-btn px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer touch-manipulation ${i === 0 ? 'bg-rose-600 text-white border-rose-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-rose-300'}">${esc(r)}</button>
                 `).join('')}
             </div>
             <input type="text" id="batal-reason-note" placeholder="Catatan tambahan (opsional)..." class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 outline-none focus:border-rose-400">
             <div class="flex gap-2 pt-1">
-                <button type="button" id="btn-cancel-alasan-modal" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black transition cursor-pointer">Kembali</button>
-                <button type="button" id="btn-confirm-alasan-modal" class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition active:scale-95 cursor-pointer">Ya, Batalkan</button>
+                <button type="button" id="btn-cancel-alasan-modal" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black transition active:scale-[0.98] cursor-pointer touch-manipulation">Kembali</button>
+                <button type="button" id="btn-confirm-alasan-modal" class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition active:scale-[0.98] cursor-pointer touch-manipulation">Ya, Batalkan</button>
             </div>
         </div>
     `;
     document.body.appendChild(modal);
+    const cardEl = modal.querySelector('[data-batal-card]');
+    dialogService.animateIn(modal, cardEl);
+
+    let closing = false;
+    const closeModal = (afterDone) => {
+        if (closing) return;
+        closing = true;
+        document.removeEventListener('keydown', onKey);
+        dialogService.animateOut(modal, cardEl, () => {
+            if (typeof afterDone === 'function') afterDone();
+        });
+    };
+    const onKey = (ev) => {
+        if (ev.key === 'Escape') closeModal();
+    };
+    document.addEventListener('keydown', onKey);
 
     let selectedReason = reasons[0];
     modal.querySelectorAll('.batal-chip-btn').forEach(btn => {
@@ -15204,17 +15121,18 @@ window.bukaModalAlasanBatal = ({ code = '-', name = 'Pelanggan', onConfirm = nul
             selectedReason = btn.getAttribute('data-reason') || reasons[0];
             modal.querySelectorAll('.batal-chip-btn').forEach(b => {
                 const active = b === btn;
-                b.className = `batal-chip-btn px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${active ? 'bg-rose-600 text-white border-rose-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-rose-300'}`;
+                b.className = `batal-chip-btn px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer touch-manipulation ${active ? 'bg-rose-600 text-white border-rose-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-rose-300'}`;
             });
         });
     });
-    modal.querySelector('#btn-cancel-alasan-modal')?.addEventListener('click', () => modal.remove());
-    modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
-    modal.querySelector('#btn-confirm-alasan-modal')?.addEventListener('click', async () => {
+    modal.querySelector('#btn-cancel-alasan-modal')?.addEventListener('click', () => closeModal());
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+    modal.querySelector('#btn-confirm-alasan-modal')?.addEventListener('click', () => {
         const extraNote = String(modal.querySelector('#batal-reason-note')?.value || '').trim();
         const finalReason = extraNote ? `${selectedReason} — ${extraNote}` : selectedReason;
-        modal.remove();
-        if (typeof onConfirm === 'function') await onConfirm(finalReason);
+        closeModal(async () => {
+            if (typeof onConfirm === 'function') await onConfirm(finalReason);
+        });
     });
 };
 
@@ -17948,7 +17866,21 @@ window.openPanel = (panelId) => {
         'panel-log-absen': () => { if (typeof window.lihatLogAbsensi === 'function') window.lihatLogAbsensi(); },
         'panel-analitik': () => { if (typeof window.renderPanelAnalitik === 'function') window.renderPanelAnalitik(); },
         'panel-ojol': () => { if (typeof window.renderPanelAnalitik === 'function') window.renderPanelAnalitik(); },
-        'panel-qr-meja': () => { if (typeof window.renderPanelQrMeja === 'function') window.renderPanelQrMeja(); }
+        'panel-qr-meja': () => {
+            const panelEl = document.getElementById('panel-qr-meja');
+            if (typeof window.renderPanelQrMeja === 'function') {
+                window.renderPanelQrMeja();
+                return;
+            }
+            if (panelEl) {
+                panelEl.innerHTML = '<div class="py-12 text-center text-xs font-bold text-slate-500"><i class="fa-solid fa-circle-notch fa-spin text-amber-500 mr-2"></i>Memuat modul QR Meja...</div>';
+            }
+            window.ensureQrMejaModule().then(() => {
+                if (typeof window.renderPanelQrMeja === 'function') window.renderPanelQrMeja();
+            }).catch(() => {
+                if (panelEl) panelEl.innerHTML = '<div class="py-10 text-center text-xs font-bold text-rose-600">Gagal memuat modul QR Meja. Silakan coba lagi.</div>';
+            });
+        }
     };
     
     // Panggil fungsi render sesuai ID tombol yang diklik (Anti-Blank Fallback Protection)
@@ -18119,7 +18051,15 @@ window.hapusNode = async (nodeString, dataKey, callbackFunctionName) => {
 };
 
 window.hapusSemuaDummyMenu = async () => {
-    if (!confirm('Hapus seluruh menu dummy/contoh bawaan sistem? Menu asli buatan Anda tidak akan terhapus.')) return;
+    const okHapusDummy = await dialogService.confirm({
+        title: 'Hapus Menu Dummy',
+        message: 'Hapus seluruh menu dummy/contoh bawaan sistem? Menu asli buatan Anda tidak akan terhapus.',
+        confirmText: 'Ya, Hapus',
+        cancelText: 'Batal',
+        isDanger: true,
+        icon: 'fa-trash-can'
+    });
+    if (!okHapusDummy) return;
     const dummyKeys = ['menu_americano', 'menu_thai_tea', 'menu_taro_milk', 'menu_vanilla', 'menu_pukis', 'menu_kopi_susu', 'menu_es_teh', 'menu_matcha'];
     const deletedMenus = JSON.parse(localStorage.getItem('mainstay_deleted_menu_keys') || '[]');
     for (const k of dummyKeys) {
@@ -19524,22 +19464,26 @@ window.bukaDetailStaff = (key) => {
     const noWa = s.wa ? (s.wa.startsWith('0') ? '62' + s.wa.substring(1) : s.wa) : '';
     const btnWa = noWa ? `<a href="https://wa.me/${noWa}" target="_blank" class="w-full mt-4 bg-green-500 hover:bg-green-600 text-white p-3 rounded-xl font-black shadow-md flex justify-center items-center gap-2 transition"><i class="fa-brands fa-whatsapp text-lg"></i> Hubungi WhatsApp</a>` : '';
 
+    document.getElementById('modal-detail-staff')?.remove();
+    const esc = (v) => dialogService.escapeHtml(v);
+    const safePhoto = dialogService.safeUrl(photo, 'logo-192.png');
+
     const modalHtml = `
-    <div id="modal-detail-staff" class="fixed inset-0 z-[400] flex items-center justify-center p-4 fade-in">
-        <div class="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onclick="document.getElementById('modal-detail-staff').remove()"></div>
-        <div class="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative z-10 scale-in">
+    <div id="modal-detail-staff" role="dialog" aria-modal="true" class="fixed inset-0 z-[400] flex items-center justify-center p-4 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] touch-manipulation">
+        <div data-staff-backdrop class="absolute inset-0 bg-slate-900/65"></div>
+        <div data-staff-card class="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative z-10 opacity-0 scale-[0.94] translate-y-3 sm:scale-[0.96] sm:translate-y-0 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[transform,opacity]">
             <div class="relative h-32 bg-gradient-to-r from-purple-600 to-indigo-600">
-                <button onclick="document.getElementById('modal-detail-staff').remove()" class="absolute top-4 right-4 w-8 h-8 shrink-0 bg-white/20 hover:bg-white/40 backdrop-blur-md rounded-full text-white flex justify-center items-center transition">
+                <button type="button" data-staff-close aria-label="Tutup" class="absolute top-4 right-4 w-8 h-8 shrink-0 bg-white/20 hover:bg-white/40 rounded-full text-white flex justify-center items-center transition active:scale-95 cursor-pointer touch-manipulation">
                     <i class="fa-solid fa-xmark"></i>
                 </button>
             </div>
             <div class="px-6 pb-6 relative">
                 <div class="w-24 h-24 rounded-full border-4 border-white bg-slate-100 shadow-lg mx-auto -mt-12 overflow-hidden flex justify-center items-center">
-                    <img src="${photo}" class="w-full h-full object-cover" onerror="this.src='logo-192.png'">
+                    <img src="${esc(safePhoto)}" loading="lazy" decoding="async" class="w-full h-full object-cover" onerror="this.src='logo-192.png'">
                 </div>
                 <div class="text-center mt-3 mb-5">
-                    <h2 class="text-xl font-black text-slate-800 leading-tight">${s.name}</h2>
-                    <p class="text-xs font-bold text-purple-600 mt-1 uppercase tracking-wider">${String(s.status || 'Belum diatur').replace(/\bpun\b/gi, '').trim() || 'Belum diatur'}</p>
+                    <h2 class="text-xl font-black text-slate-800 leading-tight">${esc(s.name)}</h2>
+                    <p class="text-xs font-bold text-purple-600 mt-1 uppercase tracking-wider">${esc(String(s.status || 'Belum diatur').replace(/\bpun\b/gi, '').trim() || 'Belum diatur')}</p>
                 </div>
                 <div class="space-y-2 text-sm">
                     <div class="flex justify-between p-2.5 bg-slate-50 border border-slate-100 rounded-lg">
@@ -19580,6 +19524,22 @@ window.bukaDetailStaff = (key) => {
     </div>
     `;
     document.body.insertAdjacentHTML('beforeend', modalHtml);
+    const staffModal = document.getElementById('modal-detail-staff');
+    if (staffModal) {
+        const cardEl = staffModal.querySelector('[data-staff-card]');
+        dialogService.animateIn(staffModal, cardEl);
+        let closing = false;
+        const closeStaff = () => {
+            if (closing) return;
+            closing = true;
+            document.removeEventListener('keydown', onKey);
+            dialogService.animateOut(staffModal, cardEl);
+        };
+        const onKey = (ev) => { if (ev.key === 'Escape') closeStaff(); };
+        document.addEventListener('keydown', onKey);
+        staffModal.querySelector('[data-staff-backdrop]')?.addEventListener('click', closeStaff);
+        staffModal.querySelector('[data-staff-close]')?.addEventListener('click', closeStaff);
+    }
 };
 
 // ==========================================
@@ -19623,8 +19583,9 @@ window._getIdCardBrandInfo = () => {
 
 window._generateIdCardQrDataUrl = async (key, staffObj, size = 320) => {
     const payload = window.generateStaffQrPayload(key, staffObj);
-    if (window.QRCode && typeof window.QRCode.toDataURL === 'function') {
-        return await window.QRCode.toDataURL(payload, {
+    const qrLib = await window.ensureQrCode();
+    if (qrLib && typeof qrLib.toDataURL === 'function') {
+        return await qrLib.toDataURL(payload, {
             width: size,
             margin: 1,
             errorCorrectionLevel: 'M',
@@ -19921,24 +19882,28 @@ window.bukaDetailOwner = (key) => {
     const noWa = o.wa ? (o.wa.startsWith('0') ? '62' + o.wa.substring(1) : o.wa) : '';
     const btnWa = noWa ? `<a href="https://wa.me/${noWa}" target="_blank" class="w-full mt-4 bg-green-500 hover:bg-green-600 text-white p-3 rounded-xl font-black shadow-md flex justify-center items-center gap-2 transition"><i class="fa-brands fa-whatsapp text-lg"></i> Hubungi WhatsApp</a>` : '';
 
+    document.getElementById('modal-detail-owner')?.remove();
+    const esc = (v) => dialogService.escapeHtml(v);
+    const safePhoto = dialogService.safeUrl(photo, 'logo-192.png');
+
     const modalHtml = `
-    <div id="modal-detail-owner" class="fixed inset-0 z-[400] flex items-center justify-center p-4 fade-in">
-        <div class="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onclick="document.getElementById('modal-detail-owner').remove()"></div>
-        <div class="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative z-10 scale-in">
+    <div id="modal-detail-owner" role="dialog" aria-modal="true" class="fixed inset-0 z-[400] flex items-center justify-center p-4 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] touch-manipulation">
+        <div data-owner-backdrop class="absolute inset-0 bg-slate-900/65"></div>
+        <div data-owner-card class="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative z-10 opacity-0 scale-[0.94] translate-y-3 sm:scale-[0.96] sm:translate-y-0 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[transform,opacity]">
             <div class="relative h-32 bg-gradient-to-r from-amber-600 via-amber-700 to-slate-900 flex items-center justify-center">
                 <i class="fa-solid fa-crown text-6xl text-white/10 absolute right-4 bottom-2"></i>
-                <button onclick="document.getElementById('modal-detail-owner').remove()" class="absolute top-4 right-4 w-8 h-8 shrink-0 bg-white/20 hover:bg-white/40 backdrop-blur-md rounded-full text-white flex justify-center items-center transition">
+                <button type="button" data-owner-close aria-label="Tutup" class="absolute top-4 right-4 w-8 h-8 shrink-0 bg-white/20 hover:bg-white/40 rounded-full text-white flex justify-center items-center transition active:scale-95 cursor-pointer touch-manipulation">
                     <i class="fa-solid fa-xmark"></i>
                 </button>
             </div>
             <div class="px-6 pb-6 relative">
                 <div class="w-24 h-24 rounded-full border-4 border-white bg-slate-100 shadow-lg mx-auto -mt-12 overflow-hidden flex justify-center items-center relative">
-                    <img src="${photo}" class="w-full h-full object-cover" onerror="this.src='logo-192.png'">
+                    <img src="${esc(safePhoto)}" loading="lazy" decoding="async" class="w-full h-full object-cover" onerror="this.src='logo-192.png'">
                     <span class="absolute bottom-0 right-0 bg-amber-500 text-white w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-[10px] shadow"><i class="fa-solid fa-crown"></i></span>
                 </div>
                 <div class="text-center mt-3 mb-5">
-                    <h2 class="text-xl font-black text-slate-800 leading-tight">${o.name}</h2>
-                    <p class="text-xs font-bold text-amber-600 mt-1 uppercase tracking-wider">${o.tipeKaryawan || 'Master Owner'} • ${o.status || 'Owner Aktif'}</p>
+                    <h2 class="text-xl font-black text-slate-800 leading-tight">${esc(o.name)}</h2>
+                    <p class="text-xs font-bold text-amber-600 mt-1 uppercase tracking-wider">${esc(o.tipeKaryawan || 'Master Owner')} • ${esc(o.status || 'Owner Aktif')}</p>
                 </div>
                 <div class="space-y-2 text-sm">
                     <div class="flex justify-between p-2.5 bg-slate-50 border border-slate-100 rounded-lg">
@@ -19982,6 +19947,22 @@ window.bukaDetailOwner = (key) => {
     </div>
     `;
     document.body.insertAdjacentHTML('beforeend', modalHtml);
+    const ownerModal = document.getElementById('modal-detail-owner');
+    if (ownerModal) {
+        const cardEl = ownerModal.querySelector('[data-owner-card]');
+        dialogService.animateIn(ownerModal, cardEl);
+        let closing = false;
+        const closeOwner = () => {
+            if (closing) return;
+            closing = true;
+            document.removeEventListener('keydown', onKey);
+            dialogService.animateOut(ownerModal, cardEl);
+        };
+        const onKey = (ev) => { if (ev.key === 'Escape') closeOwner(); };
+        document.addEventListener('keydown', onKey);
+        ownerModal.querySelector('[data-owner-backdrop]')?.addEventListener('click', closeOwner);
+        ownerModal.querySelector('[data-owner-close]')?.addEventListener('click', closeOwner);
+    }
 };
 
 // 5. Render Panel Utama HRD (Mendukung Tab Staff & Master Owner)
@@ -20924,7 +20905,7 @@ window.hubungiOwnerViaWa = () => {
     window.open(`https://wa.me/${cleanWa}?text=${encodeURIComponent(msg)}`, '_blank');
 };
 
-window.kirimNotifikasiWaOwnerStokKritis = (options = {}) => {
+window.kirimNotifikasiWaOwnerStokKritis = async (options = {}) => {
     const rawKeys = Object.keys(globalInventory || {});
     let lowStockItems = [];
 
@@ -20962,7 +20943,15 @@ window.kirimNotifikasiWaOwnerStokKritis = (options = {}) => {
     if (lowStockItems.length === 0) {
         const { noWA, ownerName } = window.getNomorWhatsAppOwner();
         const cleanWA = window.formatNomorWAInternasional(noWA);
-        if (confirm(`Semua stok bahan baku saat ini dalam kondisi AMAN (tidak ada stok kritis).\n\nApakah Anda ingin membuka WhatsApp untuk chat/konsultasi langsung dengan Owner (${ownerName})?`)) {
+        const okWa = await dialogService.confirm({
+            title: 'Stok Bahan Baku Aman',
+            message: 'Semua stok bahan baku saat ini dalam kondisi AMAN (tidak ada stok kritis).',
+            subtext: `Apakah Anda ingin membuka WhatsApp untuk chat/konsultasi langsung dengan Owner (${ownerName})?`,
+            confirmText: 'Buka WhatsApp',
+            cancelText: 'Tutup',
+            icon: 'fa-brands fa-whatsapp'
+        });
+        if (okWa) {
             const pesan = encodeURIComponent(`Halo Kak ${ownerName}, saya dari bagian Gudang Mainstay Drink ingin berkonsultasi mengenai inventaris & stok bahan baku...`);
             window.open(`https://api.whatsapp.com/send?phone=${cleanWA}&text=${pesan}`, '_blank');
         }
@@ -22537,7 +22526,7 @@ window.renderPanelLaporan = async (initialSubView = 'laporan', initialHubTab = n
                             <button id="btn-unduh-csv-card" type="button" onclick="window.downloadLaporanCSV()" class="min-w-0 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] py-2 px-2.5 rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
                                 <i class="fa-solid fa-file-csv text-amber-300 shrink-0"></i><span class="truncate">Ekspor CSV</span>
                             </button>
-                            <button id="btn-export-google-sheets-card" type="button" onclick="window.mainstaySheets?.exportCurrentLaporanToSheets()" class="min-w-0 bg-green-700 hover:bg-green-800 text-white font-black text-[11px] py-2 px-2.5 rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
+                            <button id="btn-export-google-sheets-card" type="button" onclick="window.exportLaporanToSheetsLazy()" class="min-w-0 bg-green-700 hover:bg-green-800 text-white font-black text-[11px] py-2 px-2.5 rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
                                 <i class="fa-solid fa-table text-emerald-200 shrink-0"></i><span class="truncate">Ke Sheets</span>
                             </button>
                             <button id="btn-email-pdf-card" type="button" onclick="window.kirimLaporanPDFKeEmail('current')" class="min-w-0 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[11px] py-2 px-2.5 rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
@@ -24280,9 +24269,11 @@ window.tarikLaporanKeuangan = async (isRealtimeUpdate = false) => {
         }
 
         setTimeout(async () => {
-            if (typeof window.ensureD3Loaded === 'function') {
-                await window.ensureD3Loaded();
-            }
+            await Promise.all([
+                typeof window.ensureD3Loaded === 'function' ? window.ensureD3Loaded().catch(() => {}) : Promise.resolve(),
+                typeof window.ensureLaporanChartsModule === 'function' ? window.ensureLaporanChartsModule().catch(() => {}) : Promise.resolve()
+            ]);
+            if (typeof window.computePast7DaysRevenue !== 'function') return;
             const past7DaysData = window.computePast7DaysRevenue(scopedAllOrders);
             if (typeof window.renderSalesTrendChart === 'function') {
                 window.renderSalesTrendChart(past7DaysData);
@@ -25856,2378 +25847,50 @@ window.terapkanBatasDiskonDariFinanceHub = () => {
     }, 80);
 };
 
-// ==========================================
-// D3.JS SALES TREND (PAST 7 DAYS REVENUE - SWIPEABLE HORIZONTAL)
-// ==========================================
-window.computePast7DaysRevenue = (scopedOrdersPool) => {
-    const pool = [];
-    const seen = new Set();
-    const addOrder = (o) => {
-        if (!o || typeof o !== 'object') return;
-        const uid = String(o.orderId || o.id || o.firebaseKey || (o.timestamp ? String(o.timestamp) : '')).trim();
-        if (uid && seen.has(uid)) return;
-        if (uid) seen.add(uid);
-        pool.push(o);
-    };
-
-    if (Array.isArray(scopedOrdersPool)) {
-        scopedOrdersPool.forEach(addOrder);
-    } else if (scopedOrdersPool && typeof scopedOrdersPool === 'object') {
-        Object.values(scopedOrdersPool).forEach(addOrder);
-    } else {
-        Object.values(window._latestOrdersSnapshot || globalOrders || {}).forEach(addOrder);
-        try {
-            const cachedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
-            if (Array.isArray(cachedOffline)) cachedOffline.forEach(addOrder);
-        } catch (e) {}
-    }
-
-    const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-    const fullDayNames = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-
-    const days = [];
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    for (let i = 6; i >= 0; i--) {
-        const d = new Date(today);
-        d.setDate(today.getDate() - i);
-        const yyyy = d.getFullYear();
-        const mm = String(d.getMonth() + 1).padStart(2, '0');
-        const dd = String(d.getDate()).padStart(2, '0');
-        const isoDate = `${yyyy}-${mm}-${dd}`;
-        const tglStr = `${dd}-${mm}-${yyyy}`;
-        const dayIdx = d.getDay();
-
-        days.push({
-            date: tglStr,
-            isoDate,
-            shortDay: dayNames[dayIdx],
-            fullDay: fullDayNames[dayIdx],
-            displayLabel: i === 0 ? 'Hari Ini' : `${dayNames[dayIdx]}, ${dd} ${monthNames[d.getMonth()]}`,
-            rawDate: d,
-            isToday: i === 0,
-            omzet: 0,
-            trx: 0,
-            cashAmount: 0,
-            cashTrx: 0,
-            qrisAmount: 0,
-            qrisTrx: 0
-        });
-    }
-
-    const dayMap = {};
-    days.forEach(d => { dayMap[d.isoDate] = d; });
-
-    pool.forEach(order => {
-        if (!order) return;
-        const status = String(order.status || '').toLowerCase().trim();
-        if (status === 'batal' || status === 'dibatalkan' || status === 'cancelled' || order.isRefunded === true || order.isPreOrderCancelled === true) return;
-        const isPre = typeof window.isPreOrderObject === 'function' ? window.isPreOrderObject(order) : Boolean(order.isPreOrder || status === 'preorder');
-        const isCompleted = isPre
-            ? (typeof window.isPreOrderPaidUpfront === 'function' ? window.isPreOrderPaidUpfront(order) : true)
-            : ((typeof window.isSelesaiStatus === 'function' && window.isSelesaiStatus(status)) ||
-                status === 'selesai' || status === 'completed' || status === 'lunas' || status === 'dapur' ||
-                order.isLunas === true || order.paid === true || Boolean(order.paymentMethod));
-        if (!isCompleted) return;
-
-        const dt = (typeof window.getOrderFinancialDateObj === 'function' ? window.getOrderFinancialDateObj(order) : parseOrderDateToObj(order));
-        if (!dt) return;
-        const oIso = formatLocalIsoDate(dt);
-
-        if (dayMap[oIso]) {
-            const total = Number(order.totalAmount || order.total || 0);
-            dayMap[oIso].omzet += total;
-            dayMap[oIso].trx += 1;
-
-            const payMethod = String((order.preOrderSubPay || '') + ' ' + (order.paymentMethod || order.payMethod || order.metode_bayar || order.metode || 'Cash')).toLowerCase();
-            if (payMethod.includes('qris') || payMethod.includes('transfer') || payMethod.includes('non') || payMethod.includes('ojol') || payMethod.includes('grab') || payMethod.includes('go') || payMethod.includes('shopee')) {
-                dayMap[oIso].qrisAmount += total;
-                dayMap[oIso].qrisTrx += 1;
-            } else {
-                dayMap[oIso].cashAmount += total;
-                dayMap[oIso].cashTrx += 1;
-            }
-        }
-    });
-
-    return days;
-};
-
-window.renderSalesTrendChart = (data) => {
-    window._latestSalesTrendData = data;
-
-    const d3Inst = window.d3 || null;
-    if (!d3Inst) {
-        if (typeof window.ensureD3Loaded === 'function') {
-            window.ensureD3Loaded().then((loaded) => loaded && window.renderSalesTrendChart(data));
-        }
-        return;
-    }
-
-    const chartContainer = d3Inst.select("#sales-trend-chart");
-    const tooltip = d3Inst.select("#sales-trend-tooltip");
-    if (!chartContainer.node()) return;
-    chartContainer.selectAll("*").remove();
-
-    if (!data || data.length === 0) {
-        chartContainer.html(`
-            <div class="flex flex-col items-center justify-center h-48 w-full text-center text-slate-400">
-                <i class="fa-solid fa-chart-line text-2xl text-slate-300 mb-2"></i>
-                <p class="text-xs font-bold text-slate-500">Belum ada data pendapatan 7 hari terakhir</p>
-            </div>
-        `);
-        return;
-    }
-
-    const totalOmzet = d3Inst.sum(data, d => d.omzet || 0);
-    const avgOmzet = Math.round(totalOmzet / data.length);
-    const maxOmzet = d3Inst.max(data, d => d.omzet || 0) || 0;
-    const totalTrx = d3Inst.sum(data, d => d.trx || 0);
-    const peakDay = data.find(d => (d.omzet || 0) === maxOmzet && maxOmzet > 0);
-
-    const todayData = data[data.length - 1];
-    const yesterdayData = data[data.length - 2];
-    let growthBadgeHtml = `<span class="text-slate-400 font-bold text-[10px]">Stabil</span>`;
-    if (yesterdayData && yesterdayData.omzet > 0) {
-        const diff = todayData.omzet - yesterdayData.omzet;
-        const pct = Math.round((diff / yesterdayData.omzet) * 100);
-        if (pct > 0) growthBadgeHtml = `<i class="fa-solid fa-arrow-trend-up text-emerald-500 mr-1"></i>+${pct}% vs Kemarin`;
-        else if (pct < 0) growthBadgeHtml = `<i class="fa-solid fa-arrow-trend-down text-rose-500 mr-1"></i>${pct}% vs Kemarin`;
-        else growthBadgeHtml = `<i class="fa-solid fa-minus text-slate-400 mr-1"></i>0% vs Kemarin`;
-    } else if (todayData && todayData.omzet > 0) {
-        growthBadgeHtml = `<i class="fa-solid fa-arrow-trend-up text-emerald-500 mr-1"></i>+100% (Hari Ini)`;
-    }
-
-    const badgeEl = document.getElementById('sales-trend-growth-badge');
-    if (badgeEl) badgeEl.innerHTML = growthBadgeHtml;
-    const totalEl = document.getElementById('sales-trend-stat-total');
-    if (totalEl) totalEl.innerText = formatUang(totalOmzet);
-    const avgEl = document.getElementById('sales-trend-stat-avg');
-    if (avgEl) avgEl.innerText = formatUang(avgOmzet);
-    const peakEl = document.getElementById('sales-trend-stat-peak');
-    if (peakEl) peakEl.innerText = peakDay ? `${formatUang(peakDay.omzet)} (${peakDay.shortDay})` : formatUang(0);
-    const trxEl = document.getElementById('sales-trend-stat-trx');
-    if (trxEl) trxEl.innerText = `${totalTrx} Transaksi`;
-
-    const dateRangeEl = document.getElementById('sales-trend-date-range');
-    if (dateRangeEl && data.length >= 7) {
-        dateRangeEl.innerText = `Periode: ${data[0].date} s/d ${data[data.length - 1].date}`;
-    }
-
-    // Dimensi Lebar Longgar & Swipeable agar TIDAK gepeng di layar HP
-    const scrollEl = document.getElementById('sales-trend-scroll');
-    const outerWrapper = scrollEl ? scrollEl.parentElement : chartContainer.node();
-    const viewportWidth = (scrollEl && scrollEl.getBoundingClientRect().width) || 320;
-    const margin = { top: 26, right: 28, bottom: 38, left: 56 };
-    const minStep = 74;
-    const width = Math.max(viewportWidth - margin.left - margin.right, data.length * minStep, 460);
-    const height = 156;
-
-    const svg = chartContainer.append("svg")
-        .attr("width", width + margin.left + margin.right)
-        .attr("height", height + margin.top + margin.bottom)
-        .attr("class", "overflow-visible select-none shrink-0")
-        .append("g")
-        .attr("transform", `translate(${margin.left},${margin.top})`);
-
-    const x = d3Inst.scalePoint()
-        .domain(data.map(d => d.isoDate))
-        .range([0, width])
-        .padding(0.25);
-
-    const yMax = maxOmzet > 0 ? maxOmzet * 1.25 : 100000;
-    const y = d3Inst.scaleLinear()
-        .domain([0, yMax])
-        .range([height, 0])
-        .nice();
-
-    const defs = svg.append("defs");
-    const areaGradient = defs.append("linearGradient")
-        .attr("id", "sales-trend-area-grad")
-        .attr("x1", "0%").attr("y1", "0%")
-        .attr("x2", "0%").attr("y2", "100%");
-    areaGradient.append("stop").attr("offset", "0%").attr("stop-color", "#2563eb").attr("stop-opacity", 0.36);
-    areaGradient.append("stop").attr("offset", "100%").attr("stop-color", "#60a5fa").attr("stop-opacity", 0.0);
-
-    const strokeGradient = defs.append("linearGradient")
-        .attr("id", "sales-trend-line-grad")
-        .attr("x1", "0%").attr("y1", "0%")
-        .attr("x2", "100%").attr("y2", "0%");
-    strokeGradient.append("stop").attr("offset", "0%").attr("stop-color", "#3b82f6");
-    strokeGradient.append("stop").attr("offset", "100%").attr("stop-color", "#1d4ed8");
-
-    svg.append("g")
-        .attr("class", "grid")
-        .call(d3Inst.axisLeft(y).ticks(4).tickSize(-width).tickFormat(""))
-        .selectAll(".tick line")
-        .attr("stroke", "#f1f5f9")
-        .attr("stroke-dasharray", "3,3");
-    svg.select(".grid .domain").remove();
-
-    if (avgOmzet > 0) {
-        const avgY = y(avgOmzet);
-        svg.append("line")
-            .attr("x1", 0).attr("x2", width)
-            .attr("y1", avgY).attr("y2", avgY)
-            .attr("stroke", "#94a3b8")
-            .attr("stroke-dasharray", "4,4")
-            .attr("stroke-width", 1.2)
-            .attr("opacity", 0.75);
-        svg.append("text")
-            .attr("x", width + 4).attr("y", avgY + 3)
-            .attr("class", "text-[8px] font-bold fill-slate-400 select-none")
-            .text("Avg");
-    }
-
-    const areaGen = d3Inst.area()
-        .x(d => x(d.isoDate))
-        .y0(height)
-        .y1(d => y(d.omzet || 0))
-        .curve(d3Inst.curveMonotoneX);
-
-    const lineGen = d3Inst.line()
-        .x(d => x(d.isoDate))
-        .y(d => y(d.omzet || 0))
-        .curve(d3Inst.curveMonotoneX);
-
-    svg.append("path").datum(data).attr("fill", "url(#sales-trend-area-grad)").attr("d", areaGen);
-    const pathLine = svg.append("path")
-        .datum(data)
-        .attr("fill", "none")
-        .attr("stroke", "url(#sales-trend-line-grad)")
-        .attr("stroke-width", 3)
-        .attr("stroke-linecap", "round")
-        .attr("stroke-linejoin", "round")
-        .attr("d", lineGen);
-
-    const totalLength = pathLine.node()?.getTotalLength() || 600;
-    pathLine
-        .attr("stroke-dasharray", totalLength + " " + totalLength)
-        .attr("stroke-dashoffset", totalLength)
-        .transition().duration(700).ease(d3Inst.easeCubicOut)
-        .attr("stroke-dashoffset", 0);
-
-    const xAxis = svg.append("g")
-        .attr("transform", `translate(0,${height})`)
-        .call(d3Inst.axisBottom(x).tickFormat(iso => {
-            const item = data.find(d => d.isoDate === iso);
-            if (!item) return iso;
-            const [, m, d] = iso.split('-');
-            return `${item.shortDay} ${d}/${m}`;
-        }));
-    xAxis.select(".domain").attr("stroke", "#e2e8f0");
-    xAxis.selectAll(".tick line").remove();
-    xAxis.selectAll("text").attr("class", "text-[9px] font-bold fill-slate-500").attr("dy", "10px");
-
-    const yAxis = svg.append("g")
-        .call(d3Inst.axisLeft(y).ticks(4).tickFormat(d => {
-            if (d === 0) return "0";
-            if (d >= 1000000) return (d / 1000000).toFixed(1).replace('.0', '') + ' jt';
-            if (d >= 1000) return Math.round(d / 1000) + ' rb';
-            return d;
-        }));
-    yAxis.select(".domain").remove();
-    yAxis.selectAll(".tick line").remove();
-    yAxis.selectAll("text").attr("class", "text-[9px] font-bold fill-slate-400").attr("dx", "-4px");
-
-    const guideLine = svg.append("line")
-        .attr("class", "sales-guide-line")
-        .attr("y1", 0).attr("y2", height)
-        .attr("stroke", "#94a3b8")
-        .attr("stroke-dasharray", "3,3")
-        .attr("stroke-width", 1.5)
-        .style("opacity", 0)
-        .style("pointer-events", "none");
-
-    const pointsGroup = svg.append("g");
-    data.forEach((d) => {
-        const cx = x(d.isoDate);
-        const cy = y(d.omzet || 0);
-        const isPeak = peakDay && d.isoDate === peakDay.isoDate;
-
-        if (isPeak) {
-            svg.append("text")
-                .attr("x", cx).attr("y", cy - 11)
-                .attr("text-anchor", "middle")
-                .attr("class", "text-[10px] select-none fill-amber-500 font-black")
-                .text("👑");
-        }
-
-        pointsGroup.append("circle")
-            .attr("cx", cx).attr("cy", cy)
-            .attr("r", isPeak ? 5.5 : 4.5)
-            .attr("fill", isPeak ? "#f59e0b" : "#2563eb")
-            .attr("stroke", "#ffffff")
-            .attr("stroke-width", 2.5);
-    });
-
-    const bandWidth = width / data.length;
-    svg.append("g").selectAll(".hover-area")
-        .data(data)
-        .enter()
-        .append("rect")
-        .attr("class", "hover-area cursor-pointer")
-        .attr("x", d => x(d.isoDate) - bandWidth / 2)
-        .attr("y", 0)
-        .attr("width", bandWidth)
-        .attr("height", height)
-        .attr("fill", "transparent")
-        .on("mouseenter touchstart", function(event, d) {
-            const cx = x(d.isoDate);
-            const cy = y(d.omzet || 0);
-            guideLine.attr("x1", cx).attr("x2", cx).style("opacity", 1);
-
-            let vsAvgText = "";
-            if (avgOmzet > 0) {
-                const diffPct = Math.round((((d.omzet || 0) - avgOmzet) / avgOmzet) * 100);
-                if (diffPct > 0) vsAvgText = `<span class="text-emerald-400 font-bold ml-1">(+${diffPct}% vs avg)</span>`;
-                else if (diffPct < 0) vsAvgText = `<span class="text-rose-400 font-bold ml-1">(${diffPct}% vs avg)</span>`;
-                else vsAvgText = `<span class="text-slate-400 font-bold ml-1">(Sama dgn avg)</span>`;
-            }
-
-            tooltip.html(`
-                <div class="space-y-1">
-                    <div class="flex items-center justify-between gap-2 border-b border-slate-700 pb-1">
-                        <span class="font-black text-white text-[11px]">${d.fullDay}, ${d.date}</span>
-                        ${d.isToday ? '<span class="bg-blue-600 text-white text-[8px] px-1.5 py-0.2 rounded font-black">Hari Ini</span>' : ''}
-                    </div>
-                    <div class="flex items-center justify-between gap-3 pt-0.5">
-                        <span class="text-slate-300">Pendapatan:</span>
-                        <span class="font-black text-amber-300 text-xs">${formatUang(d.omzet || 0)} ${vsAvgText}</span>
-                    </div>
-                    <div class="flex items-center justify-between gap-3 text-[10px] text-slate-400">
-                        <span>Pesanan:</span>
-                        <span class="font-bold text-white">${d.trx || 0} Transaksi</span>
-                    </div>
-                    <div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800 text-[9px]">
-                        <div><span class="text-emerald-400 font-bold">Tunai:</span> ${formatUang(d.cashAmount || 0)}</div>
-                        <div><span class="text-blue-400 font-bold">QRIS:</span> ${formatUang(d.qrisAmount || 0)}</div>
-                    </div>
-                </div>
-            `).style("display", "block").style("opacity", 1);
-
-            const wrapRect = outerWrapper.getBoundingClientRect();
-            const scrollLeft = scrollEl ? scrollEl.scrollLeft : 0;
-            const posX = (cx + margin.left) - scrollLeft;
-            const posY = cy + margin.top;
-            const tipW = tooltip.node()?.offsetWidth || 180;
-            let left = posX - tipW / 2;
-            if (left < 8) left = 8;
-            if (left + tipW > wrapRect.width - 8) left = Math.max(8, wrapRect.width - tipW - 8);
-            let top = posY - 88;
-            if (top < 8) top = posY + 18;
-            tooltip.style("left", `${left}px`).style("top", `${top}px`);
-        })
-        .on("mouseleave touchend", function() {
-            guideLine.style("opacity", 0);
-            tooltip.style("display", "none").style("opacity", 0);
-        });
-
-    if (scrollEl && scrollEl.scrollWidth > scrollEl.clientWidth) {
-        scrollEl.scrollLeft = scrollEl.scrollWidth;
+// Modul D3 Charts (./src/core/laporanCharts.js) & Ekspor PDF (./src/core/laporanPdfExport.js)
+// telah dipisah untuk mempercepat muat awal di HP pelanggan dan dimuat secara lazy saat dibutuhkan.
+window._laporanExportTarget = window._laporanExportTarget || "download";
+window.setLaporanExportTarget = async (target) => {
+    window._laporanExportTarget = target === "drive_update" ? "drive_update" : "download";
+    await window.ensureLaporanPdfModule().catch(() => {});
+    if (window._laporanPdfModuleReady && typeof window.setLaporanExportTarget === "function" && !window.setLaporanExportTarget._isStub) {
+        return window.setLaporanExportTarget(target);
     }
 };
-
-window.renderD3Chart = (data) => {
-    window._latestLaporanChartData = data;
-
-    const d3Inst = window.d3 || null;
-    if (!d3Inst) {
-        if (typeof window.ensureD3Loaded === 'function') {
-            window.ensureD3Loaded().then((loaded) => loaded && window.renderD3Chart(data));
-        }
-        return;
-    }
-
-    const chartContainer = d3Inst.select("#laporan-chart");
-    const tooltip = d3Inst.select("#d3-chart-tooltip");
-    if (!chartContainer.node()) return;
-    chartContainer.selectAll("*").remove();
-
-    if (!data || data.length === 0) {
-        chartContainer.html(`
-            <div class="flex flex-col items-center justify-center h-44 w-full text-center text-slate-400">
-                <i class="fa-solid fa-chart-column text-2xl text-slate-300 mb-2"></i>
-                <p class="text-xs font-bold text-slate-600">Tidak ada transaksi pada tanggal ini</p>
-            </div>
-        `);
-        return;
-    }
-
-    const totalOmzet = d3Inst.sum(data, d => d.omzet || 0);
-    const avgOmzet = data.length > 0 ? Math.round(totalOmzet / data.length) : 0;
-    const maxOmzet = d3Inst.max(data, d => d.omzet || 0) || 0;
-    const maxItem = data.find(d => (d.omzet || 0) === maxOmzet && maxOmzet > 0);
-
-    const statTotalEl = document.getElementById('chart-stat-total');
-    if (statTotalEl) statTotalEl.innerText = formatUang(totalOmzet);
-    const statAvgEl = document.getElementById('chart-stat-avg');
-    if (statAvgEl) statAvgEl.innerText = formatUang(avgOmzet);
-    const statMaxEl = document.getElementById('chart-stat-max');
-    if (statMaxEl) statMaxEl.innerText = formatUang(maxOmzet);
-
-    const bestEl = document.getElementById('chart-bestseller-badge');
-    if (bestEl) {
-        if (maxItem) {
-            const [dDd, dMm] = maxItem.date.split('-');
-            bestEl.innerHTML = `<i class="fa-solid fa-crown text-amber-500 mr-1"></i>Puncak: ${dDd}/${dMm} (${formatUang(maxItem.omzet)})`;
-        } else {
-            bestEl.innerHTML = `<span class="text-slate-400 font-normal">Belum ada transaksi</span>`;
-        }
-    }
-
-    // Dimensi Anti-Gepeng & Swipeable Horizontal
-    const scrollEl = document.getElementById('laporan-chart-scroll');
-    const outerWrapper = scrollEl ? scrollEl.parentElement : chartContainer.node();
-    const viewportWidth = (scrollEl && scrollEl.getBoundingClientRect().width) || 320;
-    const margin = { top: 26, right: 18, bottom: 38, left: 48 };
-    const minStep = 52; // Jarak minimal antar tanggal supaya batang & teks tanggal tidak pernah gepeng
-    const width = Math.max(viewportWidth - margin.left - margin.right, data.length * minStep, 300);
-    const height = 152;
-
-    const swipeHintEl = document.getElementById('lap-chart-swipe-hint');
-    if (swipeHintEl) {
-        swipeHintEl.style.display = (width + margin.left + margin.right) > viewportWidth + 10 ? 'flex' : 'none';
-    }
-
-    const svg = chartContainer.append("svg")
-        .attr("width", width + margin.left + margin.right)
-        .attr("height", height + margin.top + margin.bottom)
-        .attr("class", "overflow-visible select-none shrink-0")
-        .append("g")
-        .attr("transform", `translate(${margin.left},${margin.top})`);
-
-    const x = d3Inst.scaleBand()
-        .domain(data.map(d => d.date))
-        .range([0, width])
-        .padding(0.28);
-
-    const yMax = maxOmzet > 0 ? maxOmzet * 1.2 : 100000;
-    const y = d3Inst.scaleLinear()
-        .domain([0, yMax])
-        .range([height, 0])
-        .nice();
-
-    const defs = svg.append("defs");
-    const blueGrad = defs.append("linearGradient")
-        .attr("id", "omzet-gradient-blue")
-        .attr("x1", "0%").attr("y1", "0%").attr("x2", "0%").attr("y2", "100%");
-    blueGrad.append("stop").attr("offset", "0%").attr("stop-color", "#3b82f6");
-    blueGrad.append("stop").attr("offset", "100%").attr("stop-color", "#1d4ed8");
-
-    const emeraldGrad = defs.append("linearGradient")
-        .attr("id", "omzet-gradient-peak")
-        .attr("x1", "0%").attr("y1", "0%").attr("x2", "0%").attr("y2", "100%");
-    emeraldGrad.append("stop").attr("offset", "0%").attr("stop-color", "#10b981");
-    emeraldGrad.append("stop").attr("offset", "100%").attr("stop-color", "#047857");
-
-    svg.append("g")
-        .attr("class", "grid")
-        .call(d3Inst.axisLeft(y).ticks(4).tickSize(-width).tickFormat(""))
-        .selectAll(".tick line")
-        .attr("stroke", "#f1f5f9")
-        .attr("stroke-dasharray", "3,3");
-    svg.select(".grid .domain").remove();
-
-    const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-    const fullDayNames = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-
-    const barGroups = svg.selectAll(".bar-group")
-        .data(data)
-        .enter().append("g")
-        .attr("class", "bar-group cursor-pointer");
-
-    barGroups.append("rect")
-        .attr("x", d => x(d.date)).attr("y", 0)
-        .attr("width", x.bandwidth()).attr("height", height)
-        .attr("fill", "#f8fafc").attr("rx", 5).attr("ry", 5);
-
-    const placeTooltip = (event, d) => {
-        const parts = d.date.split('-');
-        const dt = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
-        const fullDate = `${fullDayNames[dt.getDay()]}, ${parts[0]} ${monthNames[dt.getMonth()]} ${parts[2]}`;
-        tooltip.html(`
-            <div class="flex items-center gap-1.5 text-slate-300 font-bold border-b border-slate-700/60 pb-1 mb-1">
-                <i class="fa-regular fa-calendar text-[9px] text-blue-400"></i>
-                <span>${fullDate}</span>
-            </div>
-            <div class="text-amber-400 font-black text-xs leading-none mt-1">${formatUang(d.omzet)}</div>
-            <div class="text-emerald-300 font-bold text-[9px] mt-1">HPP Menu: ${formatUang(d.hpp || 0)}</div>
-            <div class="text-slate-300 font-bold text-[9px] mt-0.5 flex items-center justify-between gap-3">
-                <span>Transaksi:</span>
-                <span class="text-white font-black">${d.trx || 0} Selesai</span>
-            </div>
-        `);
-        tooltip.classed("hidden", false);
-
-        const wrapRect = outerWrapper.getBoundingClientRect();
-        const clientX = event.touches?.[0]?.clientX ?? event.clientX ?? (wrapRect.left + wrapRect.width / 2);
-        const clientY = event.touches?.[0]?.clientY ?? event.clientY ?? (wrapRect.top + wrapRect.height / 2);
-        const mouseX = clientX - wrapRect.left;
-        const mouseY = clientY - wrapRect.top;
-        const tipW = tooltip.node()?.offsetWidth || 130;
-        let leftPos = mouseX - (tipW / 2);
-        if (leftPos < 8) leftPos = 8;
-        if (leftPos + tipW > wrapRect.width - 8) leftPos = Math.max(8, wrapRect.width - tipW - 8);
-        let topPos = mouseY - 78;
-        if (topPos < 5) topPos = mouseY + 15;
-        tooltip.style("left", `${leftPos}px`).style("top", `${topPos}px`);
-    };
-
-    barGroups.append("rect")
-        .attr("class", "bar-rect")
-        .attr("x", d => x(d.date))
-        .attr("y", d => d.omzet > 0 ? y(d.omzet) : height - 3)
-        .attr("width", x.bandwidth())
-        .attr("height", d => d.omzet > 0 ? Math.max(height - y(d.omzet), 3) : 3)
-        .attr("fill", d => {
-            if (d.omzet === 0) return "#cbd5e1";
-            if (maxItem && d.date === maxItem.date) return "url(#omzet-gradient-peak)";
-            return "url(#omzet-gradient-blue)";
-        })
-        .attr("rx", 5).attr("ry", 5)
-        .on("mouseenter touchstart", function(event, d) {
-            d3Inst.select(this).attr("opacity", "0.85");
-            placeTooltip(event, d);
-        })
-        .on("mousemove", function(event, d) {
-            placeTooltip(event, d);
-        })
-        .on("mouseleave touchend", function() {
-            d3Inst.select(this).attr("opacity", "1");
-            tooltip.classed("hidden", true);
-        });
-
-    barGroups.each(function(d) {
-        const g = d3Inst.select(this);
-        const isPeak = maxItem && d.date === maxItem.date;
-        if (isPeak) {
-            g.append("text")
-                .attr("class", "text-[10px]")
-                .attr("x", x(d.date) + (x.bandwidth() / 2))
-                .attr("y", y(d.omzet) - 13)
-                .attr("text-anchor", "middle")
-                .text("👑");
-        }
-        if (d.omzet > 0) {
-            const labelText = d.omzet >= 1000000
-                ? (d.omzet / 1000000).toFixed(1).replace('.0', '') + 'M'
-                : (d.omzet >= 1000 ? Math.round(d.omzet / 1000) + 'K' : d.omzet);
-            g.append("text")
-                .attr("class", `label text-[8px] font-black ${isPeak ? 'fill-emerald-600' : 'fill-slate-600'}`)
-                .attr("x", x(d.date) + (x.bandwidth() / 2))
-                .attr("y", y(d.omzet) - 3)
-                .attr("text-anchor", "middle")
-                .text(labelText);
-        }
-    });
-
-    const xAxis = svg.append("g")
-        .attr("transform", `translate(0,${height})`)
-        .call(d3Inst.axisBottom(x).tickSize(0).tickPadding(6));
-    xAxis.select(".domain").remove();
-    xAxis.selectAll(".tick text").each(function(tgl) {
-        const parts = tgl.split('-');
-        const dt = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
-        const dName = dayNames[dt.getDay()];
-        const dNum = `${parts[0]}/${parts[1]}`;
-        const t = d3Inst.select(this).text("").attr("class", "text-[8px] font-bold fill-slate-500");
-        t.append("tspan").attr("x", 0).attr("dy", "0.8em").text(dName);
-        t.append("tspan").attr("x", 0).attr("dy", "1.1em").attr("class", "text-[7px] font-semibold fill-slate-400").text(dNum);
-    });
-
-    const yAxis = svg.append("g")
-        .call(d3Inst.axisLeft(y).ticks(4).tickFormat(d => {
-            if (d === 0) return "0";
-            if (d >= 1000000) return (d / 1000000).toFixed(1).replace('.0', '') + 'M';
-            if (d >= 1000) return Math.round(d / 1000) + 'K';
-            return d;
-        }).tickSize(0).tickPadding(6));
-    yAxis.select(".domain").remove();
-    yAxis.selectAll("text").attr("class", "text-[8px] font-bold fill-slate-400");
-
-    // Scroll ke akhir (hari terbaru) jika grafik melebar horizontal
-    if (scrollEl && scrollEl.scrollWidth > scrollEl.clientWidth) {
-        const idxPeak = data.findIndex(d => d.omzet > 0);
-        if (idxPeak >= 0) {
-            scrollEl.scrollLeft = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
-        }
+window.setLaporanExportTarget._isStub = true;
+window.downloadLaporanPDF = async (...args) => {
+    dialogService.toast("Menyiapkan modul PDF...", "info", 1400);
+    await window.ensureLaporanPdfModule();
+    if (typeof window.downloadLaporanPDF === "function" && !window.downloadLaporanPDF._isStub) {
+        return window.downloadLaporanPDF(...args);
     }
 };
-
-window.renderGlobalBranchChart = (outlets) => {
-    window._latestGlobalBranchData = outlets;
-    const d3Inst = window.d3 || null;
-    if (!d3Inst) {
-        if (typeof window.ensureD3Loaded === 'function') {
-            window.ensureD3Loaded().then((loaded) => loaded && window.renderGlobalBranchChart(outlets));
-        }
-        return;
-    }
-
-    const chartContainer = d3Inst.select("#global-branch-chart");
-    const tooltip = d3Inst.select("#global-branch-tooltip");
-    if (!chartContainer.node()) return;
-    chartContainer.selectAll("*").remove();
-
-    if (!outlets || outlets.length === 0) {
-        chartContainer.html(`<div class="flex items-center justify-center h-44 w-full text-xs text-slate-400 font-bold">Belum ada data outlet</div>`);
-        return;
-    }
-
-    const scrollEl = document.getElementById('global-branch-scroll');
-    const outerWrapper = scrollEl ? scrollEl.parentElement : chartContainer.node();
-    const viewportWidth = (scrollEl && scrollEl.getBoundingClientRect().width) || 320;
-    const margin = { top: 24, right: 20, bottom: 42, left: 54 };
-    const minStep = 148;
-    const width = Math.max(viewportWidth - margin.left - margin.right, outlets.length * minStep, 320);
-    const height = 152;
-
-    const svg = chartContainer.append("svg")
-        .attr("width", width + margin.left + margin.right)
-        .attr("height", height + margin.top + margin.bottom)
-        .attr("class", "overflow-visible select-none shrink-0")
-        .append("g")
-        .attr("transform", `translate(${margin.left},${margin.top})`);
-
-    const x0 = d3Inst.scaleBand()
-        .domain(outlets.map(o => o.label))
-        .range([0, width])
-        .paddingInner(0.24);
-
-    const subKeys = ['omzet', 'biaya', 'laba'];
-    const x1 = d3Inst.scaleBand()
-        .domain(subKeys)
-        .range([0, x0.bandwidth()])
-        .padding(0.12);
-
-    const maxVal = d3Inst.max(outlets, o => Math.max(o.omzet, o.hppTerjual + o.bebanOps + o.gajiPeriode, Math.max(o.labaBersihHpp, 0))) || 100000;
-    const y = d3Inst.scaleLinear()
-        .domain([0, maxVal * 1.2])
-        .range([height, 0])
-        .nice();
-
-    svg.append("g")
-        .attr("class", "grid")
-        .call(d3Inst.axisLeft(y).ticks(4).tickSize(-width).tickFormat(""))
-        .selectAll(".tick line")
-        .attr("stroke", "#f1f5f9")
-        .attr("stroke-dasharray", "3,3");
-    svg.select(".grid .domain").remove();
-
-    const colorMap = { omzet: '#3b82f6', biaya: '#f59e0b', laba: '#10b981' };
-    const labelMap = { omzet: 'Omzet', biaya: 'Modal+Gaji', laba: 'Laba' };
-
-    const groups = svg.selectAll(".outlet-group")
-        .data(outlets)
-        .enter().append("g")
-        .attr("transform", d => `translate(${x0(d.label)},0)`)
-        .attr("class", "cursor-pointer");
-
-    groups.each(function(o) {
-        const g = d3Inst.select(this);
-        const biayaTotal = o.hppTerjual + o.bebanOps + o.gajiPeriode;
-        const series = [
-            { key: 'omzet', val: o.omzet },
-            { key: 'biaya', val: biayaTotal },
-            { key: 'laba', val: Math.max(o.labaBersihHpp, 0) }
-        ];
-
-        g.selectAll("rect")
-            .data(series)
-            .enter().append("rect")
-            .attr("x", s => x1(s.key))
-            .attr("y", s => s.val > 0 ? y(s.val) : height - 2)
-            .attr("width", x1.bandwidth())
-            .attr("height", s => s.val > 0 ? Math.max(height - y(s.val), 2) : 2)
-            .attr("fill", s => colorMap[s.key])
-            .attr("rx", 4);
-
-        series.forEach(s => {
-            if (s.val > 0) {
-                const txt = s.val >= 1000000
-                    ? (s.val / 1000000).toFixed(1).replace('.0', '') + 'M'
-                    : (s.val >= 1000 ? Math.round(s.val / 1000) + 'K' : s.val);
-                g.append("text")
-                    .attr("x", x1(s.key) + x1.bandwidth() / 2)
-                    .attr("y", y(s.val) - 4)
-                    .attr("text-anchor", "middle")
-                    .attr("class", "text-[7px] font-black fill-slate-600")
-                    .text(txt);
-            }
-        });
-    })
-    .on("mouseenter touchstart", function(event, o) {
-        const biayaTotal = o.hppTerjual + o.bebanOps + o.gajiPeriode;
-        tooltip.html(`
-            <div class="font-black text-white text-[11px] border-b border-slate-700 pb-1 mb-1">${o.label} (${o.trx} Trx)</div>
-            <div class="flex justify-between gap-3"><span class="text-blue-300">Omzet:</span><span class="font-black">${formatUang(o.omzet)}</span></div>
-            <div class="flex justify-between gap-3"><span class="text-amber-300">HPP+Ops+Gaji:</span><span class="font-black">${formatUang(biayaTotal)}</span></div>
-            <div class="flex justify-between gap-3"><span class="text-emerald-300">Laba Bersih:</span><span class="font-black">${formatUang(o.labaBersihHpp)}</span></div>
-            <div class="flex justify-between gap-3 text-[9px] text-slate-400 pt-1 border-t border-slate-800 mt-1"><span>Kulakan: ${formatUang(o.kulakan)}</span><span>Stok: ${formatUang(o.nilaiAsetStok)}</span></div>
-        `).classed("hidden", false);
-
-        const wrapRect = outerWrapper.getBoundingClientRect();
-        const clientX = event.touches?.[0]?.clientX ?? event.clientX ?? (wrapRect.left + wrapRect.width / 2);
-        const mouseX = clientX - wrapRect.left;
-        const tipW = tooltip.node()?.offsetWidth || 160;
-        let left = mouseX - tipW / 2;
-        if (left < 8) left = 8;
-        if (left + tipW > wrapRect.width - 8) left = Math.max(8, wrapRect.width - tipW - 8);
-        tooltip.style("left", `${left}px`).style("top", `8px`);
-    })
-    .on("mouseleave touchend", function() {
-        tooltip.classed("hidden", true);
-    });
-
-    const xAxis = svg.append("g")
-        .attr("transform", `translate(0,${height})`)
-        .call(d3Inst.axisBottom(x0).tickSize(0).tickPadding(8));
-    xAxis.select(".domain").remove();
-    xAxis.selectAll("text")
-        .attr("class", "text-[9px] font-black fill-slate-700")
-        .text(lbl => lbl.length > 16 ? lbl.slice(0, 15) + '…' : lbl);
-
-    // Legend inline top-right
-    const leg = svg.append("g").attr("transform", `translate(0, -14)`);
-    subKeys.forEach((k, idx) => {
-        const lg = leg.append("g").attr("transform", `translate(${idx * 78}, 0)`);
-        lg.append("rect").attr("width", 8).attr("height", 8).attr("rx", 2).attr("fill", colorMap[k]);
-        lg.append("text").attr("x", 11).attr("y", 7).attr("class", "text-[8px] font-bold fill-slate-500").text(labelMap[k]);
-    });
-
-    const yAxis = svg.append("g")
-        .call(d3Inst.axisLeft(y).ticks(4).tickFormat(d => {
-            if (d === 0) return "0";
-            if (d >= 1000000) return (d / 1000000).toFixed(1).replace('.0', '') + 'M';
-            if (d >= 1000) return Math.round(d / 1000) + 'K';
-            return d;
-        }).tickSize(0).tickPadding(6));
-    yAxis.select(".domain").remove();
-    yAxis.selectAll("text").attr("class", "text-[8px] font-bold fill-slate-400");
-};
-
-// Registrasi Listener Resize & ResizeObserver Otomatis Responsif untuk Semua Grafik D3.js
-window.redrawActiveLaporanCharts = () => {
-    const hasilEl = document.getElementById('hasil-laporan');
-    if (!hasilEl || hasilEl.classList.contains('hidden')) return;
-    if (window._latestSalesTrendData && document.getElementById('sales-trend-chart')) {
-        window.renderSalesTrendChart(window._latestSalesTrendData);
-    }
-    if (window._latestLaporanChartData && document.getElementById('laporan-chart')) {
-        window.renderD3Chart(window._latestLaporanChartData);
-    }
-    if (window._latestGlobalBranchData && document.getElementById('global-branch-chart') && !document.getElementById('panel-global-outlets')?.classList.contains('hidden')) {
-        window.renderGlobalBranchChart(window._latestGlobalBranchData);
-    }
-    if (window._latestKategoriData && document.getElementById('laporan-pie-chart')) {
-        window.renderPieChart(window._latestKategoriData);
+window.downloadLaporanPDF._isStub = true;
+window.downloadLaporanPDFMode = async (...args) => {
+    dialogService.toast("Menyiapkan laporan PDF...", "info", 1400);
+    await window.ensureLaporanPdfModule();
+    if (typeof window.downloadLaporanPDFMode === "function" && !window.downloadLaporanPDFMode._isStub) {
+        return window.downloadLaporanPDFMode(...args);
     }
 };
-
-window.attachLaporanResizeObserver = () => {
-    const hasilEl = document.getElementById('hasil-laporan');
-    if (!hasilEl || typeof ResizeObserver === 'undefined') return;
-    if (window._laporanObservedEl === hasilEl) return;
-    if (window._laporanResizeObserver) {
-        try { window._laporanResizeObserver.disconnect(); } catch (e) {}
-    }
-    window._laporanObservedEl = hasilEl;
-    let lastW = hasilEl.clientWidth;
-    window._laporanResizeObserver = new ResizeObserver((entries) => {
-        const entry = entries[0];
-        if (!entry) return;
-        const newW = Math.round(entry.contentRect.width);
-        if (newW <= 0 || Math.abs(newW - lastW) < 4) return;
-        lastW = newW;
-        clearTimeout(window._laporanResizeDebounce);
-        window._laporanResizeDebounce = setTimeout(() => {
-            window.redrawActiveLaporanCharts();
-        }, 90);
-    });
-    window._laporanResizeObserver.observe(hasilEl);
-};
-
-if (!window._laporanChartsResizeBound) {
-    window._laporanChartsResizeBound = true;
-    window.addEventListener('resize', () => {
-        clearTimeout(window._laporanResizeDebounce);
-        window._laporanResizeDebounce = setTimeout(() => {
-            window.redrawActiveLaporanCharts();
-        }, 90);
-    });
-};
-
-window.renderPieChart = (kategoriData) => {
-    window._latestKategoriData = kategoriData;
-
-    const d3Inst = window.d3 || null;
-    if (!d3Inst) {
-        if (typeof window.ensureD3Loaded === 'function') {
-            window.ensureD3Loaded().then((loaded) => loaded && window.renderPieChart(kategoriData));
-        }
-        return;
-    }
-
-    const chartContainer = d3Inst.select("#laporan-pie-chart");
-    const legendContainer = d3Inst.select("#pie-legend");
-    const tooltip = d3Inst.select("#d3-pie-tooltip");
-
-    if (!chartContainer.node()) return;
-
-    chartContainer.selectAll("*").remove();
-    legendContainer.selectAll("*").remove();
-
-    // Validasi data kosong
-    if (!kategoriData || Object.keys(kategoriData).length === 0) {
-        chartContainer.html(`
-            <div class="flex flex-col items-center justify-center h-48 text-center text-slate-400">
-                <div class="w-12 h-12 shrink-0 rounded-full bg-slate-100 flex items-center justify-center text-slate-300 mb-2">
-                    <i class="fa-solid fa-chart-pie text-xl"></i>
-                </div>
-                <p class="text-xs font-bold text-slate-600">Belum ada produk terjual</p>
-                <p class="text-[10px] text-slate-400">Data rincian produk belum tersedia pada rentang waktu ini.</p>
-                <button onclick="window.setFilterCepat('bulan-ini')" class="mt-2 text-[10px] font-bold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-md border border-amber-100 hover:bg-amber-100 transition">
-                    <i class="fa-solid fa-layer-group mr-1"></i>Lihat Komposisi Bulan Ini
-                </button>
-            </div>
-        `);
-        const statQty = document.getElementById('pie-stat-qty');
-        if (statQty) statQty.innerText = '0 Pcs';
-        const statCat = document.getElementById('pie-stat-top-cat');
-        if (statCat) statCat.innerText = '-';
-        const statProd = document.getElementById('pie-stat-top-product');
-        if (statProd) statProd.innerText = '-';
-        const footerBest = document.getElementById('pie-bestseller-footer');
-        if (footerBest) footerBest.innerHTML = `<span class="text-slate-400 font-normal">Belum ada transaksi</span>`;
-        return;
-    }
-
-    // Normalisasi struktur data kategori (mendukung objek lengkap maupun nominal angka)
-    const data = Object.entries(kategoriData).map(([catKey, val]) => {
-        if (typeof val === 'number') {
-            return {
-                label: catKey,
-                omzet: val,
-                qty: 1,
-                topProduct: { name: catKey, qty: 1, omzet: val },
-                topProductsList: [{ name: catKey, qty: 1, omzet: val }]
-            };
-        }
-        return {
-            label: val.name || catKey,
-            omzet: Number(val.omzet || 0),
-            qty: Number(val.qty || 0),
-            topProduct: val.topProduct || null,
-            topProductsList: val.topProductsList || []
-        };
-    }).filter(d => d.qty > 0 || d.omzet > 0)
-      .sort((a, b) => b.qty - a.qty || b.omzet - a.omzet);
-
-    if (data.length === 0) {
-        chartContainer.html(`
-            <div class="flex flex-col items-center justify-center h-48 text-center text-slate-400">
-                <div class="w-12 h-12 shrink-0 rounded-full bg-slate-100 flex items-center justify-center text-slate-300 mb-2">
-                    <i class="fa-solid fa-chart-pie text-xl"></i>
-                </div>
-                <p class="text-xs font-bold text-slate-600">Belum ada penjualan selesai</p>
-                <button onclick="window.setFilterCepat('bulan-ini')" class="mt-2 text-[10px] font-bold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-md border border-amber-100 hover:bg-amber-100 transition">
-                    <i class="fa-solid fa-layer-group mr-1"></i>Lihat Komposisi Bulan Ini
-                </button>
-            </div>
-        `);
-        return;
-    }
-
-    // Kalkulasi Total Kuantitas dan Omzet
-    const totalQty = d3Inst.sum(data, d => d.qty || 0);
-    const totalOmzet = d3Inst.sum(data, d => d.omzet || 0);
-
-    // Cari Menu Juara Terlaris Absolut di Seluruh Kategori
-    let topOverallProduct = null;
-    data.forEach(catItem => {
-        (catItem.topProductsList || []).forEach(prod => {
-            if (!topOverallProduct || prod.qty > topOverallProduct.qty || (prod.qty === topOverallProduct.qty && prod.omzet > topOverallProduct.omzet)) {
-                topOverallProduct = { ...prod, category: catItem.label };
-            }
-        });
-    });
-
-    // Perbarui 3 Kartu Statistik di Header Panel Pie Chart
-    const statQtyEl = document.getElementById('pie-stat-qty');
-    if (statQtyEl) statQtyEl.innerText = `${totalQty} Pcs`;
-
-    const statTopCatEl = document.getElementById('pie-stat-top-cat');
-    if (statTopCatEl && data[0]) {
-        const topCatPct = totalQty > 0 ? Math.round((data[0].qty / totalQty) * 100) : 0;
-        statTopCatEl.innerText = `${data[0].label} (${topCatPct}%)`;
-    }
-
-    const statTopProdEl = document.getElementById('pie-stat-top-product');
-    if (statTopProdEl) {
-        statTopProdEl.innerText = topOverallProduct ? `${topOverallProduct.name} (${topOverallProduct.qty}x)` : '-';
-    }
-
-    const footerBestEl = document.getElementById('pie-bestseller-footer');
-    if (footerBestEl) {
-        if (topOverallProduct) {
-            footerBestEl.innerHTML = `<i class="fa-solid fa-crown text-amber-500 mr-1"></i>Menu Juara: ${topOverallProduct.name} (${topOverallProduct.qty} Pcs)`;
-        } else {
-            footerBestEl.innerHTML = `<span class="text-slate-400 font-normal">Belum ada transaksi</span>`;
-        }
-    }
-
-    // Dimensi Responsif
-    const containerNode = chartContainer.node();
-    const clientWidth = (containerNode && containerNode.getBoundingClientRect().width) || 300;
-    const width = Math.max(clientWidth, 220);
-    const height = 208; // Sesuai dengan h-52 grafik batang
-    const radius = Math.min(width, height) / 2 - 12;
-    const innerRadius = radius * 0.52; // Lubang Donut Modern
-    const outerRadius = radius * 0.88;
-    const hoverOuterRadius = radius * 0.95;
-
-    // Palette Warna High-Contrast & Elegan
-    const colorScale = d3Inst.scaleOrdinal()
-        .domain(data.map(d => d.label))
-        .range(["#3b82f6", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316", "#14b8a6", "#64748b"]);
-
-    // Buat Wadah SVG D3
-    const svg = chartContainer.append("svg")
-        .attr("width", width)
-        .attr("height", height)
-        .attr("class", "overflow-visible select-none")
-        .append("g")
-        .attr("transform", `translate(${width / 2},${height / 2})`);
-
-    // D3 Pie Layout & Generator Arc
-    const pie = d3Inst.pie()
-        .value(d => d.qty > 0 ? d.qty : (d.omzet || 1))
-        .sort(null);
-
-    const arc = d3Inst.arc()
-        .innerRadius(innerRadius)
-        .outerRadius(outerRadius)
-        .cornerRadius(4)
-        .padAngle(0.025);
-
-    const hoverArc = d3Inst.arc()
-        .innerRadius(innerRadius)
-        .outerRadius(hoverOuterRadius)
-        .cornerRadius(4)
-        .padAngle(0.025);
-
-    const arcLabel = d3Inst.arc()
-        .innerRadius(radius * 0.70)
-        .outerRadius(radius * 0.70);
-
-    // Grup Donut Center (Informasi Dinamis di Tengah Lingkaran)
-    const centerGroup = svg.append("g")
-        .attr("class", "center-donut-info pointer-events-none");
-
-    const centerTop = centerGroup.append("text")
-        .attr("class", "fill-slate-400 text-[8px] font-black uppercase tracking-wider")
-        .attr("text-anchor", "middle")
-        .attr("dy", "-0.8em")
-        .text("TOTAL TERJUAL");
-
-    const centerMain = centerGroup.append("text")
-        .attr("class", "fill-slate-800 text-sm font-black tracking-tight")
-        .attr("text-anchor", "middle")
-        .attr("dy", "0.45em")
-        .text(`${totalQty} Pcs`);
-
-    const centerSub = centerGroup.append("text")
-        .attr("class", "fill-emerald-600 text-[8px] font-bold")
-        .attr("text-anchor", "middle")
-        .attr("dy", "1.75em")
-        .text(`${data.length} Kategori`);
-
-    // Gambar Irisan Pie Chart (Slices)
-    const slices = svg.selectAll(".slice")
-        .data(pie(data))
-        .enter().append("g")
-        .attr("class", "slice cursor-pointer");
-
-    slices.append("path")
-        .attr("d", arc)
-        .attr("fill", d => colorScale(d.data.label))
-        .attr("stroke", "#ffffff")
-        .attr("stroke-width", "2.5px")
-        .style("transition", "opacity 0.2s, transform 0.2s")
-        .on("mouseenter", function(event, d) {
-            d3Inst.select(this)
-                .transition().duration(150)
-                .attr("d", hoverArc)
-                .attr("opacity", 0.9);
-
-            const percentage = totalQty > 0 ? ((d.data.qty / totalQty) * 100).toFixed(1) : '0';
-
-            // Perbarui Pusat Donut Secara Realtime
-            centerTop.text(d.data.label.length > 11 ? d.data.label.substring(0, 10) + '..' : d.data.label);
-            centerMain.text(`${percentage}%`);
-            centerSub.text(`${d.data.qty} Pcs (${formatUang(d.data.omzet)})`);
-
-            // Isi Tooltip Melayang
-            let bestProductHtml = "";
-            if (d.data.topProduct && d.data.topProduct.name && d.data.topProduct.name !== '-') {
-                bestProductHtml = `
-                    <div class="mt-1 pt-1 border-t border-slate-700/60 flex items-center justify-between text-[9px]">
-                        <span class="text-amber-400 font-black flex items-center gap-1"><i class="fa-solid fa-crown text-[8px]"></i> Menu Terlaris:</span>
-                        <span class="text-white font-bold truncate max-w-[130px] ml-1">${d.data.topProduct.name} (${d.data.topProduct.qty}x)</span>
-                    </div>
-                `;
-            }
-
-            tooltip.html(`
-                <div class="flex items-center justify-between gap-2 text-slate-300 font-bold border-b border-slate-700/60 pb-1 mb-1">
-                    <div class="flex items-center gap-1.5 truncate">
-                        <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${colorScale(d.data.label)}"></span>
-                        <span class="text-white font-black truncate">${d.data.label}</span>
-                    </div>
-                    <span class="bg-amber-400/20 text-amber-300 border border-amber-400/30 px-1.5 py-0.2 rounded text-[8px] font-black">${percentage}%</span>
-                </div>
-                <div class="flex items-center justify-between text-[9px] text-slate-300 font-bold mt-1">
-                    <span>Kuantitas:</span>
-                    <span class="text-white font-black">${d.data.qty} Pcs Terjual</span>
-                </div>
-                <div class="flex items-center justify-between text-[9px] text-slate-300 font-bold mt-0.5">
-                    <span>Total Omzet:</span>
-                    <span class="text-emerald-400 font-black">${formatUang(d.data.omzet)}</span>
-                </div>
-                ${bestProductHtml}
-            `);
-            tooltip.classed("hidden", false);
-
-            // Posisi Tooltip Melayang
-            const chartBox = chartContainer.node().getBoundingClientRect();
-            const mouseX = event.clientX - chartBox.left;
-            const mouseY = event.clientY - chartBox.top;
-
-            const tooltipNode = tooltip.node();
-            const tipWidth = tooltipNode ? tooltipNode.offsetWidth : 140;
-            let leftPos = mouseX - (tipWidth / 2);
-            if (leftPos < 6) leftPos = 6;
-            if (leftPos + tipWidth > chartBox.width - 6) leftPos = chartBox.width - tipWidth - 6;
-            let topPos = mouseY - 70;
-            if (topPos < 5) topPos = mouseY + 18;
-
-            tooltip.style("left", `${leftPos}px`).style("top", `${topPos}px`);
-        })
-        .on("mousemove", function(event) {
-            const chartBox = chartContainer.node().getBoundingClientRect();
-            const mouseX = event.clientX - chartBox.left;
-            const mouseY = event.clientY - chartBox.top;
-
-            const tooltipNode = tooltip.node();
-            const tipWidth = tooltipNode ? tooltipNode.offsetWidth : 140;
-            let leftPos = mouseX - (tipWidth / 2);
-            if (leftPos < 6) leftPos = 6;
-            if (leftPos + tipWidth > chartBox.width - 6) leftPos = chartBox.width - tipWidth - 6;
-            let topPos = mouseY - 70;
-            if (topPos < 5) topPos = mouseY + 18;
-
-            tooltip.style("left", `${leftPos}px`).style("top", `${topPos}px`);
-        })
-        .on("mouseleave", function() {
-            d3Inst.select(this)
-                .transition().duration(150)
-                .attr("d", arc)
-                .attr("opacity", 1);
-
-            // Kembalikan Teks Donut Center ke Status Default
-            centerTop.text("TOTAL TERJUAL");
-            centerMain.text(`${totalQty} Pcs`);
-            centerSub.text(`${data.length} Kategori`);
-
-            tooltip.classed("hidden", true);
-        });
-
-    // Label Persentase di atas Arc Irisan Besar (> 7%)
-    slices.append("text")
-        .attr("transform", d => `translate(${arcLabel.centroid(d)})`)
-        .attr("text-anchor", "middle")
-        .attr("class", "text-[8px] font-black fill-white pointer-events-none drop-shadow-sm")
-        .text(d => {
-            const pct = totalQty > 0 ? Math.round((d.data.qty / totalQty) * 100) : 0;
-            return pct >= 8 ? `${pct}%` : '';
-        });
-
-    // Render Legenda Interaktif dengan Rincian Produk Terlaris Tiap Kategori
-    data.forEach((d, idx) => {
-        const percentage = totalQty > 0 ? ((d.qty / totalQty) * 100).toFixed(1) : '0';
-        const color = colorScale(d.label);
-
-        const card = legendContainer.append("div")
-            .attr("class", "flex flex-col p-2 bg-slate-50 hover:bg-slate-100 transition rounded-xl border border-slate-100 cursor-pointer shadow-2xs")
-            .on("mouseenter", () => {
-                slices.filter(s => s.data.label === d.label)
-                    .select("path")
-                    .transition().duration(150)
-                    .attr("d", hoverArc)
-                    .attr("opacity", 0.9);
-
-                centerTop.text(d.label.length > 11 ? d.label.substring(0, 10) + '..' : d.label);
-                centerMain.text(`${percentage}%`);
-                centerSub.text(`${d.qty} Pcs (${formatUang(d.omzet)})`);
-            })
-            .on("mouseleave", () => {
-                slices.filter(s => s.data.label === d.label)
-                    .select("path")
-                    .transition().duration(150)
-                    .attr("d", arc)
-                    .attr("opacity", 1);
-
-                centerTop.text("TOTAL TERJUAL");
-                centerMain.text(`${totalQty} Pcs`);
-                centerSub.text(`${data.length} Kategori`);
-            });
-
-        card.html(`
-            <div class="flex items-center justify-between">
-                <div class="flex items-center gap-1.5 min-w-0">
-                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${color}"></span>
-                    <span class="text-[10px] font-black text-slate-800 truncate">${d.label}</span>
-                </div>
-                <span class="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 shadow-2xs">${percentage}%</span>
-            </div>
-            <div class="flex items-center justify-between mt-1 text-[8px] font-bold text-slate-400">
-                <span>${d.qty} Pcs Terjual</span>
-                <span class="text-slate-700 font-black">${formatUang(d.omzet)}</span>
-            </div>
-            ${d.topProduct && d.topProduct.name && d.topProduct.name !== '-' ? `
-                <div class="mt-1 pt-1 border-t border-slate-200/60 text-[8px] font-bold text-amber-600 truncate flex items-center gap-1">
-                    <i class="fa-solid fa-crown text-[7px] text-amber-500 shrink-0"></i>
-                    <span class="truncate">Top: ${d.topProduct.name} (${d.topProduct.qty}x)</span>
-                </div>
-            ` : ''}
-        `);
-    });
-};
-
-// ============================================================================
-// MODUL EKSPOR PDF RINGKASAN PENJUALAN & ANALITIK KEUANGAN (jsPDF & AutoTable)
-// ============================================================================
-
-/**
- * Konversi elemen SVG grafik D3.js menjadi PNG DataURL beresolusi tinggi untuk dokumen PDF.
- */
-async function chartSvgToPngDataUrl(svgSelector) {
-    try {
-        const svgEl = document.querySelector(svgSelector);
-        if (!svgEl) return null;
-
-        const clone = svgEl.cloneNode(true);
-        const rect = svgEl.getBoundingClientRect();
-        const width = Math.max(rect.width || 480, 360);
-        const height = Math.max(rect.height || 220, 180);
-
-        clone.setAttribute('width', width);
-        clone.setAttribute('height', height);
-        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-
-        // Pastikan gaya teks terinline agar terbaca di dalam konteks canvas
-        const texts = clone.querySelectorAll('text');
-        texts.forEach(t => {
-            const computed = window.getComputedStyle(t);
-            t.setAttribute('font-family', 'Helvetica, Arial, sans-serif');
-            if (!t.getAttribute('fill')) t.setAttribute('fill', computed.fill || '#1e293b');
-        });
-
-        const svgXml = new XMLSerializer().serializeToString(clone);
-        const svgBlob = new Blob([svgXml], { type: 'image/svg+xml;charset=utf-8' });
-        const URL = window.URL || window.webkitURL || window;
-        const blobUrl = URL.createObjectURL(svgBlob);
-
-        return await new Promise((resolve) => {
-            const img = new Image();
-            img.onload = () => {
-                try {
-                    const canvas = document.createElement('canvas');
-                    const scale = 2; // Resolusi tajam Retina/High-DPI
-                    canvas.width = width * scale;
-                    canvas.height = height * scale;
-                    const ctx = canvas.getContext('2d');
-                    ctx.fillStyle = '#ffffff';
-                    ctx.fillRect(0, 0, canvas.width, canvas.height);
-                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                    const pngData = canvas.toDataURL('image/png');
-                    URL.revokeObjectURL(blobUrl);
-                    resolve({ dataUrl: pngData, width, height });
-                } catch (e) {
-                    URL.revokeObjectURL(blobUrl);
-                    resolve(null);
-                }
-            };
-            img.onerror = () => {
-                URL.revokeObjectURL(blobUrl);
-                resolve(null);
-            };
-            img.src = blobUrl;
-        });
-    } catch (e) {
-        console.warn("Gagal render SVG chart ke image:", e);
-        return null;
-    }
-}
-
-/**
- * Menghasilkan dan mengunduh ringkasan laporan penjualan resmi berformat PDF
- * dengan visualisasi grafik D3.js, rincian omzet, dan tabel analitik.
- */
-window._laporanExportTarget = window._laporanExportTarget || 'download';
-window.setLaporanExportTarget = (target) => {
-    const clean = target === 'drive_update' ? 'drive_update' : 'download';
-    window._laporanExportTarget = clean;
-    document.querySelectorAll('#laporan-export-target-toggle button[data-exp-target]').forEach(btn => {
-        const active = btn.getAttribute('data-exp-target') === clean;
-        if (btn.getAttribute('data-exp-target') === 'drive_update') {
-            btn.className = active
-                ? 'px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer whitespace-nowrap bg-emerald-600 text-white shadow-xs'
-                : 'px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer whitespace-nowrap text-slate-600 hover:text-slate-900';
-        } else {
-            btn.className = active
-                ? 'px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer whitespace-nowrap bg-slate-900 text-white shadow-xs'
-                : 'px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer whitespace-nowrap text-slate-600 hover:text-slate-900';
-        }
-    });
-    if (typeof window.tampilkanNotifikasi === 'function') {
-        window.tampilkanNotifikasi(
-            clean === 'drive_update'
-                ? 'Mode ekspor: Update file online di Google Drive.'
-                : 'Mode ekspor: Unduh file baru ke perangkat.',
-            'info',
-            1800
-        );
+window.downloadLaporanPDFMode._isStub = true;
+window.cetakRingkasLaporanHarian = async (...args) => {
+    dialogService.toast("Menyiapkan ringkasan cetak...", "info", 1400);
+    await window.ensureLaporanPdfModule();
+    if (typeof window.cetakRingkasLaporanHarian === "function" && !window.cetakRingkasLaporanHarian._isStub) {
+        return window.cetakRingkasLaporanHarian(...args);
     }
 };
-
-window.downloadLaporanPDF = async function(options = {}) {
-    const modeLabel = options?.modeLabel ? String(options.modeLabel).toUpperCase() : '';
-    const filePrefix = options?.filePrefix || 'Laporan_Keuangan';
-    const destination = options?.destination || window._laporanExportTarget || 'download';
-    const isDriveUpdate = destination === 'drive_update';
-    const pdfButtons = [
-        document.getElementById('btn-export-pdf-top'),
-        document.getElementById('btn-unduh-pdf-filter'),
-        document.getElementById('btn-unduh-pdf-card'),
-        document.getElementById('btn-unduh-pdf-harian'),
-        document.getElementById('btn-unduh-pdf-bulanan')
-    ].filter(Boolean);
-
-    pdfButtons.forEach(btn => {
-        btn.dataset.originalHtml = btn.innerHTML;
-        btn.disabled = true;
-        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-amber-300 shrink-0"></i><span class="truncate">${isDriveUpdate ? 'Drive...' : 'PDF...'}</span>`;
-    });
-
-    try {
-        let state = window._currentLaporanState;
-        if (!state) {
-            if (typeof window.tarikLaporanKeuangan === 'function') {
-                await window.tarikLaporanKeuangan();
-                state = window._currentLaporanState;
-            }
-        }
-
-        if (!state) {
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi("Data laporan belum siap. Silakan klik Sync terlebih dahulu.", 'warning');
-            }
-            return;
-        }
-
-        const scope = state.scope || 'pusat';
-        const scopeLabel = state.scopeLabel || 'Pusat Utama';
-        const startDate = state.startDate || '-';
-        const endDate = state.endDate || '-';
-        const grandTotalOmzet = Number(state.grandTotalOmzet || 0);
-        const totalCash = Number(state.totalCash || 0);
-        const totalQris = Number(state.totalQris || 0);
-        const qtyCash = Number(state.qtyCash || 0);
-        const qtyQris = Number(state.qtyQris || 0);
-        const totalTrx = Number(state.totalTrx ?? (qtyCash + qtyQris));
-        const totalHpp = Number(state.totalHpp ?? state.totalHppMenuTerjual ?? 0);
-        const grossProfit = Number(state.grossProfit ?? state.labaKotorMenu ?? (grandTotalOmzet - totalHpp));
-        const totalStockPurchaseCost = Number(state.totalStockPurchaseCost ?? state.totalKulakanStok ?? 0);
-        const totalBebanOps = Number(state.totalBebanOperasional ?? 0);
-        const totalExpenses = Number(state.totalExpenses ?? (totalBebanOps + totalStockPurchaseCost));
-        const totalSalaryBudget = Number(state.totalSalaryBudget ?? state.totalGajiPeriode ?? 0);
-        const totalWasteLoss = Number(state.totalWasteLoss ?? 0);
-        const totalJamuanHpp = Number(state.totalJamuanHpp ?? 0);
-        const totalPriveHpp = Number(state.totalPriveHpp ?? 0);
-        const totalInventoryAssetVal = Number(state.totalInventoryAssetVal ?? state.totalNilaiAsetStok ?? 0);
-        const cashflowSurplus = Number(state.cashflowSurplus ?? state.surplusKasRiil ?? (grandTotalOmzet - totalStockPurchaseCost - totalBebanOps - totalSalaryBudget));
-        const labaUsahaSebelumPrive = Number(state.labaUsahaSebelumPrive ?? (grossProfit - totalBebanOps - totalSalaryBudget - totalWasteLoss - totalJamuanHpp));
-        const netProfit = Number(state.netProfit ?? state.labaBersihHpp ?? (labaUsahaSebelumPrive - totalPriveHpp));
-        const chartData = Array.isArray(state.chartData) ? state.chartData : [];
-        const kategoriData = state.kategoriData || {};
-        const rawBranchStats = Array.isArray(state.branchBreakdown) && state.branchBreakdown.length > 0
-            ? state.branchBreakdown
-            : (Array.isArray(state.perOutletStats) ? state.perOutletStats : []);
-        const branchBreakdown = rawBranchStats.map(b => ({
-            id: b.id,
-            name: b.name || b.label || b.id,
-            totalTrx: Number(b.totalTrx ?? b.trx ?? 0),
-            grandTotalOmzet: Number(b.grandTotalOmzet ?? b.omzet ?? 0),
-            totalHpp: Number(b.totalHpp ?? b.hppTerjual ?? 0),
-            totalExpenses: Number(b.totalExpenses ?? ((Number(b.kulakan) || 0) + (Number(b.bebanOps) || 0))),
-            totalSalaryBudget: Number(b.totalSalaryBudget ?? b.gajiPeriode ?? 0),
-            netProfit: Number(b.netProfit ?? b.labaBersihHpp ?? 0),
-            totalInventoryAssetVal: Number(b.totalInventoryAssetVal ?? b.nilaiAsetStok ?? 0)
-        }));
-        const rawMenuStats = Array.isArray(state.menuBreakdown) && state.menuBreakdown.length > 0
-            ? state.menuBreakdown
-            : (Array.isArray(state.menuProfitList) ? state.menuProfitList : []);
-        const menuBreakdown = rawMenuStats.map(m => ({
-            name: m.name || 'Menu',
-            category: m.category || '-',
-            qty: Number(m.qty || 0),
-            revenue: Number(m.revenue || 0),
-            hpp: Number(m.hpp ?? m.totalHpp ?? 0),
-            profit: Number(m.profit ?? (Number(m.revenue || 0) - Number(m.hpp ?? m.totalHpp ?? 0))),
-            marginPct: Number(m.marginPct || 0)
-        }));
-
-        const operatorName = String(localStorage.getItem('mainstay_staff_name') || 'Owner').replace(/\s*\(\s*master\s*\)/i, '').trim() || 'Owner';
-        const now = new Date();
-        const printDateStr = now.toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
-        const printTimeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
-
-        const barChartImg = await chartSvgToPngDataUrl('#laporan-chart svg');
-        const pieChartImg = await chartSvgToPngDataUrl('#laporan-pie-chart svg');
-        const branchChartImg = scope === 'global' ? await chartSvgToPngDataUrl('#global-branch-chart svg') : null;
-
-        if (typeof window.ensureJsPdfLoaded === 'function') {
-            await window.ensureJsPdfLoaded();
-        }
-        const PDFLib = window.jsPDF;
-        if (!PDFLib) {
-            throw new Error("Pustaka jsPDF tidak ditemukan.");
-        }
-
-        const doc = new PDFLib({
-            orientation: 'portrait',
-            unit: 'mm',
-            format: 'a4',
-            compress: true
-        });
-
-        const runTable = (options) => {
-            if (typeof doc.autoTable === 'function') {
-                doc.autoTable(options);
-            } else if (typeof window.autoTable === 'function') {
-                window.autoTable(doc, options);
-            }
-        };
-
-        // Header Banner
-        doc.setFillColor(15, 23, 42);
-        doc.rect(0, 0, 210, 26, 'F');
-        doc.setFillColor(245, 158, 11);
-        doc.rect(0, 26, 210, 2, 'F');
-
-        doc.setTextColor(255, 255, 255);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(14);
-        doc.text('MAINSTAY DRINK POS', 14, 11);
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8);
-        doc.setTextColor(251, 191, 36);
-        const docSubTitle = modeLabel
-            ? `LAPORAN KEUANGAN ${modeLabel} • ${String(scopeLabel).toUpperCase()}`
-            : `LAPORAN KEUANGAN & LABA RUGI • ${String(scopeLabel).toUpperCase()}`;
-        doc.text(docSubTitle, 14, 18);
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.5);
-        doc.setTextColor(255, 255, 255);
-        doc.text('STATUS: RESMI & TERVERIFIKASI', 196, 11, { align: 'right' });
-
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7.5);
-        doc.setTextColor(203, 213, 225);
-        doc.text(`Waktu Cetak: ${printDateStr}, ${printTimeStr}`, 196, 18, { align: 'right' });
-
-        // Metadata Box
-        doc.setFillColor(248, 250, 252);
-        doc.setDrawColor(226, 232, 240);
-        doc.roundedRect(14, 31, 182, 16, 2, 2, 'FD');
-
-        doc.setFontSize(7.2);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(71, 85, 105);
-        doc.text('CAKUPAN:', 18, 36.5);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(15, 23, 42);
-        doc.text(String(scopeLabel).slice(0, 38), 35, 36.5);
-
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(71, 85, 105);
-        doc.text('PERIODE:', 105, 36.5);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(15, 23, 42);
-        doc.text(`${startDate} s/d ${endDate}`, 121, 36.5);
-
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(71, 85, 105);
-        doc.text('TRANSAKSI:', 18, 42.5);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(15, 23, 42);
-        doc.text(`${totalTrx} Selesai (Tunai ${qtyCash} • QRIS ${qtyQris})`, 38, 42.5);
-
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(71, 85, 105);
-        doc.text('OPERATOR:', 105, 42.5);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(15, 23, 42);
-        doc.text(`${operatorName}`, 123, 42.5);
-
-        // Baris Kartu Metrik Utama (4 Kartu)
-        const cardW = 42.5;
-        const cardH = 19;
-        const cardY = 50;
-        const cardGap = 4;
-
-        const drawFittedMoney = (txt, x, y, maxW = 36.5) => {
-            let fs = 9.6;
-            const s = String(txt || 'Rp 0');
-            doc.setFontSize(fs);
-            while (fs > 6.8 && doc.getTextWidth(s) > maxW) {
-                fs -= 0.4;
-                doc.setFontSize(fs);
-            }
-            doc.text(s, x, y);
-        };
-
-        // Card 1: Omzet Kotor
-        doc.setFillColor(240, 253, 244);
-        doc.setDrawColor(187, 247, 208);
-        doc.roundedRect(14, cardY, cardW, cardH, 2, 2, 'FD');
-        doc.setFontSize(6.2);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(22, 101, 52);
-        doc.text('OMZET KOTOR', 17, cardY + 5);
-        doc.setTextColor(21, 128, 61);
-        drawFittedMoney(formatUang(grandTotalOmzet), 17, cardY + 11.5);
-        doc.setFontSize(6);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(100, 116, 139);
-        doc.text(`Tunai ${formatUang(totalCash)}`, 17, cardY + 16.5);
-
-        // Card 2: HPP Menu & Laba Kotor
-        const c2X = 14 + cardW + cardGap;
-        doc.setFillColor(239, 246, 255);
-        doc.setDrawColor(191, 219, 254);
-        doc.roundedRect(c2X, cardY, cardW, cardH, 2, 2, 'FD');
-        doc.setFontSize(6.2);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(30, 64, 175);
-        doc.text('LABA KOTOR', c2X + 3, cardY + 5);
-        doc.setTextColor(29, 78, 216);
-        drawFittedMoney(formatUang(grossProfit), c2X + 3, cardY + 11.5);
-        doc.setFontSize(6);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(100, 116, 139);
-        doc.text(`HPP: ${formatUang(totalHpp)}`, c2X + 3, cardY + 16.5);
-
-        // Card 3: Biaya Operasional & Kulakan & Gaji
-        const c3X = c2X + cardW + cardGap;
-        doc.setFillColor(255, 241, 242);
-        doc.setDrawColor(254, 205, 211);
-        doc.roundedRect(c3X, cardY, cardW, cardH, 2, 2, 'FD');
-        doc.setFontSize(6.2);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(159, 18, 57);
-        doc.text('BEBAN & GAJI', c3X + 3, cardY + 5);
-        doc.setTextColor(190, 18, 60);
-        drawFittedMoney(formatUang(totalExpenses + totalSalaryBudget), c3X + 3, cardY + 11.5);
-        doc.setFontSize(6);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(100, 116, 139);
-        doc.text(`Kulakan ${formatUang(totalStockPurchaseCost)}`, c3X + 3, cardY + 16.5);
-
-        // Card 4: Laba Bersih & Aset Stok
-        const c4X = c3X + cardW + cardGap;
-        const netBg = netProfit >= 0 ? [254, 243, 199] : [254, 226, 226];
-        const netBorder = netProfit >= 0 ? [253, 230, 138] : [252, 165, 165];
-        doc.setFillColor(...netBg);
-        doc.setDrawColor(...netBorder);
-        doc.roundedRect(c4X, cardY, cardW, cardH, 2, 2, 'FD');
-        doc.setFontSize(6.2);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(146, 64, 14);
-        doc.text('LABA BERSIH', c4X + 3, cardY + 5);
-        doc.setTextColor(netProfit >= 0 ? 180 : 185, netProfit >= 0 ? 83 : 28, netProfit >= 0 ? 9 : 28);
-        drawFittedMoney(formatUang(netProfit), c4X + 3, cardY + 11.5);
-        doc.setFontSize(6);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(100, 116, 139);
-        doc.text(`Aset: ${formatUang(totalInventoryAssetVal)}`, c4X + 3, cardY + 16.5);
-
-        // Ringkasan Sekunder Bar (rapi & anti-overflow)
-        const secY = cardY + cardH + 3;
-        doc.setFontSize(6.4);
-        doc.setFont('helvetica', 'bold');
-        const nonSalesParts = [];
-        if (totalWasteLoss > 0) nonSalesParts.push(`Waste: ${formatUang(totalWasteLoss)}`);
-        if (totalJamuanHpp > 0) nonSalesParts.push(`Jamuan: ${formatUang(totalJamuanHpp)}`);
-        if (totalPriveHpp > 0) nonSalesParts.push(`Prive: ${formatUang(totalPriveHpp)}`);
-        const nonSalesSuffix = nonSalesParts.length > 0 ? `  |  ${nonSalesParts.join('  |  ')}` : `  |  Waste/Suguhan: Rp 0`;
-        const secTextRaw = `QRIS: ${formatUang(totalQris)} (${qtyQris} Trx)  |  Gaji: ${formatUang(totalSalaryBudget)}  |  Kulakan: ${formatUang(totalStockPurchaseCost)}  |  Surplus Kas: ${formatUang(cashflowSurplus)}${nonSalesSuffix}`;
-        const secLines = doc.splitTextToSize(secTextRaw, 174);
-        const secH = Math.max(8.5, secLines.length * 4 + 4.5);
-        doc.setFillColor(241, 245, 249);
-        doc.setDrawColor(203, 213, 225);
-        doc.roundedRect(14, secY, 182, secH, 1.5, 1.5, 'FD');
-        doc.setTextColor(30, 41, 59);
-        doc.text(secLines, 17, secY + 5.2);
-
-        // Bagian 1: Grafik D3.js
-        const chartSecY = secY + secH + 5;
-        doc.setFontSize(9.5);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(15, 23, 42);
-        doc.text('1. VISUALISASI DATA PENJUALAN (D3.js Charts)', 14, chartSecY);
-
-        const chartBoxY = chartSecY + 3;
-        const chartBoxW = 89;
-        const chartBoxH = 54;
-
-        doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(226, 232, 240);
-        doc.roundedRect(14, chartBoxY, chartBoxW, chartBoxH, 2, 2, 'FD');
-        doc.setFillColor(248, 250, 252);
-        doc.rect(14, chartBoxY, chartBoxW, 6.5, 'F');
-        doc.setFontSize(7.2);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(30, 41, 59);
-        doc.text('Grafik Batang & Tren Omzet Harian', 17, chartBoxY + 4.6);
-
-        if (barChartImg && barChartImg.dataUrl) {
-            doc.addImage(barChartImg.dataUrl, 'PNG', 16, chartBoxY + 7.5, chartBoxW - 4, chartBoxH - 9.5);
-        } else {
-            doc.setFontSize(8);
-            doc.setTextColor(148, 163, 184);
-            doc.text('Grafik batang tren harian', 14 + (chartBoxW / 2), chartBoxY + 29, { align: 'center' });
-        }
-
-        const pBoxX = 107;
-        doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(226, 232, 240);
-        doc.roundedRect(pBoxX, chartBoxY, chartBoxW, chartBoxH, 2, 2, 'FD');
-        doc.setFillColor(248, 250, 252);
-        doc.rect(pBoxX, chartBoxY, chartBoxW, 6.5, 'F');
-        doc.setFontSize(7.2);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(30, 41, 59);
-        doc.text('Diagram Donut: Komposisi Kategori Menu', pBoxX + 3, chartBoxY + 4.6);
-
-        if (pieChartImg && pieChartImg.dataUrl) {
-            doc.addImage(pieChartImg.dataUrl, 'PNG', pBoxX + 2, chartBoxY + 7.5, chartBoxW - 4, chartBoxH - 9.5);
-        } else {
-            doc.setFontSize(8);
-            doc.setTextColor(148, 163, 184);
-            doc.text('Diagram komposisi produk', pBoxX + (chartBoxW / 2), chartBoxY + 29, { align: 'center' });
-        }
-
-        const catArray = Object.entries(kategoriData).map(([k, v]) => ({
-            name: v.name || k,
-            qty: v.qty || 0,
-            omzet: v.omzet || 0,
-            topProduct: v.topProduct
-        })).sort((a, b) => b.qty - a.qty);
-
-        let overallTopProduct = null;
-        catArray.forEach(c => {
-            if (c.topProduct && (!overallTopProduct || c.topProduct.qty > overallTopProduct.qty)) {
-                overallTopProduct = { ...c.topProduct, cat: c.name };
-            }
-        });
-
-        const topCat = catArray[0];
-        const peakDay = [...chartData].sort((a, b) => b.omzet - a.omzet)[0];
-
-        const insightY = chartBoxY + chartBoxH + 3.5;
-        doc.setFillColor(254, 249, 195);
-        doc.setDrawColor(253, 230, 138);
-        doc.roundedRect(14, insightY, 182, 10, 2, 2, 'FD');
-        doc.setFontSize(6.8);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(146, 64, 14);
-        const topProdText = overallTopProduct ? `${overallTopProduct.name} (${overallTopProduct.qty} Pcs)` : '-';
-        const topCatText = topCat ? `${topCat.name} (${topCat.qty} Pcs / ${formatUang(topCat.omzet)})` : '-';
-        const peakDayText = peakDay && peakDay.omzet > 0 ? `${peakDay.date} (${formatUang(peakDay.omzet)})` : '-';
-        doc.text(`MENU JUARA: ${topProdText}   •   KATEGORI: ${topCatText}   •   PUNCAK: ${peakDayText}`, 17, insightY + 6.2);
-
-        const drawSectionBanner = (titleText, r, g, b, yPos) => {
-            doc.setFillColor(r, g, b);
-            doc.roundedRect(14, yPos - 4.5, 182, 6.8, 1.5, 1.5, 'F');
-            doc.setFontSize(8.5);
-            doc.setFont('helvetica', 'bold');
-            doc.setTextColor(255, 255, 255);
-            doc.text(titleText, 17, yPos + 0.3);
-        };
-
-        // Tabel Performa Penjualan Harian
-        let cursorY = insightY + 14.5;
-        drawSectionBanner('2. TABEL PERFORMA PENJUALAN HARIAN', 30, 41, 59, cursorY);
-
-        const dailyRows = chartData.map((d, index) => {
-            const parts = String(d.date || '').split('-');
-            const dateObj = parts.length === 3 ? new Date(`${parts[2]}-${parts[1]}-${parts[0]}`) : new Date(d.date);
-            const dayName = isNaN(dateObj.getTime()) ? '-' : dateObj.toLocaleDateString('id-ID', { weekday: 'long' });
-            const sharePct = grandTotalOmzet > 0 ? ((d.omzet / grandTotalOmzet) * 100).toFixed(1) + '%' : '0%';
-            return [
-                String(index + 1),
-                d.date,
-                dayName,
-                `${d.trx} Trx`,
-                formatUang(d.omzet),
-                formatUang(d.hpp || 0),
-                sharePct
-            ];
-        });
-
-        runTable({
-            startY: cursorY + 3.5,
-            head: [['No', 'Tanggal', 'Hari', 'Trx', 'Omzet Harian', 'HPP Menu', 'Porsi (%)']],
-            body: dailyRows.length > 0 ? dailyRows : [['-', 'Tidak ada data transaksi', '-', '-', '-', '-', '-']],
-            foot: [['', 'TOTAL KESELURUHAN', '', `${totalTrx} Trx`, formatUang(grandTotalOmzet), formatUang(totalHpp), '100%']],
-            theme: 'striped',
-            headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.2 },
-            bodyStyles: { fontSize: 7.2, textColor: [51, 65, 85] },
-            alternateRowStyles: { fillColor: [248, 250, 252] },
-            footStyles: { fillColor: [219, 234, 254], textColor: [30, 58, 138], fontStyle: 'bold', fontSize: 7.4 },
-            columnStyles: {
-                0: { halign: 'center', cellWidth: 10 },
-                1: { cellWidth: 26 },
-                2: { cellWidth: 24 },
-                3: { halign: 'center', cellWidth: 20 },
-                4: { halign: 'right', cellWidth: 38 },
-                5: { halign: 'right', cellWidth: 36 },
-                6: { halign: 'right', cellWidth: 28 }
-            },
-            margin: { left: 14, right: 14 }
-        });
-
-        cursorY = (doc.lastAutoTable ? doc.lastAutoTable.finalY : 200) + 9;
-
-        // Jika Global, tampilkan Komparasi Per-Outlet dengan baris TOTAL berwarna
-        if (scope === 'global' && Array.isArray(branchBreakdown) && branchBreakdown.length > 0) {
-            if (cursorY > 210) {
-                doc.addPage();
-                cursorY = 18;
-            }
-            drawSectionBanner('3. PERBANDINGAN OMZET & LABA PER OUTLET (PUSAT & CABANG)', 67, 56, 202, cursorY);
-
-            if (branchChartImg && branchChartImg.dataUrl) {
-                doc.addImage(branchChartImg.dataUrl, 'PNG', 14, cursorY + 3.5, 182, 42);
-                cursorY += 48.5;
-            } else {
-                cursorY += 4;
-            }
-
-            const sumBrTrx = branchBreakdown.reduce((s, b) => s + Number(b.totalTrx || 0), 0);
-            const sumBrOmzet = branchBreakdown.reduce((s, b) => s + Number(b.grandTotalOmzet || 0), 0);
-            const sumBrHpp = branchBreakdown.reduce((s, b) => s + Number(b.totalHpp || 0), 0);
-            const sumBrExp = branchBreakdown.reduce((s, b) => s + Number(b.totalExpenses || 0), 0);
-            const sumBrSal = branchBreakdown.reduce((s, b) => s + Number(b.totalSalaryBudget || 0), 0);
-            const sumBrNet = branchBreakdown.reduce((s, b) => s + Number(b.netProfit || 0), 0);
-
-            const outletRows = branchBreakdown.map((b, idx) => [
-                String(idx + 1),
-                b.name || b.id,
-                `${b.totalTrx || 0} Trx`,
-                formatUang(b.grandTotalOmzet || 0),
-                formatUang(b.totalHpp || 0),
-                formatUang(b.totalExpenses || 0),
-                formatUang(b.totalSalaryBudget || 0),
-                formatUang(b.netProfit || 0)
-            ]);
-
-            runTable({
-                startY: cursorY,
-                head: [['No', 'Outlet', 'Trx', 'Omzet', 'HPP', 'Ops+Kulakan', 'Gaji', 'Laba Bersih']],
-                body: outletRows,
-                foot: [['', `TOTAL (${branchBreakdown.length} OUTLET)`, `${sumBrTrx} Trx`, formatUang(sumBrOmzet), formatUang(sumBrHpp), formatUang(sumBrExp), formatUang(sumBrSal), formatUang(sumBrNet)]],
-                theme: 'striped',
-                headStyles: { fillColor: [67, 56, 202], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7 },
-                bodyStyles: { fontSize: 7, textColor: [51, 65, 85] },
-                alternateRowStyles: { fillColor: [238, 242, 255] },
-                footStyles: { fillColor: [224, 231, 255], textColor: [49, 46, 129], fontStyle: 'bold', fontSize: 7.2 },
-                columnStyles: {
-                    0: { halign: 'center', cellWidth: 9 },
-                    2: { halign: 'center' },
-                    3: { halign: 'right' },
-                    4: { halign: 'right' },
-                    5: { halign: 'right' },
-                    6: { halign: 'right' },
-                    7: { halign: 'right', fontStyle: 'bold' }
-                },
-                didParseCell: (data) => {
-                    if (data.section === 'body' && data.column.index === 7) {
-                        const br = branchBreakdown[data.row.index];
-                        if (br) {
-                            data.cell.styles.textColor = Number(br.netProfit || 0) >= 0 ? [21, 128, 61] : [190, 18, 60];
-                        }
-                    }
-                },
-                margin: { left: 14, right: 14 }
-            });
-            cursorY = (doc.lastAutoTable ? doc.lastAutoTable.finalY : cursorY + 40) + 9;
-        }
-
-        // Analitik Profit & HPP per Menu dengan baris TOTAL berwarna
-        if (Array.isArray(menuBreakdown) && menuBreakdown.length > 0) {
-            if (cursorY > 220) {
-                doc.addPage();
-                cursorY = 18;
-            }
-            drawSectionBanner('4. DETAIL PENDAPATAN, HPP MODAL & LABA PER MENU', 13, 148, 136, cursorY);
-
-            const totalMenuQty = menuBreakdown.reduce((s, m) => s + Number(m.qty || 0), 0);
-            const totalMenuRev = menuBreakdown.reduce((s, m) => s + Number(m.revenue || 0), 0);
-            const totalMenuHpp = menuBreakdown.reduce((s, m) => s + Number(m.hpp || 0), 0);
-            const totalMenuProfit = menuBreakdown.reduce((s, m) => s + Number(m.profit || 0), 0);
-            const totalMenuMargin = totalMenuRev > 0 ? Math.round((totalMenuProfit / totalMenuRev) * 100) : 0;
-
-            const renderedMenus = menuBreakdown.slice(0, 100);
-            const menuRows = renderedMenus.map((m, idx) => [
-                String(idx + 1),
-                m.name || 'Menu',
-                m.category || '-',
-                `${m.qty || 0} Pcs`,
-                formatUang(m.revenue || 0),
-                formatUang(m.hpp || 0),
-                formatUang(m.profit || 0),
-                `${Math.round(m.marginPct || 0)}%`
-            ]);
-
-            runTable({
-                startY: cursorY + 3.5,
-                head: [['No', 'Nama Menu', 'Kategori', 'Terjual', 'Omzet', 'Modal HPP', 'Laba', 'Margin']],
-                body: menuRows,
-                foot: [['', `TOTAL SEMUA MENU (${menuBreakdown.length})`, '', `${totalMenuQty} Pcs`, formatUang(totalMenuRev), formatUang(totalMenuHpp), formatUang(totalMenuProfit), `${totalMenuMargin}%`]],
-                theme: 'striped',
-                headStyles: { fillColor: [15, 118, 110], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7 },
-                bodyStyles: { fontSize: 7, textColor: [51, 65, 85] },
-                alternateRowStyles: { fillColor: [240, 253, 250] },
-                footStyles: { fillColor: [204, 251, 241], textColor: [17, 94, 89], fontStyle: 'bold', fontSize: 7.2 },
-                columnStyles: {
-                    0: { halign: 'center', cellWidth: 9 },
-                    3: { halign: 'center' },
-                    4: { halign: 'right' },
-                    5: { halign: 'right' },
-                    6: { halign: 'right', fontStyle: 'bold' },
-                    7: { halign: 'right', fontStyle: 'bold' }
-                },
-                didParseCell: (data) => {
-                    if (data.section === 'body' && (data.column.index === 6 || data.column.index === 7)) {
-                        const rowMenu = renderedMenus[data.row.index];
-                        if (rowMenu) {
-                            data.cell.styles.textColor = Number(rowMenu.profit || 0) >= 0 ? [21, 128, 61] : [190, 18, 60];
-                        }
-                    }
-                },
-                margin: { left: 14, right: 14 }
-            });
-            cursorY = (doc.lastAutoTable ? doc.lastAutoTable.finalY : cursorY + 40) + 9;
-        }
-
-        // Komposisi Kategori dengan banner & baris TOTAL berwarna
-        if (cursorY > 225) {
-            doc.addPage();
-            cursorY = 18;
-        }
-        drawSectionBanner('5. KOMPOSISI PENJUALAN BERDASARKAN KATEGORI MENU', 180, 83, 9, cursorY);
-
-        const totalQtySold = catArray.reduce((sum, c) => sum + Number(c.qty || 0), 0);
-        const totalCatOmzet = catArray.reduce((sum, c) => sum + Number(c.omzet || 0), 0);
-        const catRows = catArray.map((c, idx) => {
-            const topProdStr = c.topProduct && c.topProduct.name && c.topProduct.name !== '-'
-                ? `${c.topProduct.name} (${c.topProduct.qty} Pcs)`
-                : '-';
-            const catPct = totalQtySold > 0 ? ((c.qty / totalQtySold) * 100).toFixed(1) + '%' : '0%';
-            return [
-                String(idx + 1),
-                c.name,
-                `${c.qty} Pcs`,
-                topProdStr,
-                formatUang(c.omzet),
-                catPct
-            ];
-        });
-
-        runTable({
-            startY: cursorY + 3.5,
-            head: [['No', 'Kategori Menu', 'Terjual', 'Menu Terlaris', 'Omzet Kategori', 'Porsi (%)']],
-            body: catRows.length > 0 ? catRows : [['-', 'Belum ada rincian produk', '-', '-', '-', '-']],
-            foot: [['', 'TOTAL SELURUH KATEGORI', `${totalQtySold} Pcs`, '', formatUang(totalCatOmzet || grandTotalOmzet), '100%']],
-            theme: 'striped',
-            headStyles: { fillColor: [180, 83, 9], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.2 },
-            bodyStyles: { fontSize: 7.2, textColor: [51, 65, 85] },
-            alternateRowStyles: { fillColor: [255, 251, 235] },
-            footStyles: { fillColor: [254, 243, 199], textColor: [146, 64, 14], fontStyle: 'bold', fontSize: 7.4 },
-            columnStyles: {
-                0: { halign: 'center', cellWidth: 10 },
-                2: { halign: 'center' },
-                4: { halign: 'right' },
-                5: { halign: 'right' }
-            },
-            margin: { left: 14, right: 14 }
-        });
-
-        // Footer di setiap halaman
-        const pageCount = doc.internal.getNumberOfPages();
-        for (let i = 1; i <= pageCount; i++) {
-            doc.setPage(i);
-            doc.setDrawColor(226, 232, 240);
-            doc.line(14, 286, 196, 286);
-            doc.setFontSize(7);
-            doc.setFont('helvetica', 'normal');
-            doc.setTextColor(148, 163, 184);
-            doc.text(`Dokumen resmi Mainstay Drink POS (${scopeLabel}) • D3.js Charts & jsPDF Engine`, 14, 291);
-            doc.text(`Halaman ${i} dari ${pageCount}`, 196, 291, { align: 'right' });
-        }
-
-        const cleanStart = startDate.replace(/[^a-zA-Z0-9]/g, '-');
-        const cleanEnd = endDate.replace(/[^a-zA-Z0-9]/g, '-');
-        const cleanScope = String(scope || 'pusat').replace(/[^a-zA-Z0-9_-]/g, '-');
-        const fileName = options?.targetMode === 'harian'
-            ? `${filePrefix}_${cleanScope}_${cleanStart}.pdf`
-            : (options?.targetMode === 'bulanan'
-                ? `${filePrefix}_${cleanScope}_${cleanStart.slice(0, 7)}.pdf`
-                : `${filePrefix}_${cleanScope}_${cleanStart}_sd_${cleanEnd}.pdf`);
-
-        if (window._laporanPdfEmailRequest) {
-            const req = window._laporanPdfEmailRequest;
-            window._laporanPdfEmailRequest = null;
-            const blob = doc.output('blob');
-            doc.save(fileName);
-
-            const s = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
-            const emailOwner = (req.email || s.owner_email || '').trim();
-            const storeTitle = s.store_title || 'Mainstay Drink';
-            const subject = `[${storeTitle}] Laporan Keuangan (${scopeLabel}: ${startDate} s/d ${endDate})`;
-            const bodyText =
-                `Halo Owner ${storeTitle},\n\n` +
-                `Berikut ringkasan laporan keuangan (${scopeLabel}) periode ${startDate} s/d ${endDate}:\n` +
-                `- Omzet Kotor: ${formatUang(grandTotalOmzet)} (${totalTrx} Trx)\n` +
-                `- HPP Modal Menu: ${formatUang(totalHpp)} | Laba Kotor: ${formatUang(grossProfit)}\n` +
-                `- Pengeluaran & Kulakan Stok: ${formatUang(totalExpenses)} (Kulakan: ${formatUang(totalStockPurchaseCost)})\n` +
-                `- Estimasi Gaji Staff: ${formatUang(totalSalaryBudget)}\n` +
-                `- Estimasi Laba Bersih: ${formatUang(netProfit)}\n` +
-                `- Nilai Aset Stok Saat Ini: ${formatUang(totalInventoryAssetVal)}\n\n` +
-                `File PDF resmi (${fileName}) telah diunduh otomatis ke perangkat Anda.\n\nDikirim dari Mainstay POS.`;
-
-            if (emailOwner && window.googleDriveAuth?.isConnected?.() && typeof window.mainstayGmail?.sendEmailWithConfirmation === 'function') {
-                window.mainstayGmail.sendEmailWithConfirmation({
-                    to: emailOwner,
-                    subject,
-                    bodyText,
-                    attachmentBlob: blob,
-                    attachmentName: fileName,
-                    attachmentMime: 'application/pdf'
-                });
-                return;
-            }
-
-            const pdfFile = new File([blob], fileName, { type: 'application/pdf' });
-            if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [pdfFile] }))) {
-                try {
-                    await navigator.share({ title: subject, text: bodyText, files: [pdfFile] });
-                    return;
-                } catch (shareErr) {
-                    if (shareErr?.name === 'AbortError') return;
-                }
-            }
-
-            if (emailOwner) {
-                const mailtoUrl = `mailto:${encodeURIComponent(emailOwner)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyText)}`;
-                window.location.href = mailtoUrl;
-                if (typeof window.tampilkanNotifikasi === 'function') {
-                    window.tampilkanNotifikasi(`File PDF "${fileName}" diunduh! Membuka Email ke ${emailOwner}.`, 'success');
-                }
-            } else if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi(`File PDF "${fileName}" telah diunduh.`, 'success');
-            }
-            return;
-        }
-
-        if (isDriveUpdate && !window._laporanPdfEmailRequest) {
-            try {
-                if (!window.mainstayDriveBackup || typeof window.mainstayDriveBackup.uploadOrUpdateFile !== 'function') {
-                    throw new Error('Modul Google Drive belum siap.');
-                }
-                const blob = doc.output('blob');
-                const driveRes = await window.mainstayDriveBackup.uploadOrUpdateFile(
-                    fileName,
-                    blob,
-                    'application/pdf',
-                    { updateExisting: true, interactive: true }
-                );
-                const msg = driveRes?.updated
-                    ? `PDF "${fileName}" berhasil diperbarui di Google Drive!`
-                    : `PDF "${fileName}" berhasil disimpan ke Google Drive!`;
-                if (typeof window.tampilkanNotifikasi === 'function') {
-                    window.tampilkanNotifikasi(msg, 'success', 4200);
-                }
-                return;
-            } catch (driveErr) {
-                console.warn('Upload PDF ke Google Drive gagal, fallback unduh lokal:', driveErr);
-                doc.save(fileName);
-                const fallbackMsg = driveErr?.isQuotaExceeded
-                    ? `Kuota Google Drive penuh — PDF "${fileName}" otomatis diunduh ke perangkat. Kosongkan file/Sampah di Drive untuk simpan ke cloud.`
-                    : `Gagal upload ke Google Drive (${driveErr?.message || driveErr}). PDF "${fileName}" otomatis diunduh ke perangkat.`;
-                if (typeof window.tampilkanNotifikasi === 'function') {
-                    window.tampilkanNotifikasi(fallbackMsg, 'warning', 6000);
-                }
-                return;
-            }
-        }
-
-        doc.save(fileName);
-        if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi(`Laporan PDF (${modeLabel || 'Periode'}) berhasil diunduh!`, 'success', 2600);
-        }
-    } catch (err) {
-        console.error("Gagal membuat PDF laporan:", err);
-        if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi("Kendala membuat PDF: " + (err.message || err), 'error');
-        }
-    } finally {
-        window._laporanPdfEmailRequest = null;
-        pdfButtons.forEach(btn => {
-            btn.disabled = false;
-            if (btn.dataset.originalHtml) {
-                btn.innerHTML = btn.dataset.originalHtml;
-            }
-        });
+window.cetakRingkasLaporanHarian._isStub = true;
+window.kirimLaporanPDFKeEmail = async (...args) => {
+    dialogService.toast("Menyiapkan email laporan PDF...", "info", 1400);
+    await Promise.all([window.ensureLaporanPdfModule(), window.ensureGoogleWorkspaceSuite().catch(() => {})]);
+    if (typeof window.kirimLaporanPDFKeEmail === "function" && !window.kirimLaporanPDFKeEmail._isStub) {
+        return window.kirimLaporanPDFKeEmail(...args);
     }
 };
+window.kirimLaporanPDFKeEmail._isStub = true;
 
-window.downloadLaporanPDFMode = async (mode = 'harian', opts = {}) => {
-    const cleanMode = mode === 'bulanan' ? 'bulanan' : 'harian';
-    const filterPreset = cleanMode === 'bulanan' ? 'bulan-ini' : 'hari-ini';
-    const now = new Date();
-    const todayIso = formatLocalIsoDate(now);
-    const expectedStart = cleanMode === 'bulanan'
-        ? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
-        : todayIso;
-
-    if (!document.getElementById('filter-start') && typeof window.renderPanelLaporan === 'function') {
-        window.renderPanelLaporan();
-        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 40)));
-    }
-
-    const curState = window._currentLaporanState;
-    const curScope = window.IS_BRANCH_OUTLET ? (window.ACTIVE_BRANCH_ID || 'pusat') : (window._laporanScope || 'global');
-    const alreadyMatched = curState && curState.startDate === expectedStart && curState.endDate === todayIso && curState.scope === curScope;
-
-    if (!alreadyMatched) {
-        if (typeof window.setFilterCepat === 'function') {
-            window.setFilterCepat(filterPreset);
-            await new Promise(r => setTimeout(r, 120));
-        } else if (typeof window.tarikLaporanKeuangan === 'function') {
-            await window.tarikLaporanKeuangan();
-        }
-    }
-
-    await window.downloadLaporanPDF({
-        modeLabel: cleanMode === 'bulanan' ? 'BULANAN' : 'HARIAN',
-        filePrefix: cleanMode === 'bulanan' ? 'Laporan_Bulanan' : 'Laporan_Harian',
-        targetMode: cleanMode,
-        destination: opts?.destination || window._laporanExportTarget || 'download'
-    });
-};
-
-window.cetakRingkasLaporanHarian = async () => {
-    const btn = document.getElementById('btn-cetak-ringkas-harian');
-    const origHtml = btn ? btn.innerHTML : '';
-    if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-amber-400"></i> <span>Menyiapkan...</span>`;
-    }
-
-    try {
-        const now = new Date();
-        const todayIso = formatLocalIsoDate(now);
-        const todayLabel = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}`;
-        const printTimeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
-        const operatorName = String(localStorage.getItem('mainstay_staff_name') || 'Owner').replace(/\s*\(\s*master\s*\)/i, '').trim() || 'Owner';
-        const activeScope = window.IS_BRANCH_OUTLET ? (window.ACTIVE_BRANCH_ID || 'pusat') : (window._laporanScope || 'global');
-
-        const { scope, scopeLabel, bundles } = await window.fetchFinancialBundleForScope(activeScope);
-
-        let omzet = 0;
-        let totalTrx = 0;
-        let cashAmount = 0;
-        let cashTrx = 0;
-        let qrisAmount = 0;
-        let qrisTrx = 0;
-        let ojolGross = 0;
-        let ojolTrx = 0;
-        let totalHpp = 0;
-        let kulakanTunai = 0;
-        let kulakanNonTunai = 0;
-        let opsTunai = 0;
-        let opsNonTunai = 0;
-        let kasMasukTunai = 0;
-        let refundCash = 0;
-        let refundNonTunai = 0;
-        let refundCount = 0;
-        const menuMap = {};
-        const seenOrderIds = new Set();
-        const seenRefundIds = new Set();
-
-        bundles.forEach(bundle => {
-            const menusMap = bundle.menus || {};
-            const menusList = Array.isArray(menusMap) ? menusMap : Object.values(menusMap);
-
-            Object.entries(bundle.orders || {}).forEach(([ok, order]) => {
-                if (!order || typeof order !== 'object') return;
-                const uid = String(order.orderId || order.id || order.firebaseKey || ok || '').trim();
-                if (uid && seenOrderIds.has(`${bundle.id}__${uid}`)) return;
-                if (uid) seenOrderIds.add(`${bundle.id}__${uid}`);
-
-                const dt = (typeof window.getOrderFinancialDateObj === 'function' ? window.getOrderFinancialDateObj(order) : parseOrderDateToObj(order));
-                if (!dt) return;
-                const oIso = formatLocalIsoDate(dt);
-                const statusRaw = String(order.status || '').toLowerCase().trim();
-                const isPreRaw = typeof window.isPreOrderObject === 'function' ? window.isPreOrderObject(order) : Boolean(order.isPreOrder || statusRaw === 'preorder');
-                const isCancelled = statusRaw === 'batal' || statusRaw === 'dibatalkan' || statusRaw === 'cancelled' || order.isRefunded === true || order.isPreOrderCancelled === true;
-
-                if (isCancelled) {
-                    if (isPreRaw || order.isRefunded === true || Number(order.refundAmount || 0) > 0) {
-                        const refTs = Number(order.refundTimestamp || order.cancelledAt || 0);
-                        const refDt = refTs > 0 && !isNaN(refTs) ? new Date(refTs) : dt;
-                        const refIso = String(order.refundDate || order.cancelledDate || formatLocalIsoDate(refDt));
-                        if (refIso === todayIso) {
-                            const rk = `${bundle.id}__${uid || ok}`;
-                            if (!seenRefundIds.has(rk)) {
-                                seenRefundIds.add(rk);
-                                refundCount += 1;
-                                const refAmt = Number(order.refundAmount !== undefined ? order.refundAmount : (order.totalAmount || order.total || 0)) || 0;
-                                const isNon = order.refundMethod === 'non_tunai' || String(order.refundChannel || '').toLowerCase().includes('non');
-                                if (isNon) refundNonTunai += refAmt;
-                                else refundCash += refAmt;
-                            }
-                        }
-                    }
-                    return;
-                }
-
-                if (oIso !== todayIso) return;
-
-                const isCompleted = isPreRaw
-                    ? (typeof window.isPreOrderPaidUpfront === 'function' ? window.isPreOrderPaidUpfront(order) : true)
-                    : ((typeof window.isSelesaiStatus === 'function' && window.isSelesaiStatus(statusRaw)) ||
-                        statusRaw === 'selesai' || statusRaw === 'completed' || statusRaw === 'lunas' || statusRaw === 'dapur' ||
-                        order.isLunas === true || order.paid === true || Boolean(order.paymentMethod));
-                if (!isCompleted) return;
-
-                const amt = Number(order.totalAmount || order.total || 0);
-                omzet += amt;
-                totalTrx += 1;
-
-                const payMethod = String((order.preOrderSubPay || '') + ' ' + (order.paymentMethod || order.payMethod || order.metode_bayar || order.metode || 'Cash')).toLowerCase();
-                const codeUp = String(order.orderId || order.id || order.nomor_antrean || '').toUpperCase();
-                const tipeLow = String(order.tipePesanan || order.channel || '').toLowerCase();
-                const isOjol = codeUp.startsWith('GRB') || codeUp.startsWith('GFD') || codeUp.startsWith('SHP') || tipeLow.includes('grab') || tipeLow.includes('gofood') || tipeLow.includes('shopee') || payMethod.includes('ojol') || payMethod.includes('grab') || payMethod.includes('go') || payMethod.includes('shopee');
-                const isQris = payMethod.includes('qris') || payMethod.includes('transfer') || payMethod.includes('non') || isOjol;
-
-                if (isOjol) {
-                    ojolGross += amt;
-                    ojolTrx += 1;
-                    qrisAmount += amt;
-                    qrisTrx += 1;
-                } else if (isQris) {
-                    qrisAmount += amt;
-                    qrisTrx += 1;
-                } else {
-                    cashAmount += amt;
-                    cashTrx += 1;
-                }
-
-                if (Array.isArray(order.items)) {
-                    order.items.forEach(item => {
-                        const rawName = item.name || item.nama || item.title || 'Menu';
-                        const itemName = String(rawName).trim();
-                        const itemQty = Math.max(Number(item.qty || item.jumlah || 1), 1);
-                        const itemPrice = Number(item.price || item.harga || 0);
-                        const itemTotal = Number(item.total || (itemPrice * itemQty) || 0);
-
-                        let baseKey = item.key || item.id;
-                        if (baseKey && typeof baseKey === 'string' && baseKey.includes('_')) baseKey = baseKey.split('_')[0];
-                        let menuObj = null;
-                        if (!Array.isArray(menusMap) && baseKey && menusMap[baseKey]) menuObj = menusMap[baseKey];
-                        else if (baseKey) menuObj = menusList.find((m, i) => m && (m.key == baseKey || i == baseKey));
-                        if (!menuObj) menuObj = menusList.find(m => m && ((m.nama && m.nama.trim().toLowerCase() === itemName.toLowerCase()) || (m.name && m.name.trim().toLowerCase() === itemName.toLowerCase())));
-
-                        const unitHpp = Number(item.hpp || item.modal || (menuObj && (menuObj.hpp || menuObj.modal)) || 0);
-                        totalHpp += unitHpp > 0 ? (unitHpp * itemQty) : 0;
-
-                        const mKey = itemName.toLowerCase();
-                        if (!menuMap[mKey]) menuMap[mKey] = { name: itemName, qty: 0, rev: 0 };
-                        menuMap[mKey].qty += itemQty;
-                        menuMap[mKey].rev += itemTotal;
-                    });
-                }
-            });
-
-            const seenPurchaseIds = new Set();
-            Object.entries(bundle.stockPurchases || {}).forEach(([pk, p]) => {
-                if (!p || typeof p !== 'object') return;
-                const dt = parseOrderDateToObj(p);
-                if (!dt || formatLocalIsoDate(dt) !== todayIso) return;
-                const cost = Number(p.totalCost) > 0 ? Number(p.totalCost) : Math.round((Number(p.qty) || 0) * (Number(p.unitCost) || 0));
-                if (cost <= 0) return;
-                seenPurchaseIds.add(pk);
-                if (p.paymentChannel === 'non_tunai') kulakanNonTunai += cost;
-                else kulakanTunai += cost;
-            });
-
-            Object.entries(bundle.cashflow || {}).forEach(([ck, m]) => {
-                if (!m || typeof m !== 'object') return;
-                const dt = parseOrderDateToObj(m);
-                if (!dt || formatLocalIsoDate(dt) !== todayIso) return;
-                const nom = Number(m.nominal || m.amount || 0);
-                if (nom <= 0) return;
-                const tipe = String(m.tipe || m.type || '').toLowerCase();
-                if (tipe === 'masuk' || tipe === 'in') {
-                    if (m.paymentChannel !== 'non_tunai') kasMasukTunai += nom;
-                    return;
-                }
-                if (tipe !== 'keluar' && tipe !== 'out' && tipe !== 'expense') return;
-                const isKulakanTag = m.isKulakanStok === true || String(m.id || ck).startsWith('cf_kul_') || (m.purchaseId && seenPurchaseIds.has(m.purchaseId));
-                if (isKulakanTag || m.isRefundPreOrder === true || m.kategori === 'Refund Pre-Order') return;
-                if (m.paymentChannel === 'non_tunai') opsNonTunai += nom;
-                else opsTunai += nom;
-            });
-        });
-
-        const totalKulakan = kulakanTunai + kulakanNonTunai;
-        const totalOps = opsTunai + opsNonTunai;
-        const labaKotor = omzet - totalHpp;
-        const labaBersihEst = labaKotor - totalOps;
-        const saldoKasTunai = cashAmount + kasMasukTunai - kulakanTunai - opsTunai - refundCash;
-
-        let targetHarian = 0;
-        if (scope === 'global') {
-            const branchesObj = window.globalBranches || {};
-            const pusatTarget = Number(window.pusatStoreSettings?.target_omzet_harian || window.computeKasirSafeBranchTarget?.('pusat')?.targetHarian || 0);
-            targetHarian = pusatTarget + Object.keys(branchesObj).reduce((sum, bid) => {
-                const b = branchesObj[bid] || {};
-                const bt = Number(b.targetOmzetHarian ?? b.target_omzet_harian ?? window.computeKasirSafeBranchTarget?.(bid)?.targetHarian ?? 0);
-                return sum + bt;
-            }, 0);
-        } else {
-            const b = (window.globalBranches || {})[scope] || {};
-            targetHarian = Number(
-                b.targetOmzetHarian ??
-                b.target_omzet_harian ??
-                window._branchMetricsCache?.[scope]?.targetOmzet ??
-                window.storeSettings?.target_omzet_harian ??
-                window.computeKasirSafeBranchTarget?.(scope)?.targetHarian ??
-                0
-            );
-        }
-        const targetPct = targetHarian > 0 ? Math.round((omzet / targetHarian) * 100) : 0;
-
-        const topMenus = Object.values(menuMap).sort((a, b) => b.qty - a.qty || b.rev - a.rev).slice(0, 5);
-        const s = window.storeSettings || {};
-        const storeTitle = s.store_title || 'MAINSTAY DRINK';
-        const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-        const compactHtml = `
-            <div class="cetak-khusus-thermal" style="font-family:monospace,'Courier New',Courier;color:#000;background:#fff;">
-                <div class="center">
-                    <div class="title">${esc(storeTitle)}</div>
-                    <div class="subtitle">RINGKASAN LAPORAN HARIAN</div>
-                    <div class="subtitle">${esc(scopeLabel)}</div>
-                </div>
-                <div class="divider"></div>
-                <div class="row"><span>Tanggal</span><span class="bold">${todayLabel}</span></div>
-                <div class="row"><span>Jam Cetak</span><span>${printTimeStr}</span></div>
-                <div class="row"><span>Operator</span><span>${esc(operatorName)}</span></div>
-                <div class="divider"></div>
-                <div class="row bold"><span>OMZET HARIAN (${totalTrx} Trx)</span><span>${formatUang(omzet)}</span></div>
-                <div class="row"><span>&nbsp;Tunai (${cashTrx} Trx)</span><span>${formatUang(cashAmount)}</span></div>
-                <div class="row"><span>&nbsp;QRIS/Non-Tunai (${qrisTrx - ojolTrx} Trx)</span><span>${formatUang(qrisAmount - ojolGross)}</span></div>
-                ${ojolTrx > 0 ? `<div class="row"><span>&nbsp;Ojol Gross (${ojolTrx} Trx)</span><span>${formatUang(ojolGross)}</span></div>` : ''}
-                ${targetHarian > 0 ? `
-                <div class="divider"></div>
-                <div class="row"><span>Target Harian</span><span>${formatUang(targetHarian)}</span></div>
-                <div class="row bold"><span>Pencapaian Target</span><span>${targetPct}%</span></div>
-                ` : ''}
-                <div class="divider"></div>
-                <div class="row"><span>HPP Modal Menu</span><span>${formatUang(totalHpp)}</span></div>
-                <div class="row bold"><span>Laba Kotor Menu</span><span>${formatUang(labaKotor)}</span></div>
-                <div class="row"><span>Kulakan Stok</span><span>-${formatUang(totalKulakan)}</span></div>
-                <div class="row"><span>Beban Ops Harian</span><span>-${formatUang(totalOps)}</span></div>
-                ${refundCount > 0 ? `<div class="row"><span>Refund PO (${refundCount})</span><span>-${formatUang(refundCash + refundNonTunai)}</span></div>` : ''}
-                <div class="row bold"><span>Est. Laba Bersih</span><span>${formatUang(labaBersihEst)}</span></div>
-                <div class="row bold"><span>Kas Tunai Fisik</span><span>${formatUang(saldoKasTunai)}</span></div>
-                ${topMenus.length > 0 ? `
-                <div class="divider"></div>
-                <div class="bold" style="margin-bottom:2px;">TOP MENU HARI INI:</div>
-                ${topMenus.map((m, idx) => `<div class="row"><span>${idx + 1}. ${esc(m.name.slice(0, 18))} x${m.qty}</span><span>${formatUang(m.rev)}</span></div>`).join('')}
-                ` : ''}
-                <div class="divider"></div>
-                <div class="center subtitle" style="margin-top:4px;">Dicetak Langsung • Mainstay POS</div>
-            </div>
-        `;
-
-        // Jika Bluetooth printer thermal sudah terhubung, cetak langsung via Bluetooth tanpa modal
-        if (window.btThermalPrinter && typeof window.btThermalPrinter.isConnected === 'function' && window.btThermalPrinter.isConnected()) {
-            const activeWidth = window._thermalPaperWidth || '58mm';
-            const printedBt = await window.btThermalPrinter.printHtml(compactHtml, activeWidth);
-            if (printedBt) {
-                if (typeof window.tampilkanNotifikasi === 'function') {
-                    window.tampilkanNotifikasi(`Laporan harian ringkas langsung dicetak via Bluetooth (${activeWidth})!`, 'success');
-                }
-                return;
-            }
-        }
-
-        // Cetak langsung ke dialog Print sistem tanpa membuka pratinjau struk manual
-        if (typeof window.cleanupTemporaryPrintNodes === 'function') {
-            window.cleanupTemporaryPrintNodes();
-        }
-
-        const activeWidth = window._thermalPaperWidth || '58mm';
-        let styleTag = document.getElementById('dynamic-thermal-page-style');
-        if (!styleTag) {
-            styleTag = document.createElement('style');
-            styleTag.id = 'dynamic-thermal-page-style';
-            document.head.appendChild(styleTag);
-        }
-        const tm = typeof window.getThermalReceiptMargins === 'function'
-            ? window.getThermalReceiptMargins()
-            : { top: 2, right: 2, bottom: 4, left: 2 };
-        if (typeof window.applyThermalMarginsToCssVars === 'function') {
-            window.applyThermalMarginsToCssVars();
-        }
-        styleTag.textContent = `@media print { @page { size: ${activeWidth} auto; margin: 0mm; } }`;
-
-        document.body.classList.remove('is-printing-a4');
-        document.body.classList.toggle('thermal-width-80', activeWidth === '80mm');
-        document.body.classList.add('is-printing-thermal');
-
-        const area = document.getElementById('thermal-print-area');
-        if (area) {
-            area.innerHTML = compactHtml;
-            area.style.padding = `${tm.top}mm ${tm.right}mm ${tm.bottom}mm ${tm.left}mm`;
-            area.style.boxSizing = 'border-box';
-            area.querySelectorAll('.cetak-khusus-thermal').forEach(el => {
-                el.style.width = '100%';
-                el.style.maxWidth = activeWidth;
-                el.style.fontSize = activeWidth === '80mm' ? '12px' : '11px';
-            });
-            void area.offsetHeight;
-        }
-
-        window._isPrintingNow = true;
-        window._lastFocusSyncAt = Date.now();
-        const prevDocTitle = document.title;
-        document.title = `Ringkasan_Harian_${todayLabel}`;
-
-        let isCleaned = false;
-        const onPointerReturn = () => { setTimeout(cleanupDirect, 400); };
-        const cleanupDirect = () => {
-            if (isCleaned) return;
-            isCleaned = true;
-            window.removeEventListener('afterprint', cleanupDirect);
-            document.removeEventListener('touchstart', onPointerReturn);
-            document.removeEventListener('pointerdown', onPointerReturn);
-            document.body.classList.remove('is-printing-thermal', 'is-printing-a4', 'thermal-width-80');
-            if (area) area.innerHTML = '';
-            const dynStyle = document.getElementById('dynamic-thermal-page-style');
-            if (dynStyle && dynStyle.parentNode) dynStyle.parentNode.removeChild(dynStyle);
-            document.title = prevDocTitle;
-            if (window._activePrintCleanupTimer) {
-                clearTimeout(window._activePrintCleanupTimer);
-                window._activePrintCleanupTimer = null;
-            }
-            window._activePrintCleanupFn = null;
-            setTimeout(() => {
-                window._isPrintingNow = false;
-                window._lastFocusSyncAt = Date.now();
-            }, 900);
-        };
-
-        window._activePrintCleanupFn = cleanupDirect;
-        window.addEventListener('afterprint', cleanupDirect);
-        setTimeout(() => {
-            if (!isCleaned) {
-                document.addEventListener('touchstart', onPointerReturn, { once: true, passive: true });
-                document.addEventListener('pointerdown', onPointerReturn, { once: true, passive: true });
-            }
-        }, 700);
-        window._activePrintCleanupTimer = setTimeout(cleanupDirect, 45000);
-
-        requestAnimationFrame(() => {
-            setTimeout(() => {
-                try {
-                    window.print();
-                } catch (printErr) {
-                    cleanupDirect();
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi('Gagal memulai cetak langsung: ' + (printErr?.message || printErr), 'error');
-                    }
-                }
-            }, 60);
-        });
-    } catch (err) {
-        console.error('Cetak ringkas harian gagal:', err);
-        if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi('Gagal menyiapkan cetak ringkas harian.', 'error');
-        }
-    } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = origHtml;
-        }
-    }
-};
-
-window.kirimLaporanPDFKeEmail = async (mode = 'current') => {
-    const s = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
-    let emailTujuan = (document.getElementById('fset-owner-email')?.value || s.owner_email || '').trim();
-    if (!emailTujuan) {
-        const inputPrompt = await dialogService.prompt({
-            title: 'Email Tujuan Laporan PDF',
-            message: 'Masukkan alamat email Owner tujuan laporan PDF.',
-            placeholder: 'owner@toko.com',
-            inputType: 'email',
-            confirmText: 'Kirim Laporan',
-            cancelText: 'Batal'
-        });
-        if (!inputPrompt || !inputPrompt.trim()) return;
-        emailTujuan = inputPrompt.trim();
-    }
-
-    if ((mode === 'hari-ini' || mode === 'bulan-ini') && typeof window.setFilterCepat === 'function') {
-        if (!document.getElementById('filter-start') && typeof window.renderPanelLaporan === 'function') {
-            window.renderPanelLaporan();
-            await new Promise(r => setTimeout(r, 150));
-        }
-        window.setFilterCepat(mode);
-        await new Promise(r => setTimeout(r, 400));
-    }
-
-    window._laporanPdfEmailRequest = { mode, email: emailTujuan };
-    await window.downloadLaporanPDF();
-};
-
-// =========================================================================
-// MODUL EKSPOR LAPORAN PENJUALAN & LABA RUGI KE CSV (REKONSILIASI AKUNTANSI)
-// =========================================================================
 window.downloadLaporanCSV = async function(options = {}) {
     const destination = options?.destination || window._laporanExportTarget || 'download';
     const isDriveUpdate = destination === 'drive_update';
@@ -28832,7 +26495,7 @@ window.filterOjolOrders = (orders) => {
 };
 
 // ==========================================
-// PANEL ANALITIK PENGGUNAAN APLIKASI (PENGGANTI PANEL OJOL)
+// PANEL ANALITIK PENGGUNAAN APLIKASI (LAZY-LOADED: src/core/usageAnalytics.js)
 // ==========================================
 window._analyticsFilterRange = window._analyticsFilterRange || 'hari-ini';
 window._analyticsFilterMode = window._analyticsFilterMode || 'all';
@@ -28840,1247 +26503,38 @@ window._cachedAnalyticsDaily = window._cachedAnalyticsDaily || {};
 window._cachedAnalyticsRecentVisitors = window._cachedAnalyticsRecentVisitors || {};
 window._analyticsTrackedRoles = window._analyticsTrackedRoles || new Set();
 
-window.getLocalAnalyticsDateKey = (dateObj = new Date()) => {
-    const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-};
-
-window.getOrCreateAppVisitorId = () => {
-    try {
-        let vid = localStorage.getItem('mainstay_visitor_id');
-        if (!vid) {
-            vid = 'v_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36);
-            localStorage.setItem('mainstay_visitor_id', vid);
-        }
-        return vid;
-    } catch (e) {
-        return 'v_anon_' + Date.now().toString(36);
+window.renderPanelAnalitik = async (...args) => {
+    const mod = await window.ensureUsageAnalyticsModule?.();
+    if (mod && typeof window.renderPanelAnalitik === 'function' && !window.renderPanelAnalitik._isLazyStub) {
+        return window.renderPanelAnalitik(...args);
     }
 };
+window.renderPanelAnalitik._isLazyStub = true;
 
-window.detectVisitorDeviceDetails = async () => {
-    const ua = String(navigator.userAgent || '');
-    const touchPts = Number(navigator.maxTouchPoints || 0);
-    const screenW = Math.min(window.screen?.width || window.innerWidth || 0, window.innerWidth || 9999);
-
-    let highModel = '';
-    let highPlatform = '';
-    let highPlatformVer = '';
-    try {
-        if (navigator.userAgentData && typeof navigator.userAgentData.getHighEntropyValues === 'function') {
-            const hev = await Promise.race([
-                navigator.userAgentData.getHighEntropyValues(['model', 'platform', 'platformVersion']),
-                new Promise(r => setTimeout(() => r(null), 600))
-            ]);
-            if (hev && typeof hev === 'object') {
-                highModel = String(hev.model || '').trim();
-                highPlatform = String(hev.platform || '').trim();
-                highPlatformVer = String(hev.platformVersion || '').trim();
-            }
-        }
-    } catch (e) {}
-
-    // 1. Deteksi Jenis Perangkat (HP / Tablet / Desktop / Laptop)
-    const isIpad = /iPad/i.test(ua) || (/Macintosh/i.test(ua) && touchPts > 1);
-    const isAndroidTablet = /Android/i.test(ua) && !/Mobile/i.test(ua);
-    const isGenericTablet = /Tablet|PlayBook|Silk/i.test(ua);
-    const isMobileUA = /iPhone|iPod|Android.*Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua);
-
-    let deviceType = 'desktop';
-    let deviceCategory = 'PC / Laptop';
-    if (isIpad || isAndroidTablet || isGenericTablet) {
-        deviceType = 'tablet';
-        deviceCategory = 'Tablet';
-    } else if (isMobileUA || (touchPts > 1 && screenW > 0 && screenW < 768)) {
-        deviceType = 'mobile';
-        deviceCategory = 'HP';
-    }
-
-    // 2. Deteksi Sistem Operasi
-    let osLabel = 'Lainnya';
-    const andMatch = ua.match(/Android\s+([\d.]+)/i);
-    const iosMatch = ua.match(/OS\s+([\d_]+)\s+like Mac OS X/i);
-    if (isIpad) {
-        osLabel = iosMatch ? `iPadOS ${iosMatch[1].replace(/_/g, '.')}` : 'iPadOS';
-    } else if (/iPhone|iPod/i.test(ua)) {
-        osLabel = iosMatch ? `iOS ${iosMatch[1].replace(/_/g, '.')}` : 'iOS';
-    } else if (andMatch) {
-        osLabel = `Android ${andMatch[1]}`;
-    } else if (/Windows NT 10\.0/i.test(ua)) {
-        osLabel = (highPlatformVer && Number(highPlatformVer.split('.')[0]) >= 13) ? 'Windows 11' : 'Windows 10/11';
-    } else if (/Windows NT/i.test(ua)) {
-        osLabel = 'Windows';
-    } else if (/CrOS/i.test(ua)) {
-        osLabel = 'ChromeOS';
-    } else if (/Mac OS X/i.test(ua)) {
-        osLabel = 'macOS';
-    } else if (/Linux/i.test(ua)) {
-        osLabel = 'Linux';
-    } else if (highPlatform) {
-        osLabel = highPlatform;
-    }
-
-    // 3. Deteksi Browser
-    let browserLabel = 'Browser';
-    if (/EdgA?|Edge/i.test(ua)) browserLabel = 'Edge';
-    else if (/SamsungBrowser/i.test(ua)) browserLabel = 'Samsung Internet';
-    else if (/OPR|Opera/i.test(ua)) browserLabel = 'Opera';
-    else if (/Firefox|FxiOS/i.test(ua)) browserLabel = 'Firefox';
-    else if (/Chrome|CriOS/i.test(ua)) browserLabel = 'Chrome';
-    else if (/Safari/i.test(ua)) browserLabel = 'Safari';
-    else if (/wv\)|WebView/i.test(ua)) browserLabel = 'WebView';
-
-    // 4. Deteksi Merk & Model Perangkat
-    const rawModelCandidate = highModel || ((() => {
-        const m = ua.match(/Android\s+[\d.]+;\s*(?:[^;]*;\s*)?([^;)]+?)(?:\s+Build\/|;|\))/i);
-        return m ? String(m[1] || '').trim() : '';
-    })());
-    const cleanCandidate = rawModelCandidate.replace(/^(wv|K)$/i, '').trim();
-    const probe = `${cleanCandidate} ${ua}`;
-
-    let brand = 'Lainnya';
-    if (isIpad || /iPhone|iPod|Macintosh|Mac OS X/i.test(ua)) brand = 'Apple';
-    else if (/Samsung|SM-[A-Z0-9]+|GT-[A-Z0-9]+|SCH-/i.test(probe)) brand = 'Samsung';
-    else if (/POCO|2312|2210|M2102J20/i.test(probe)) brand = 'POCO';
-    else if (/Redmi|\b2[2-5]\d{2}[0-9A-Z]{2,}/i.test(probe)) brand = 'Redmi / Xiaomi';
-    else if (/Xiaomi|Mi\s?\d|MIX/i.test(probe)) brand = 'Xiaomi';
-    else if (/OPPO|CPH\d{4}|P[A-Z]{2}[A-Z0-9]{2,}/i.test(probe)) brand = 'OPPO';
-    else if (/realme|RMX\d{4}/i.test(probe)) brand = 'Realme';
-    else if (/vivo|V\d{4}[A-Z]?|iQOO/i.test(probe)) brand = 'Vivo';
-    else if (/Infinix|X6\d{2,3}/i.test(probe)) brand = 'Infinix';
-    else if (/TECNO| TECNO|KG\d|KL\d|CK\d|LH\d/i.test(probe)) brand = 'Tecno';
-    else if (/itel/i.test(probe)) brand = 'Itel';
-    else if (/HUAWEI|HARMONY|ELS-|ANA-|VOG-|JNY-/i.test(probe)) brand = 'Huawei';
-    else if (/HONOR/i.test(probe)) brand = 'Honor';
-    else if (/Pixel/i.test(probe)) brand = 'Google Pixel';
-    else if (/OnePlus|IN20|KB20|LE21|CPH2449/i.test(probe)) brand = 'OnePlus';
-    else if (/ASUS|ZS\d+|AI\d{4}|Zenfone|ROG/i.test(probe)) brand = 'ASUS';
-    else if (/Nokia/i.test(probe)) brand = 'Nokia';
-    else if (/Moto|Motorola/i.test(probe)) brand = 'Motorola';
-    else if (/Sony|XQ-|SO-/i.test(probe)) brand = 'Sony';
-    else if (/Lenovo|TB-/i.test(probe)) brand = 'Lenovo';
-    else if (/Windows/i.test(ua)) brand = 'PC Windows';
-    else if (/CrOS/i.test(ua)) brand = 'Chromebook';
-
-    let modelLabel = cleanCandidate;
-    if (isIpad) modelLabel = 'iPad';
-    else if (/iPhone/i.test(ua)) modelLabel = 'iPhone';
-    else if (/iPod/i.test(ua)) modelLabel = 'iPod Touch';
-    else if (!modelLabel) {
-        if (/Macintosh|Mac OS X/i.test(ua)) modelLabel = 'MacBook / Mac';
-        else if (/Windows/i.test(ua)) modelLabel = 'PC / Laptop Windows';
-        else if (deviceType === 'tablet') modelLabel = `Tablet ${brand !== 'Lainnya' ? brand : 'Android'}`;
-        else if (deviceType === 'mobile') modelLabel = `HP ${brand !== 'Lainnya' ? brand : 'Android'}`;
-        else modelLabel = 'Desktop';
-    } else if (brand !== 'Lainnya' && !modelLabel.toLowerCase().includes(brand.toLowerCase().split(' ')[0])) {
-        modelLabel = `${brand.split(' ')[0]} ${modelLabel}`;
-    }
-
-    const brandKey = brand.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'lainnya';
-    const modelKey = modelLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'lainnya';
-
-    return {
-        deviceType,
-        deviceCategory,
-        deviceBrand: brand,
-        brandKey,
-        deviceModel: modelLabel,
-        modelKey,
-        osLabel,
-        browserLabel,
-        platformLabel: `${modelLabel} · ${osLabel}`
-    };
-};
-
-window.detectAppDeviceLabel = () => {
-    try {
-        const ua = navigator.userAgent || '';
-        const touchPts = Number(navigator.maxTouchPoints || 0);
-        const isIpad = /iPad/i.test(ua) || (/Macintosh/i.test(ua) && touchPts > 1);
-        if (isIpad || (/Android/i.test(ua) && !/Mobile/i.test(ua))) return 'tablet';
-        const isMobile = /Android|webOS|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) || (window.innerWidth > 0 && window.innerWidth < 768);
-        return isMobile ? 'mobile' : 'desktop';
-    } catch (e) {
-        return 'desktop';
+window.renderPanelOjol = async (...args) => {
+    const mod = await window.ensureUsageAnalyticsModule?.();
+    if (mod && typeof window.renderPanelOjol === 'function' && !window.renderPanelOjol._isLazyStub) {
+        return window.renderPanelOjol(...args);
     }
 };
+window.renderPanelOjol._isLazyStub = true;
 
-window.detectVisitorLocationMeta = async (forceGps = false) => {
-    const CACHE_KEY = 'mainstay_visitor_geo_cache_v1';
-    const TTL_MS = 6 * 60 * 60 * 1000;
-    try {
-        if (!forceGps) {
-            const raw = localStorage.getItem(CACHE_KEY);
-            if (raw) {
-                const parsed = JSON.parse(raw);
-                if (parsed && parsed.locationLabel && (Date.now() - Number(parsed.ts || 0)) < TTL_MS) {
-                    return parsed;
-                }
-            }
-        }
-    } catch (e) {}
-
-    let lat = null;
-    let lon = null;
-    let city = '';
-    let district = '';
-    let region = '';
-    let source = 'ip';
-
-    const fetchWithTimeout = async (url, timeoutMs = 3000) => {
-        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
-        try {
-            const res = await fetch(url, ctrl ? { signal: ctrl.signal } : {});
-            if (!res || !res.ok) return null;
-            return await res.json();
-        } catch (e) {
-            return null;
-        } finally {
-            if (timer) clearTimeout(timer);
-        }
-    };
-
-    // 1. Gunakan GPS hanya jika diminta manual atau izin lokasi browser sudah diberikan (tanpa popup paksa)
-    let gpsAllowed = forceGps;
-    if (!gpsAllowed && navigator.permissions && typeof navigator.permissions.query === 'function') {
-        try {
-            const perm = await navigator.permissions.query({ name: 'geolocation' });
-            if (perm && perm.state === 'granted') gpsAllowed = true;
-        } catch (e) {}
-    }
-
-    if (gpsAllowed && navigator.geolocation) {
-        try {
-            const pos = await new Promise((resolve, reject) => {
-                navigator.geolocation.getCurrentPosition(resolve, reject, {
-                    enableHighAccuracy: Boolean(forceGps),
-                    timeout: 4500,
-                    maximumAge: forceGps ? 0 : 600000
-                });
-            });
-            if (pos && pos.coords) {
-                lat = pos.coords.latitude;
-                lon = pos.coords.longitude;
-                source = 'gps';
-            }
-        } catch (e) {}
-    }
-
-    // 2. Fallback senyap berbasis IP jika koordinat GPS belum tersedia
-    if (lat === null || lon === null) {
-        const ip1 = await fetchWithTimeout('https://ipwho.is/', 3000);
-        if (ip1 && ip1.success !== false) {
-            lat = Number.isFinite(Number(ip1.latitude)) ? Number(ip1.latitude) : null;
-            lon = Number.isFinite(Number(ip1.longitude)) ? Number(ip1.longitude) : null;
-            city = String(ip1.city || '').trim();
-            region = String(ip1.region || '').trim();
-        } else {
-            const ip2 = await fetchWithTimeout('https://get.geojs.io/v1/ip/geo.json', 3000);
-            if (ip2) {
-                lat = Number.isFinite(Number(ip2.latitude)) ? Number(ip2.latitude) : null;
-                lon = Number.isFinite(Number(ip2.longitude)) ? Number(ip2.longitude) : null;
-                city = String(ip2.city || '').trim();
-                region = String(ip2.region || '').trim();
-            }
-        }
-    }
-
-    // 3. Reverse geocode untuk mendapatkan Kecamatan & Kota/Kabupaten secara akurat
-    if (lat !== null && lon !== null) {
-        const bdc = await fetchWithTimeout(
-            `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&localityLanguage=id`,
-            3200
-        );
-        if (bdc && typeof bdc === 'object') {
-            const admins = Array.isArray(bdc.localityInfo?.administrative) ? bdc.localityInfo.administrative : [];
-            const sortedAdmins = admins.slice().sort((a, b) => Number(a?.adminLevel || 99) - Number(b?.adminLevel || 99));
-            const lvlDist = sortedAdmins.find(a => Number(a?.adminLevel) === 6 || Number(a?.adminLevel) === 7 || /kec\.|kecamatan/i.test(String(a?.description || a?.name || '')));
-            const lvlCity = sortedAdmins.find(a => Number(a?.adminLevel) === 5 || /kota|kabupaten|regency|city/i.test(String(a?.description || '')));
-            const lvlProv = sortedAdmins.find(a => Number(a?.adminLevel) === 4);
-
-            const cleanDist = String(lvlDist?.name || bdc.locality || '').replace(/^Kecamatan\s+/i, '').trim();
-            const cleanCity = String(lvlCity?.name || bdc.city || city || '').trim();
-            const cleanProv = String(lvlProv?.name || bdc.principalSubdivision || region || '').trim();
-
-            if (cleanDist) district = cleanDist;
-            if (cleanCity) city = cleanCity;
-            if (cleanProv) region = cleanProv;
-        }
-    }
-
-    const parts = [];
-    if (district) parts.push(`Kec. ${district.replace(/^Kec\.?\s*/i, '')}`);
-    if (city && city.toLowerCase() !== district.toLowerCase()) parts.push(city);
-    const locationLabel = parts.join(', ') || region || 'Tidak terdeteksi';
-    const locationKey = locationLabel
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '_')
-        .replace(/^_+|_+$/g, '')
-        .slice(0, 64) || 'tidak_terdeteksi';
-
-    const meta = {
-        district: district || '',
-        city: city || '',
-        region: region || '',
-        locationLabel,
-        locationKey,
-        source,
-        ts: Date.now()
-    };
-
-    try {
-        if (locationLabel !== 'Tidak terdeteksi') {
-            localStorage.setItem(CACHE_KEY, JSON.stringify(meta));
-        }
-    } catch (e) {}
-
-    return meta;
-};
-
-window.refreshMyAnalyticsLocation = async () => {
-    try {
-        const meta = await window.detectVisitorLocationMeta(true);
-        const visitorId = window.getOrCreateAppVisitorId();
-        const todayKey = window.getLocalAnalyticsDateKey(new Date());
-        if (typeof db !== 'undefined' && db && typeof update === 'function' && typeof ref === 'function') {
-            await update(ref(db, `app_analytics/recent_visitors/${visitorId}`), {
-                district: meta.district || '',
-                city: meta.city || '',
-                region: meta.region || '',
-                locationLabel: meta.locationLabel || 'Tidak terdeteksi',
-                locationSource: meta.source || 'gps',
-                lastSeen: Date.now()
-            }).catch(() => {});
-            const locDailyRef = ref(db, `app_analytics/daily/${todayKey}/locations/${meta.locationKey}`);
-            const locSnap = await get(locDailyRef).catch(() => null);
-            const curLoc = (locSnap && locSnap.exists()) ? (locSnap.val() || {}) : {};
-            await update(locDailyRef, {
-                label: meta.locationLabel,
-                district: meta.district || '',
-                city: meta.city || '',
-                count: Math.max(1, Number(curLoc.count || 0))
-            }).catch(() => {});
-        }
-        await window.fetchAppAnalyticsData(true);
-        if (typeof window.renderPanelAnalitik === 'function') window.renderPanelAnalitik(false);
-        if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi(`Lokasi terdeteksi: ${meta.locationLabel}`, 'success');
-        }
-    } catch (e) {}
-};
-
-window.trackAppUsageVisit = async (roleOverride = null) => {
-    try {
-        const role = String(roleOverride || localStorage.getItem('mainstay_session_role') || 'customer').toLowerCase();
-        const safeRole = (role === 'kasir' || role === 'owner') ? role : 'customer';
-        const todayKey = window.getLocalAnalyticsDateKey(new Date());
-        const dedupeKey = `${todayKey}__${safeRole}`;
-
-        let sessionLogged = {};
-        try {
-            sessionLogged = JSON.parse(sessionStorage.getItem('mainstay_analytics_session_roles') || '{}') || {};
-        } catch (e) { sessionLogged = {}; }
-
-        const nowTs = Date.now();
-        const lastRolePing = Number(sessionLogged[dedupeKey] || 0);
-        // Cegah pencatatan ganda dalam 3 menit untuk role yang sama di sesi yang sama
-        if (lastRolePing && (nowTs - lastRolePing) < 180000) return;
-
-        sessionLogged[dedupeKey] = nowTs;
-        try {
-            sessionStorage.setItem('mainstay_analytics_session_roles', JSON.stringify(sessionLogged));
-        } catch (e) {}
-
-        const visitorId = window.getOrCreateAppVisitorId();
-        const devInfo = typeof window.detectVisitorDeviceDetails === 'function'
-            ? await window.detectVisitorDeviceDetails().catch(() => ({ deviceType: window.detectAppDeviceLabel(), deviceCategory: 'PC / Laptop', deviceBrand: 'Lainnya', brandKey: 'lainnya', deviceModel: 'Browser', modelKey: 'browser', osLabel: '-', browserLabel: 'Browser', platformLabel: 'Browser' }))
-            : { deviceType: window.detectAppDeviceLabel(), deviceCategory: 'PC / Laptop', deviceBrand: 'Lainnya', brandKey: 'lainnya', deviceModel: 'Browser', modelKey: 'browser', osLabel: '-', browserLabel: 'Browser', platformLabel: 'Browser' };
-        const deviceType = devInfo.deviceType === 'tablet' ? 'tablet' : (devInfo.deviceType === 'mobile' ? 'mobile' : 'desktop');
-        const hourKey = String(new Date().getHours()).padStart(2, '0');
-        const isNewDailyVisitor = localStorage.getItem('mainstay_visitor_last_day') !== todayKey;
-        if (isNewDailyVisitor) {
-            try { localStorage.setItem('mainstay_visitor_last_day', todayKey); } catch (e) {}
-        }
-
-        // Update cache lokal agar langsung responsif
-        const dailyLocal = window._cachedAnalyticsDaily[todayKey] || { totalVisits: 0, uniqueCount: 0, mobileVisits: 0, tabletVisits: 0, desktopVisits: 0, customerViews: 0, kasirViews: 0, ownerViews: 0, hourly: {}, locations: {}, deviceBrands: {}, deviceModels: {} };
-        dailyLocal.totalVisits = Number(dailyLocal.totalVisits || 0) + 1;
-        if (isNewDailyVisitor) dailyLocal.uniqueCount = Number(dailyLocal.uniqueCount || 0) + 1;
-        if (deviceType === 'mobile') dailyLocal.mobileVisits = Number(dailyLocal.mobileVisits || 0) + 1;
-        else if (deviceType === 'tablet') dailyLocal.tabletVisits = Number(dailyLocal.tabletVisits || 0) + 1;
-        else dailyLocal.desktopVisits = Number(dailyLocal.desktopVisits || 0) + 1;
-        if (safeRole === 'customer') dailyLocal.customerViews = Number(dailyLocal.customerViews || 0) + 1;
-        else if (safeRole === 'kasir') dailyLocal.kasirViews = Number(dailyLocal.kasirViews || 0) + 1;
-        else dailyLocal.ownerViews = Number(dailyLocal.ownerViews || 0) + 1;
-        dailyLocal.hourly = dailyLocal.hourly || {};
-        dailyLocal.hourly[hourKey] = Number(dailyLocal.hourly[hourKey] || 0) + 1;
-        dailyLocal.deviceBrands = dailyLocal.deviceBrands || {};
-        dailyLocal.deviceBrands[devInfo.brandKey] = {
-            label: devInfo.deviceBrand,
-            count: Number(dailyLocal.deviceBrands[devInfo.brandKey]?.count || 0) + 1
-        };
-        dailyLocal.deviceModels = dailyLocal.deviceModels || {};
-        dailyLocal.deviceModels[devInfo.modelKey] = {
-            label: devInfo.deviceModel,
-            brand: devInfo.deviceBrand,
-            os: devInfo.osLabel,
-            category: devInfo.deviceCategory,
-            count: Number(dailyLocal.deviceModels[devInfo.modelKey]?.count || 0) + 1
-        };
-        window._cachedAnalyticsDaily[todayKey] = dailyLocal;
-
-        if (typeof db === 'undefined' || !db || typeof get !== 'function' || typeof update !== 'function' || typeof ref !== 'function') {
-            return;
-        }
-
-        const geoPromise = window.detectVisitorLocationMeta(false).catch(() => null);
-        const dailyRef = ref(db, `app_analytics/daily/${todayKey}`);
-        const snap = await get(dailyRef).catch(() => null);
-        const cur = (snap && snap.exists()) ? (snap.val() || {}) : {};
-        const curHourly = (cur.hourly && typeof cur.hourly === 'object') ? cur.hourly : {};
-        const curVisitorsMap = (cur.visitors && typeof cur.visitors === 'object') ? cur.visitors : {};
-        const curBrands = (cur.deviceBrands && typeof cur.deviceBrands === 'object') ? cur.deviceBrands : {};
-        const curModels = (cur.deviceModels && typeof cur.deviceModels === 'object') ? cur.deviceModels : {};
-        const visitorAlreadyLoggedToday = Boolean(curVisitorsMap[visitorId]);
-
-        const nextDailyUpdates = {
-            date: todayKey,
-            totalVisits: Number(cur.totalVisits || 0) + 1,
-            uniqueCount: Number(cur.uniqueCount || Object.keys(curVisitorsMap).length || 0) + (visitorAlreadyLoggedToday ? 0 : 1),
-            mobileVisits: Number(cur.mobileVisits || 0) + (deviceType === 'mobile' ? 1 : 0),
-            tabletVisits: Number(cur.tabletVisits || 0) + (deviceType === 'tablet' ? 1 : 0),
-            desktopVisits: Number(cur.desktopVisits || 0) + (deviceType === 'desktop' ? 1 : 0),
-            customerViews: Number(cur.customerViews || 0) + (safeRole === 'customer' ? 1 : 0),
-            kasirViews: Number(cur.kasirViews || 0) + (safeRole === 'kasir' ? 1 : 0),
-            ownerViews: Number(cur.ownerViews || 0) + (safeRole === 'owner' ? 1 : 0),
-            lastUpdatedAt: nowTs
-        };
-        nextDailyUpdates[`hourly/${hourKey}`] = Number(curHourly[hourKey] || 0) + 1;
-        nextDailyUpdates[`visitors/${visitorId}`] = nowTs;
-        nextDailyUpdates[`deviceBrands/${devInfo.brandKey}`] = {
-            label: devInfo.deviceBrand,
-            count: Number(curBrands[devInfo.brandKey]?.count || 0) + 1
-        };
-        nextDailyUpdates[`deviceModels/${devInfo.modelKey}`] = {
-            label: devInfo.deviceModel,
-            brand: devInfo.deviceBrand,
-            os: devInfo.osLabel,
-            category: devInfo.deviceCategory,
-            count: Number(curModels[devInfo.modelKey]?.count || 0) + 1
-        };
-
-        await update(dailyRef, nextDailyUpdates).catch(() => {});
-
-        const geo = await Promise.race([geoPromise, new Promise(r => setTimeout(() => r(null), 2400))]);
-        const locMeta = geo || { district: '', city: '', region: '', locationLabel: 'Tidak terdeteksi', locationKey: 'tidak_terdeteksi', source: 'none' };
-
-        if (locMeta.locationLabel && locMeta.locationLabel !== 'Tidak terdeteksi') {
-            const curLocations = (cur.locations && typeof cur.locations === 'object') ? cur.locations : {};
-            const prevLocObj = curLocations[locMeta.locationKey] || {};
-            await update(ref(db, `app_analytics/daily/${todayKey}/locations/${locMeta.locationKey}`), {
-                label: locMeta.locationLabel,
-                district: locMeta.district || '',
-                city: locMeta.city || '',
-                count: Number(prevLocObj.count || 0) + 1
-            }).catch(() => {});
-            dailyLocal.locations = dailyLocal.locations || {};
-            dailyLocal.locations[locMeta.locationKey] = {
-                label: locMeta.locationLabel,
-                district: locMeta.district || '',
-                city: locMeta.city || '',
-                count: Number(dailyLocal.locations[locMeta.locationKey]?.count || prevLocObj.count || 0) + 1
-            };
-        }
-
-        const visitorPayload = {
-            visitorId,
-            lastSeen: nowTs,
-            lastDate: todayKey,
-            lastRole: safeRole,
-            device: deviceType,
-            deviceCategory: devInfo.deviceCategory,
-            deviceBrand: devInfo.deviceBrand,
-            deviceModel: devInfo.deviceModel,
-            osLabel: devInfo.osLabel,
-            browserLabel: devInfo.browserLabel,
-            platformLabel: devInfo.platformLabel,
-            district: locMeta.district || '',
-            city: locMeta.city || '',
-            region: locMeta.region || '',
-            locationLabel: locMeta.locationLabel || 'Tidak terdeteksi',
-            locationSource: locMeta.source || 'none',
-            visitCount: Number(curVisitorsMap[visitorId] ? (window._cachedAnalyticsRecentVisitors[visitorId]?.visitCount || 1) : 0) + 1
-        };
-        window._cachedAnalyticsRecentVisitors[visitorId] = visitorPayload;
-
-        await update(ref(db, `app_analytics/recent_visitors/${visitorId}`), visitorPayload).catch(() => {});
-    } catch (err) {
-        console.warn('[Analytics Track]', err);
+window.bukaModalKomisiOjol = async (...args) => {
+    const mod = await window.ensureUsageAnalyticsModule?.();
+    if (mod && typeof window.bukaModalKomisiOjol === 'function' && !window.bukaModalKomisiOjol._isLazyStub) {
+        return window.bukaModalKomisiOjol(...args);
     }
 };
+window.bukaModalKomisiOjol._isLazyStub = true;
 
-window.fetchAppAnalyticsData = async (forceRefresh = false) => {
-    if (typeof db === 'undefined' || !db || typeof get !== 'function' || typeof ref !== 'function') return;
-    if (window._analyticsFetching && !forceRefresh) return;
-    window._analyticsFetching = true;
-    try {
-        const [dailySnap, recentSnap] = await Promise.all([
-            get(ref(db, 'app_analytics/daily')).catch(() => null),
-            get(ref(db, 'app_analytics/recent_visitors')).catch(() => null)
-        ]);
-        if (dailySnap && dailySnap.exists()) {
-            window._cachedAnalyticsDaily = dailySnap.val() || {};
+window.trackAppUsageVisit = (...args) => {
+    window.ensureUsageAnalyticsModule?.().then(() => {
+        if (typeof window.trackAppUsageVisit === 'function' && !window.trackAppUsageVisit._isLazyStub) {
+            return window.trackAppUsageVisit(...args);
         }
-        if (recentSnap && recentSnap.exists()) {
-            window._cachedAnalyticsRecentVisitors = recentSnap.val() || {};
-        }
-    } catch (err) {
-        console.warn('[Analytics Fetch]', err);
-    } finally {
-        window._analyticsFetching = false;
-    }
+    }).catch(() => {});
 };
-
-window.buildAnalyticsRangeDateKeys = (range) => {
-    const now = new Date();
-    const allKnownKeys = Object.keys(window._cachedAnalyticsDaily || {}).filter(Boolean).sort();
-    if (range === 'hari-ini') {
-        return [window.getLocalAnalyticsDateKey(now)];
-    }
-    if (range === 'kemarin') {
-        const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-        return [window.getLocalAnalyticsDateKey(y)];
-    }
-    if (range === '7-hari') {
-        const keys = [];
-        for (let i = 6; i >= 0; i--) {
-            keys.push(window.getLocalAnalyticsDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
-        }
-        return keys;
-    }
-    if (range === '30-hari') {
-        const keys = [];
-        for (let i = 29; i >= 0; i--) {
-            keys.push(window.getLocalAnalyticsDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
-        }
-        return keys;
-    }
-    if (allKnownKeys.length > 0) return allKnownKeys;
-    return [window.getLocalAnalyticsDateKey(now)];
-};
-
-window.renderPanelAnalitik = async (shouldFetch = true) => {
-    const container = document.getElementById('owner-inner-panels-container');
-    if (!container) return;
-
-    if (shouldFetch) {
-        window.fetchAppAnalyticsData(false).then(() => {
-            if (localStorage.getItem('mainstay_active_panel') === 'panel-analitik' || localStorage.getItem('mainstay_active_panel') === 'panel-ojol') {
-                window.renderPanelAnalitik(false);
-            }
-        });
-    }
-
-    const curRange = window._analyticsFilterRange || 'hari-ini';
-    const curMode = window._analyticsFilterMode || 'all';
-    const dateKeys = window.buildAnalyticsRangeDateKeys(curRange);
-    const dailyMap = window._cachedAnalyticsDaily || {};
-    const recentMap = window._cachedAnalyticsRecentVisitors || {};
-
-    let totalVisits = 0;
-    let mobileVisits = 0;
-    let tabletVisits = 0;
-    let desktopVisits = 0;
-    let customerViews = 0;
-    let kasirViews = 0;
-    let ownerViews = 0;
-    const uniqueVisitorSet = new Set();
-    const hourlyTotals = {};
-    const locationAggMap = {};
-    const brandAggMap = {};
-    const modelAggMap = {};
-    const dailySeries = [];
-
-    dateKeys.forEach(dk => {
-        const dayData = dailyMap[dk] || {};
-        const dVisits = Number(dayData.totalVisits || 0);
-        const dMobile = Number(dayData.mobileVisits || 0);
-        const dTablet = Number(dayData.tabletVisits || 0);
-        const dDesktop = Number(dayData.desktopVisits || 0);
-        const dCust = Number(dayData.customerViews || 0);
-        const dKasir = Number(dayData.kasirViews || 0);
-        const dOwner = Number(dayData.ownerViews || 0);
-
-        totalVisits += dVisits;
-        mobileVisits += dMobile;
-        tabletVisits += dTablet;
-        desktopVisits += dDesktop;
-        customerViews += dCust;
-        kasirViews += dKasir;
-        ownerViews += dOwner;
-
-        const vMap = dayData.visitors && typeof dayData.visitors === 'object' ? Object.keys(dayData.visitors) : [];
-        vMap.forEach(vid => uniqueVisitorSet.add(vid));
-        const dayUniqueCount = vMap.length > 0 ? vMap.length : Number(dayData.uniqueCount || 0);
-
-        const hMap = dayData.hourly && typeof dayData.hourly === 'object' ? dayData.hourly : {};
-        Object.entries(hMap).forEach(([hr, cnt]) => {
-            hourlyTotals[hr] = (hourlyTotals[hr] || 0) + Number(cnt || 0);
-        });
-
-        const lMap = dayData.locations && typeof dayData.locations === 'object' ? dayData.locations : {};
-        Object.entries(lMap).forEach(([lk, lObj]) => {
-            if (!lObj || typeof lObj !== 'object') return;
-            const lbl = String(lObj.label || '').trim();
-            if (!lbl || lbl === 'Tidak terdeteksi') return;
-            if (!locationAggMap[lk]) {
-                locationAggMap[lk] = { label: lbl, district: lObj.district || '', city: lObj.city || '', count: 0 };
-            }
-            locationAggMap[lk].count += Number(lObj.count || 0);
-        });
-
-        const bMap = dayData.deviceBrands && typeof dayData.deviceBrands === 'object' ? dayData.deviceBrands : {};
-        Object.entries(bMap).forEach(([bk, bObj]) => {
-            if (!bObj || typeof bObj !== 'object') return;
-            const lbl = String(bObj.label || '').trim();
-            if (!lbl) return;
-            if (!brandAggMap[bk]) brandAggMap[bk] = { label: lbl, count: 0 };
-            brandAggMap[bk].count += Number(bObj.count || 0);
-        });
-
-        const mMap = dayData.deviceModels && typeof dayData.deviceModels === 'object' ? dayData.deviceModels : {};
-        Object.entries(mMap).forEach(([mk, mObj]) => {
-            if (!mObj || typeof mObj !== 'object') return;
-            const lbl = String(mObj.label || '').trim();
-            if (!lbl) return;
-            if (!modelAggMap[mk]) modelAggMap[mk] = { label: lbl, brand: mObj.brand || '', os: mObj.os || '', category: mObj.category || '', count: 0 };
-            modelAggMap[mk].count += Number(mObj.count || 0);
-        });
-
-        let selectedModeVisits = dVisits;
-        if (curMode === 'customer') selectedModeVisits = dCust;
-        else if (curMode === 'kasir') selectedModeVisits = dKasir;
-        else if (curMode === 'owner') selectedModeVisits = dOwner;
-
-        dailySeries.push({
-            dateKey: dk,
-            label: dk.slice(5).split('-').reverse().join('/'),
-            visits: selectedModeVisits,
-            totalVisits: dVisits,
-            unique: dayUniqueCount
-        });
-    });
-
-    if (Object.keys(brandAggMap).length === 0) {
-        Object.values(recentMap).forEach(v => {
-            if (!v) return;
-            const b = String(v.deviceBrand || v.platformLabel || '').trim();
-            if (!b) return;
-            const bk = b.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-            if (!brandAggMap[bk]) brandAggMap[bk] = { label: b, count: 0 };
-            brandAggMap[bk].count += 1;
-        });
-    }
-    if (Object.keys(modelAggMap).length === 0) {
-        Object.values(recentMap).forEach(v => {
-            if (!v) return;
-            const m = String(v.deviceModel || v.platformLabel || '').trim();
-            if (!m) return;
-            const mk = m.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-            if (!modelAggMap[mk]) modelAggMap[mk] = { label: m, brand: v.deviceBrand || '', os: v.osLabel || '', category: v.deviceCategory || (v.device === 'tablet' ? 'Tablet' : (v.device === 'mobile' ? 'HP' : 'PC / Laptop')), count: 0 };
-            modelAggMap[mk].count += 1;
-        });
-    }
-
-    const topBrands = Object.values(brandAggMap).filter(x => x.count > 0).sort((a, b) => b.count - a.count).slice(0, 6);
-    const totalBrandHits = Math.max(1, topBrands.reduce((s, x) => s + x.count, 0));
-    const topModels = Object.values(modelAggMap).filter(x => x.count > 0).sort((a, b) => b.count - a.count).slice(0, 6);
-    const totalModelHits = Math.max(1, topModels.reduce((s, x) => s + x.count, 0));
-
-    if (Object.keys(locationAggMap).length === 0) {
-        Object.values(recentMap).forEach(v => {
-            if (!v || !v.locationLabel || v.locationLabel === 'Tidak terdeteksi') return;
-            const lk = String(v.locationLabel).toLowerCase().replace(/[^a-z0-9]+/g, '_');
-            if (!locationAggMap[lk]) {
-                locationAggMap[lk] = { label: v.locationLabel, district: v.district || '', city: v.city || '', count: 0 };
-            }
-            locationAggMap[lk].count += 1;
-        });
-    }
-
-    const topLocations = Object.values(locationAggMap)
-        .filter(x => x.count > 0)
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 8);
-    const totalLocHits = Math.max(1, topLocations.reduce((s, x) => s + x.count, 0));
-
-    const uniqueVisitors = uniqueVisitorSet.size > 0
-        ? uniqueVisitorSet.size
-        : dateKeys.reduce((sum, dk) => sum + Number((dailyMap[dk] || {}).uniqueCount || 0), 0);
-
-    const allOrders = window.getOjolAllOrders();
-    const dateSet = new Set(dateKeys);
-    const ordersInRange = allOrders.filter(ord => {
-        const status = String(ord.status || '').toLowerCase();
-        if (status === 'batal' || status === 'cancelled' || status === 'dibatalkan') return false;
-        let ts = Number(ord.timestamp || ord.originalTimestamp || 0);
-        if (!ts && ord.createdAt) ts = new Date(ord.createdAt).getTime();
-        if (!ts && ord.tanggal) {
-            const p = String(ord.tanggal).split(/[-/]/);
-            if (p.length >= 3) ts = new Date(Number(p[2]), Number(p[1]) - 1, Number(p[0])).getTime();
-        }
-        if (!ts) return false;
-        return dateSet.has(window.getLocalAnalyticsDateKey(new Date(ts)));
-    });
-
-    const totalOrdersCount = ordersInRange.length;
-    const customerBaseForConv = Math.max(customerViews, uniqueVisitors, 1);
-    const conversionPct = totalVisits > 0 ? Math.min(100, Math.round((totalOrdersCount / customerBaseForConv) * 100)) : 0;
-
-    const nowTs = Date.now();
-    const activeVisitors15m = Object.values(recentMap).filter(v => v && (nowTs - Number(v.lastSeen || 0)) <= 15 * 60 * 1000).length;
-
-    let peakHour = '-';
-    let peakHourCount = 0;
-    Object.entries(hourlyTotals).forEach(([hr, cnt]) => {
-        if (cnt > peakHourCount) {
-            peakHourCount = cnt;
-            peakHour = `${hr}:00 - ${hr}:59`;
-        }
-    });
-
-    const totalDeviceSum = Math.max(1, mobileVisits + tabletVisits + desktopVisits);
-    const mobilePct = Math.round((mobileVisits / totalDeviceSum) * 100);
-    const tabletPct = Math.round((tabletVisits / totalDeviceSum) * 100);
-    const desktopPct = Math.max(0, 100 - mobilePct - tabletPct);
-    const dominantDeviceLabel = mobilePct >= desktopPct && mobilePct >= tabletPct
-        ? `HP ${mobilePct}%`
-        : (tabletPct >= desktopPct ? `Tablet ${tabletPct}%` : `PC ${desktopPct}%`);
-
-    const totalRoleSum = Math.max(1, customerViews + kasirViews + ownerViews);
-    const custRolePct = Math.round((customerViews / totalRoleSum) * 100);
-    const kasirRolePct = Math.round((kasirViews / totalRoleSum) * 100);
-    const ownerRolePct = Math.max(0, 100 - custRolePct - kasirRolePct);
-
-    const maxSeriesVisits = Math.max(1, ...dailySeries.map(d => d.visits));
-    const recentList = Object.values(recentMap)
-        .filter(v => v && v.lastSeen && (curMode === 'all' || v.lastRole === curMode))
-        .sort((a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0))
-        .slice(0, 30);
-
-    const escA = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-    container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe">
-            <!-- Header Panel Analitik Aplikasi -->
-            <div class="bg-slate-900 text-white p-3.5 sm:p-4 flex items-center justify-between shadow-md shrink-0 z-10 border-b border-slate-800">
-                <div class="flex items-center gap-3 min-w-0">
-                    <button onclick="closePanel()" class="w-10 h-10 bg-slate-800 hover:bg-slate-700 active:scale-90 rounded-xl flex items-center justify-center transition shrink-0 cursor-pointer">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div class="min-w-0">
-                        <div class="flex items-center gap-2 flex-wrap">
-                            <h2 class="font-black text-sm sm:text-base leading-tight truncate">Analitik Penggunaan Aplikasi</h2>
-                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-sky-500/20 text-sky-300 border border-sky-500/30">
-                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> ${activeVisitors15m} Aktif (15 mnt)
-                            </span>
-                        </div>
-                        <p class="text-[10px] text-slate-400 mt-0.5">Pantau jumlah pengunjung unik, frekuensi buka aplikasi, perangkat &amp; tingkat konversi order</p>
-                    </div>
-                </div>
-                <div class="flex items-center gap-2 shrink-0">
-                    <button type="button" onclick="window.fetchAppAnalyticsData(true).then(() => window.renderPanelAnalitik(false))" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-black transition flex items-center gap-1.5 border border-slate-700 active:scale-95 cursor-pointer" title="Refresh Data Analitik">
-                        <i class="fa-solid fa-rotate"></i>
-                        <span class="hidden sm:inline">Refresh</span>
-                    </button>
-                    <button type="button" onclick="window.exportAppAnalyticsCSV()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition flex items-center gap-1.5 shadow-sm active:scale-95 cursor-pointer" title="Unduh CSV Analitik">
-                        <i class="fa-solid fa-file-csv"></i>
-                        <span class="hidden sm:inline">Export CSV</span>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Kontrol Filter Waktu & Mode -->
-            <div class="bg-white p-3.5 sm:p-4 shadow-xs border-b border-slate-200 shrink-0 z-10 space-y-2.5">
-                <div class="flex items-center justify-between flex-wrap gap-2">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                        <button onclick="window.setAnalyticsRange('hari-ini')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === 'hari-ini' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Hari Ini</button>
-                        <button onclick="window.setAnalyticsRange('kemarin')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === 'kemarin' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Kemarin</button>
-                        <button onclick="window.setAnalyticsRange('7-hari')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === '7-hari' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">7 Hari</button>
-                        <button onclick="window.setAnalyticsRange('30-hari')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === '30-hari' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">30 Hari</button>
-                        <button onclick="window.setAnalyticsRange('semua')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === 'semua' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Semua</button>
-                    </div>
-                    <span class="text-[11px] font-bold text-slate-500 bg-slate-100 px-3 py-1 rounded-xl">
-                        Jam Ramai: <strong class="text-slate-900">${peakHour}</strong>
-                    </span>
-                </div>
-
-                <div class="flex items-center gap-1.5 overflow-x-auto hide-scrollbar pt-0.5">
-                    <button onclick="window.filterAnalyticsMode('all')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer ${curMode === 'all' ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
-                        Semua Mode (${totalVisits})
-                    </button>
-                    <button onclick="window.filterAnalyticsMode('customer')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer ${curMode === 'customer' ? 'bg-purple-600 text-white shadow-xs' : 'bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100'}">
-                        Self-Order Pelanggan (${customerViews})
-                    </button>
-                    <button onclick="window.filterAnalyticsMode('kasir')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer ${curMode === 'kasir' ? 'bg-blue-600 text-white shadow-xs' : 'bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100'}">
-                        Kasir / POS (${kasirViews})
-                    </button>
-                    <button onclick="window.filterAnalyticsMode('owner')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer ${curMode === 'owner' ? 'bg-amber-600 text-white shadow-xs' : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'}">
-                        Master Owner (${ownerViews})
-                    </button>
-                </div>
-            </div>
-
-            <!-- Isi Panel Scrollable -->
-            <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-5 hide-scrollbar">
-                <!-- 4 KPI Utama -->
-                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 tabular-nums">
-                    <div class="p-4 bg-white rounded-2xl border border-sky-200/80 shadow-xs bg-gradient-to-br from-sky-50/40 to-white">
-                        <div class="flex items-center justify-between mb-2">
-                            <span class="text-[10px] font-black uppercase tracking-wider text-sky-800">Pengunjung Unik</span>
-                            <span class="w-7 h-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center text-xs"><i class="fa-solid fa-users"></i></span>
-                        </div>
-                        <h3 class="text-xl sm:text-2xl font-black text-slate-900">${uniqueVisitors.toLocaleString('id-ID')}</h3>
-                        <p class="text-[10px] text-slate-500 font-semibold mt-1">Perangkat berbeda yang membuka web</p>
-                    </div>
-
-                    <div class="p-4 bg-white rounded-2xl border border-indigo-200/80 shadow-xs bg-gradient-to-br from-indigo-50/40 to-white">
-                        <div class="flex items-center justify-between mb-2">
-                            <span class="text-[10px] font-black uppercase tracking-wider text-indigo-800">Total Kunjungan</span>
-                            <span class="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs"><i class="fa-solid fa-arrow-pointer"></i></span>
-                        </div>
-                        <h3 class="text-xl sm:text-2xl font-black text-indigo-700">${totalVisits.toLocaleString('id-ID')}</h3>
-                        <p class="text-[10px] text-slate-500 font-semibold mt-1">Total sesi buka aplikasi</p>
-                    </div>
-
-                    <div class="p-4 bg-white rounded-2xl border border-emerald-200/80 shadow-xs bg-gradient-to-br from-emerald-50/40 to-white">
-                        <div class="flex items-center justify-between mb-2">
-                            <span class="text-[10px] font-black uppercase tracking-wider text-emerald-800">Konversi ke Order</span>
-                            <span class="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs"><i class="fa-solid fa-bag-shopping"></i></span>
-                        </div>
-                        <h3 class="text-xl sm:text-2xl font-black text-emerald-700">${conversionPct}% <span class="text-xs font-bold text-slate-500">(${totalOrdersCount} order)</span></h3>
-                        <p class="text-[10px] text-slate-500 font-semibold mt-1">Rasio transaksi dibanding kunjungan</p>
-                    </div>
-
-                    <div class="p-4 bg-white rounded-2xl border border-amber-200/80 shadow-xs bg-gradient-to-br from-amber-50/40 to-white">
-                        <div class="flex items-center justify-between mb-2">
-                            <span class="text-[10px] font-black uppercase tracking-wider text-amber-800">Perangkat Dominan</span>
-                            <span class="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-xs"><i class="fa-solid fa-mobile-screen-button"></i></span>
-                        </div>
-                        <h3 class="text-xl sm:text-2xl font-black text-slate-900">${dominantDeviceLabel}</h3>
-                        <p class="text-[10px] text-slate-500 font-semibold mt-1">HP: ${mobileVisits} &middot; Tablet: ${tabletVisits} &middot; PC: ${desktopVisits}</p>
-                    </div>
-                </div>
-
-                <!-- Grafik Tren Harian + Distribusi Mode & Perangkat -->
-                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    <div class="lg:col-span-2 bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-3">
-                        <div class="flex items-center justify-between gap-2">
-                            <div>
-                                <h4 class="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                    <i class="fa-solid fa-chart-column text-sky-600"></i> Tren Kunjungan Harian
-                                </h4>
-                                <p class="text-[10px] text-slate-500">Grafik jumlah buka aplikasi (${dateKeys.length} hari terpilih)</p>
-                            </div>
-                        </div>
-                        <div class="overflow-x-auto pb-1">
-                            <div class="flex items-end gap-2 min-h-[155px] pt-6 px-1" style="min-width: ${Math.max(280, dailySeries.slice(-14).length * 36)}px;">
-                                ${dailySeries.slice(-14).map(d => {
-                                    const barH = Math.max(6, Math.round((d.visits / maxSeriesVisits) * 110));
-                                    return `
-                                        <div class="flex-1 flex flex-col items-center gap-1 min-w-[28px]">
-                                            <span class="text-[9px] font-black text-slate-700 tabular-nums">${d.visits}</span>
-                                            <div class="w-full max-w-[28px] rounded-t-lg bg-gradient-to-t from-sky-600 to-cyan-400 transition-all" style="height: ${barH}px;" title="${d.dateKey}: ${d.visits} kunjungan, ${d.unique} pengunjung unik"></div>
-                                            <span class="text-[9px] font-bold text-slate-400 tabular-nums whitespace-nowrap">${d.label}</span>
-                                        </div>
-                                    `;
-                                }).join('')}
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-3.5">
-                        <h4 class="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                            <i class="fa-solid fa-layer-group text-purple-600"></i> Penggunaan Per Mode
-                        </h4>
-                        <div class="space-y-3 text-xs">
-                            <div class="space-y-1">
-                                <div class="flex justify-between font-bold text-slate-700">
-                                    <span>Self-Order Pelanggan</span>
-                                    <span class="tabular-nums">${customerViews} (${custRolePct}%)</span>
-                                </div>
-                                <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-purple-600 rounded-full" style="width:${custRolePct}%"></div></div>
-                            </div>
-                            <div class="space-y-1">
-                                <div class="flex justify-between font-bold text-slate-700">
-                                    <span>Kasir / POS</span>
-                                    <span class="tabular-nums">${kasirViews} (${kasirRolePct}%)</span>
-                                </div>
-                                <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-blue-600 rounded-full" style="width:${kasirRolePct}%"></div></div>
-                            </div>
-                            <div class="space-y-1">
-                                <div class="flex justify-between font-bold text-slate-700">
-                                    <span>Master Owner</span>
-                                    <span class="tabular-nums">${ownerViews} (${ownerRolePct}%)</span>
-                                </div>
-                                <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-amber-500 rounded-full" style="width:${ownerRolePct}%"></div></div>
-                            </div>
-                        </div>
-                        <div class="pt-3 border-t border-slate-100 space-y-1.5 text-[11px]">
-                            <div class="flex justify-between font-bold text-slate-600">
-                                <span>HP / Mobile</span>
-                                <span class="font-black text-slate-900 tabular-nums">${mobilePct}% (${mobileVisits})</span>
-                            </div>
-                            <div class="flex justify-between font-bold text-slate-600">
-                                <span>Tablet / iPad</span>
-                                <span class="font-black text-slate-900 tabular-nums">${tabletPct}% (${tabletVisits})</span>
-                            </div>
-                            <div class="flex justify-between font-bold text-slate-600">
-                                <span>PC / Laptop</span>
-                                <span class="font-black text-slate-900 tabular-nums">${desktopPct}% (${desktopVisits})</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Rincian Perangkat Pengunjung (Merk, Tipe / Model & OS) -->
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-3">
-                        <div>
-                            <h4 class="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                <i class="fa-solid fa-mobile-screen-button text-indigo-600"></i> Merk Perangkat Pengunjung
-                            </h4>
-                            <p class="text-[10px] text-slate-500">Distribusi brand (Apple, Samsung, Xiaomi, OPPO, Vivo, PC, dll.)</p>
-                        </div>
-                        ${topBrands.length === 0 ? `<p class="text-xs text-slate-400 font-medium py-3 text-center">Belum ada data merk perangkat tercatat.</p>` : `
-                            <div class="space-y-2.5 tabular-nums">
-                                ${topBrands.map(b => {
-                                    const pct = Math.max(4, Math.round((b.count / totalBrandHits) * 100));
-                                    return `
-                                        <div class="space-y-1">
-                                            <div class="flex items-center justify-between text-xs">
-                                                <span class="font-bold text-slate-900 truncate">${escA(b.label)}</span>
-                                                <span class="font-black text-indigo-700 whitespace-nowrap">${b.count}x (${pct}%)</span>
-                                            </div>
-                                            <div class="h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-indigo-600 rounded-full" style="width:${pct}%"></div></div>
-                                        </div>
-                                    `;
-                                }).join('')}
-                            </div>
-                        `}
-                    </div>
-
-                    <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-3">
-                        <div>
-                            <h4 class="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                <i class="fa-solid fa-microchip text-sky-600"></i> Tipe / Model &amp; OS
-                            </h4>
-                            <p class="text-[10px] text-slate-500">Chrome/Android mengirim seri model; Safari/iOS menyembunyikan seri detail iPhone demi privasi browser.</p>
-                        </div>
-                        ${topModels.length === 0 ? `<p class="text-xs text-slate-400 font-medium py-3 text-center">Belum ada data model perangkat tercatat.</p>` : `
-                            <div class="space-y-2.5 tabular-nums">
-                                ${topModels.map(m => {
-                                    const pct = Math.max(4, Math.round((m.count / totalModelHits) * 100));
-                                    const metaSub = [m.category, m.os].filter(Boolean).join(' · ');
-                                    return `
-                                        <div class="space-y-1">
-                                            <div class="flex items-center justify-between gap-2 text-xs">
-                                                <span class="font-bold text-slate-900 truncate">${escA(m.label)} ${metaSub ? `<span class="font-medium text-slate-400">&middot; ${escA(metaSub)}</span>` : ''}</span>
-                                                <span class="font-black text-sky-700 whitespace-nowrap shrink-0">${m.count}x (${pct}%)</span>
-                                            </div>
-                                            <div class="h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-sky-600 rounded-full" style="width:${pct}%"></div></div>
-                                        </div>
-                                    `;
-                                }).join('')}
-                            </div>
-                        `}
-                    </div>
-                </div>
-
-                <!-- Sebaran Lokasi Pengunjung (Kecamatan & Kota) -->
-                <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-3">
-                    <div class="flex items-center justify-between gap-2 flex-wrap">
-                        <div>
-                            <h4 class="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                <i class="fa-solid fa-location-dot text-rose-500"></i> Sebaran Lokasi Pengunjung (Kecamatan &amp; Kota)
-                            </h4>
-                            <p class="text-[10px] text-slate-500">Deteksi wilayah asal pengunjung berdasarkan kecamatan &amp; kota/kabupaten</p>
-                        </div>
-                        <button type="button" onclick="window.refreshMyAnalyticsLocation && window.refreshMyAnalyticsLocation()" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-black flex items-center gap-1.5 transition active:scale-95 cursor-pointer">
-                            <i class="fa-solid fa-location-crosshairs"></i> Deteksi Lokasi Saya
-                        </button>
-                    </div>
-                    ${topLocations.length === 0 ? `
-                        <p class="text-xs text-slate-400 font-medium py-3 text-center">Belum ada data lokasi kecamatan/kota tercatat pada rentang waktu ini.</p>
-                    ` : `
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 tabular-nums">
-                            ${topLocations.map(loc => {
-                                const pct = Math.max(4, Math.round((loc.count / totalLocHits) * 100));
-                                return `
-                                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5">
-                                        <div class="flex items-center justify-between gap-2 text-xs">
-                                            <span class="font-black text-slate-900 truncate">${escA(loc.label)}</span>
-                                            <span class="font-black text-rose-700 whitespace-nowrap shrink-0">${loc.count}x (${pct}%)</span>
-                                        </div>
-                                        <div class="h-1.5 rounded-full bg-slate-200 overflow-hidden">
-                                            <div class="h-full bg-rose-500 rounded-full" style="width:${pct}%"></div>
-                                        </div>
-                                    </div>
-                                `;
-                            }).join('')}
-                        </div>
-                    `}
-                </div>
-
-                <!-- Tabel Pengunjung & Aktivitas Terbaru -->
-                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-                    <div class="p-3.5 sm:p-4 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
-                        <div class="flex items-center gap-2">
-                            <h4 class="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                <i class="fa-solid fa-clock-rotate-left text-sky-600"></i> Aktivitas Pengunjung Terbaru
-                            </h4>
-                            <span class="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 tabular-nums">${recentList.length} Perangkat</span>
-                        </div>
-                    </div>
-                    <div class="overflow-x-auto hide-scrollbar">
-                        <table class="w-full min-w-[700px] text-left text-xs tabular-nums">
-                            <thead class="bg-slate-100/80 text-[10px] font-black text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                                <tr>
-                                    <th class="py-3 px-3.5 text-center">No</th>
-                                    <th class="py-3 px-3.5">ID Pengunjung</th>
-                                    <th class="py-3 px-3.5">Lokasi (Kecamatan / Kota)</th>
-                                    <th class="py-3 px-3.5">Jenis, Merk &amp; Tipe Perangkat</th>
-                                    <th class="py-3 px-3.5">Mode Terakhir</th>
-                                    <th class="py-3 px-3.5 text-center">Total Kunjungan</th>
-                                    <th class="py-3 px-3.5 text-right">Terakhir Aktif</th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-slate-100">
-                                ${recentList.length === 0 ? `
-                                    <tr>
-                                        <td colspan="7" class="py-8 text-center text-slate-400">
-                                            <i class="fa-solid fa-users-viewfinder text-3xl mb-2 text-slate-300"></i>
-                                            <p class="font-bold text-xs">Belum ada log pengunjung tercatat pada filter ini.</p>
-                                        </td>
-                                    </tr>
-                                ` : recentList.map((v, idx) => {
-                                    const roleBadge = v.lastRole === 'kasir'
-                                        ? '<span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-black">Kasir POS</span>'
-                                        : (v.lastRole === 'owner'
-                                            ? '<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black">Owner</span>'
-                                            : '<span class="px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-black">Pelanggan</span>');
-                                    const isOnline = (nowTs - Number(v.lastSeen || 0)) <= 15 * 60 * 1000;
-                                    const seenStr = v.lastSeen ? new Date(v.lastSeen).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-';
-                                    const locDisplay = v.locationLabel || [v.district ? `Kec. ${v.district}` : '', v.city || ''].filter(Boolean).join(', ') || 'Belum terdeteksi';
-                                    const devCat = v.deviceCategory || (v.device === 'tablet' ? 'Tablet' : (v.device === 'mobile' ? 'HP' : 'PC / Laptop'));
-                                    const devMain = v.deviceModel || v.platformLabel || devCat;
-                                    const devSub = [devCat, v.deviceBrand, v.osLabel, v.browserLabel].filter(Boolean).join(' · ');
-                                    return `
-                                        <tr class="hover:bg-slate-50 transition">
-                                            <td class="py-3 px-3.5 text-center font-bold text-slate-400">${idx + 1}</td>
-                                            <td class="py-3 px-3.5 font-mono text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
-                                                <span class="w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-slate-300'}"></span>
-                                                <span>${escA(String(v.visitorId || '').slice(0, 14))}</span>
-                                            </td>
-                                            <td class="py-3 px-3.5 font-bold text-slate-800">
-                                                <span class="inline-flex items-center gap-1.5">
-                                                    <i class="fa-solid fa-location-dot text-rose-500 text-[10px]"></i>
-                                                    <span>${escA(locDisplay)}</span>
-                                                </span>
-                                            </td>
-                                            <td class="py-3 px-3.5">
-                                                <p class="font-bold text-slate-900 leading-tight">${escA(devMain)}</p>
-                                                <p class="text-[10px] text-slate-500 font-medium mt-0.5">${escA(devSub)}</p>
-                                            </td>
-                                            <td class="py-3 px-3.5">${roleBadge}</td>
-                                            <td class="py-3 px-3.5 text-center font-black text-slate-900">${Number(v.visitCount || 1)}x</td>
-                                            <td class="py-3 px-3.5 text-right text-slate-500 font-bold">${seenStr}</td>
-                                        </tr>
-                                    `;
-                                }).join('')}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-    `;
-};
-
-window.renderPanelOjol = window.renderPanelAnalitik;
-
-window.setAnalyticsRange = (range) => {
-    window._analyticsFilterRange = range || 'hari-ini';
-    window.renderPanelAnalitik(false);
-};
-
-window.filterAnalyticsMode = (mode) => {
-    window._analyticsFilterMode = mode || 'all';
-    window.renderPanelAnalitik(false);
-};
-
-window.exportAppAnalyticsCSV = () => {
-    const curRange = window._analyticsFilterRange || 'hari-ini';
-    const dateKeys = window.buildAnalyticsRangeDateKeys(curRange);
-    const dailyMap = window._cachedAnalyticsDaily || {};
-    let csv = "Tanggal,Total Kunjungan,Pengunjung Unik,Self-Order Pelanggan,Kasir POS,Master Owner,HP/Mobile,Tablet,PC/Desktop,Merk Perangkat,Tipe/Model,Sebaran Lokasi (Kecamatan & Kota)\n";
-    dateKeys.forEach(dk => {
-        const d = dailyMap[dk] || {};
-        const uniq = d.visitors && typeof d.visitors === 'object' ? Object.keys(d.visitors).length : Number(d.uniqueCount || 0);
-        const brands = d.deviceBrands && typeof d.deviceBrands === 'object'
-            ? Object.values(d.deviceBrands).map(b => `${b?.label || '-'} (${b?.count || 0})`).join('; ')
-            : '-';
-        const models = d.deviceModels && typeof d.deviceModels === 'object'
-            ? Object.values(d.deviceModels).map(m => `${m?.label || '-'} (${m?.count || 0})`).join('; ')
-            : '-';
-        const locs = d.locations && typeof d.locations === 'object'
-            ? Object.values(d.locations).map(l => `${l?.label || '-'} (${l?.count || 0})`).join('; ')
-            : '-';
-        csv += `"${dk}",${Number(d.totalVisits || 0)},${uniq},${Number(d.customerViews || 0)},${Number(d.kasirViews || 0)},${Number(d.ownerViews || 0)},${Number(d.mobileVisits || 0)},${Number(d.tabletVisits || 0)},${Number(d.desktopVisits || 0)},"${String(brands).replace(/"/g, '""')}","${String(models).replace(/"/g, '""')}","${String(locs).replace(/"/g, '""')}"\n`;
-    });
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Analitik_Aplikasi_Mainstay_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-};
-
-window.onChangeOjolCommMode = (chKey) => {
-    const mode = document.getElementById(`comm-mode-${chKey}`)?.value || 'persen';
-    const pctWrap = document.getElementById(`comm-pct-wrap-${chKey}`);
-    const nomWrap = document.getElementById(`comm-nom-wrap-${chKey}`);
-    if (pctWrap) pctWrap.classList.toggle('hidden', mode === 'nominal');
-    if (nomWrap) nomWrap.classList.toggle('hidden', mode === 'persen');
-    window.updateOjolCommPreview(chKey);
-};
-
-window.updateOjolCommPreview = (chKey) => {
-    const mode = document.getElementById(`comm-mode-${chKey}`)?.value || 'persen';
-    const pct = Number(document.getElementById(`comm-pct-${chKey}`)?.value || 0);
-    const nom = Number(document.getElementById(`comm-nom-${chKey}`)?.value || 0);
-    const lbl = document.getElementById(`label-comm-${chKey}`);
-    if (lbl) {
-        lbl.innerText = window.formatOjolCommissionLabel({ mode, percent: pct, nominal: nom });
-    }
-};
-
-window.bukaModalKomisiOjol = () => {
-    document.getElementById('modal-ojol-komisi')?.remove();
-    const comms = window.getOjolCommissions();
-    const channelRows = [
-        { key: 'grabfood', name: 'GrabFood', icon: 'fa-motorcycle', textCls: 'text-emerald-700', iconCls: 'text-emerald-600' },
-        { key: 'gofood', name: 'GoFood', icon: 'fa-bag-shopping', textCls: 'text-rose-700', iconCls: 'text-rose-600' },
-        { key: 'shopeefood', name: 'ShopeeFood', icon: 'fa-bowl-food', textCls: 'text-orange-700', iconCls: 'text-orange-600' },
-        { key: 'lainnya', name: 'Pesanan Lainnya (OTH)', icon: 'fa-boxes-packing', textCls: 'text-purple-700', iconCls: 'text-purple-600' },
-        { key: 'biasa', name: 'Kasir & Self-Order', icon: 'fa-cash-register', textCls: 'text-blue-700', iconCls: 'text-blue-600' }
-    ];
-
-    const rowsHtml = channelRows.map(ch => {
-        const rule = window.normalizeOjolCommissionRule(comms[ch.key], (ch.key === 'grabfood' || ch.key === 'gofood' || ch.key === 'shopeefood') ? 20 : 0);
-        const label = window.formatOjolCommissionLabel(rule);
-        return `
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
-                <div class="flex items-center justify-between gap-2">
-                    <span class="font-black text-slate-800 text-xs flex items-center gap-1.5">
-                        <i class="fa-solid ${ch.icon} ${ch.iconCls}"></i>
-                        <span>${ch.name}</span>
-                    </span>
-                    <span id="label-comm-${ch.key}" class="${ch.textCls} font-black text-[11px] bg-white px-2 py-0.5 rounded-lg border border-slate-200 tabular-nums">${label}</span>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <div>
-                        <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Kategori Komisi</label>
-                        <select id="comm-mode-${ch.key}" onchange="window.onChangeOjolCommMode('${ch.key}')" class="w-full px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-black text-slate-800 outline-none focus:border-orange-500">
-                            <option value="persen" ${rule.mode === 'persen' ? 'selected' : ''}>Persen (%)</option>
-                            <option value="nominal" ${rule.mode === 'nominal' ? 'selected' : ''}>Nominal (Rp)</option>
-                            <option value="keduanya" ${rule.mode === 'keduanya' ? 'selected' : ''}>Keduanya (% + Rp)</option>
-                        </select>
-                    </div>
-                    <div id="comm-pct-wrap-${ch.key}" class="${rule.mode === 'nominal' ? 'hidden' : ''}">
-                        <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Persentase (%)</label>
-                        <div class="relative">
-                            <input type="number" id="comm-pct-${ch.key}" min="0" max="60" step="0.5" value="${rule.percent}" oninput="window.updateOjolCommPreview('${ch.key}')" class="w-full pl-2.5 pr-7 py-2 rounded-xl bg-white border border-slate-200 text-xs font-black text-slate-800 outline-none focus:border-orange-500 tabular-nums">
-                            <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-slate-400">%</span>
-                        </div>
-                    </div>
-                    <div id="comm-nom-wrap-${ch.key}" class="${rule.mode === 'persen' ? 'hidden' : ''}">
-                        <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Nominal / Order</label>
-                        <div class="relative">
-                            <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-slate-400">Rp</span>
-                            <input type="number" id="comm-nom-${ch.key}" min="0" step="100" value="${rule.nominal}" oninput="window.updateOjolCommPreview('${ch.key}')" class="w-full pl-8 pr-2.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-black text-slate-800 outline-none focus:border-orange-500 tabular-nums">
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
-    }).join('');
-
-    const modalHtml = `
-        <div id="modal-ojol-komisi" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-[400] flex items-center justify-center p-3 sm:p-4 fade-in">
-            <div class="bg-white rounded-3xl max-w-lg w-full max-h-[88dvh] flex flex-col shadow-2xl border border-slate-100 overflow-hidden">
-                <div class="flex items-center justify-between border-b border-slate-100 p-4 sm:p-5 shrink-0">
-                    <div class="flex items-center gap-2.5">
-                        <div class="w-9 h-9 shrink-0 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center text-sm">
-                            <i class="fa-solid fa-sliders"></i>
-                        </div>
-                        <div>
-                            <h4 class="font-black text-sm text-slate-900 leading-tight">Pengaturan Komisi Platform</h4>
-                            <p class="text-[10px] text-slate-500">Pilih skema Persen (%), Nominal (Rp), atau Gabungan (% + Rp, mis. 20% + Rp 1.000)</p>
-                        </div>
-                    </div>
-                    <button onclick="document.getElementById('modal-ojol-komisi').remove()" class="w-8 h-8 shrink-0 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center text-xs cursor-pointer">
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
-                </div>
-
-                <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5 hide-scrollbar">
-                    ${rowsHtml}
-                </div>
-
-                <div class="p-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
-                    <button onclick="document.getElementById('modal-ojol-komisi').remove()" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-200 transition cursor-pointer">Batal</button>
-                    <button onclick="window.simpanKomisiOjolDariModal()" class="px-4 py-2 rounded-xl text-xs font-black bg-orange-500 hover:bg-orange-600 text-white shadow-xs transition cursor-pointer">Simpan &amp; Terapkan</button>
-                </div>
-            </div>
-        </div>
-    `;
-
-    document.body.insertAdjacentHTML('beforeend', modalHtml);
-};
-
-window.simpanKomisiOjolDariModal = () => {
-    const readRule = (chKey, defaultPct) => {
-        const mode = document.getElementById(`comm-mode-${chKey}`)?.value || 'persen';
-        const percent = Math.max(0, Number(document.getElementById(`comm-pct-${chKey}`)?.value ?? defaultPct) || 0);
-        const nominal = Math.max(0, Math.round(Number(document.getElementById(`comm-nom-${chKey}`)?.value || 0) || 0));
-        return window.normalizeOjolCommissionRule({ mode, percent, nominal }, defaultPct);
-    };
-
-    const updated = {
-        grabfood: readRule('grabfood', 20),
-        gofood: readRule('gofood', 20),
-        shopeefood: readRule('shopeefood', 20),
-        lainnya: readRule('lainnya', 0),
-        biasa: readRule('biasa', 0)
-    };
-
-    localStorage.setItem('mainstay_ojol_commissions', JSON.stringify(updated));
-    document.getElementById('modal-ojol-komisi')?.remove();
-    if (localStorage.getItem('mainstay_active_panel') === 'panel-menu' && typeof window.renderPanelMenu === 'function') {
-        window.renderPanelMenu();
-    }
-    if (typeof window.tampilkanNotifikasi === 'function') {
-        window.tampilkanNotifikasi('Pengaturan skema komisi platform berhasil diperbarui.', 'success');
-    }
-};
+window.trackAppUsageVisit._isLazyStub = true;
 
 // ==========================================
 // MODUL 5: PROMO & VOUCHER (UI MASTER PANEL)
@@ -30465,7 +26919,7 @@ window.tutupModalVoucher = () => {
 };
 
 // Simpan Data Voucher ke Firebase Realtime Database
-window.simpanDataVoucher = () => {
+window.simpanDataVoucher = async () => {
     const vIdInput = document.getElementById('v-id');
     const isEdit = Boolean(vIdInput && vIdInput.value);
     const id = isEdit ? vIdInput.value : ('VCH-' + Date.now().toString());
@@ -30483,7 +26937,15 @@ window.simpanDataVoucher = () => {
     }
 
     if (targetAudience === 'perorangan' && !waList) {
-        if (!confirm("Nomor WhatsApp target perorangan masih kosong. Voucher ini nantinya hanya dapat diklaim melalui scan QR Code personal. Lanjutkan simpan?")) {
+        const okSave = await dialogService.confirm({
+            title: 'Nomor WhatsApp Kosong',
+            message: 'Nomor WhatsApp target perorangan masih kosong. Voucher ini nantinya hanya dapat diklaim melalui scan QR Code personal.',
+            subtext: 'Lanjutkan simpan voucher?',
+            confirmText: 'Tetap Simpan',
+            cancelText: 'Periksa Lagi',
+            icon: 'fa-qrcode'
+        });
+        if (!okSave) {
             return;
         }
     }
@@ -34177,7 +30639,14 @@ window.seedDefaultNonMembersData = async () => {
 };
 
 window.resetAtauMuatDataContohMember = async () => {
-    if (!confirm('Muat data contoh lengkap Member (dengan Points) dan Non-Member ke database Firebase?')) return;
+    const okMuat = await dialogService.confirm({
+        title: 'Muat Data Contoh',
+        message: 'Muat data contoh lengkap Member (dengan Points) dan Non-Member ke database Firebase?',
+        confirmText: 'Ya, Muat Data',
+        cancelText: 'Batal',
+        icon: 'fa-database'
+    });
+    if (!okMuat) return;
     try {
         await update(ref(db, 'members'), DEFAULT_SAMPLE_MEMBERS);
         await update(ref(db, 'non_members'), DEFAULT_SAMPLE_NON_MEMBERS);
@@ -35045,14 +31514,15 @@ window.cekStampMember = async () => {
     let qrUrl = '';
     let qrThumbUrl = '';
     try {
-        if (window.QRCode && typeof window.QRCode.toDataURL === 'function') {
-            qrUrl = await window.QRCode.toDataURL(qrPayload, {
+        const qrLib = await window.ensureQrCode();
+        if (qrLib && typeof qrLib.toDataURL === 'function') {
+            qrUrl = await qrLib.toDataURL(qrPayload, {
                 width: 420,
                 margin: 1,
                 errorCorrectionLevel: 'M',
                 color: { dark: '#0f172a', light: '#ffffff' }
             });
-            qrThumbUrl = await window.QRCode.toDataURL(qrPayload, {
+            qrThumbUrl = await qrLib.toDataURL(qrPayload, {
                 width: 320,
                 margin: 0,
                 errorCorrectionLevel: 'M',
@@ -37203,8 +33673,9 @@ window.bukaModalQrMemberOwner = async (memberKey) => {
     const qrPayload = `member:${displayPhone}`;
     let qrUrl = '';
     try {
-        if (window.QRCode && typeof window.QRCode.toDataURL === 'function') {
-            qrUrl = await window.QRCode.toDataURL(qrPayload, {
+        const qrLib = await window.ensureQrCode();
+        if (qrLib && typeof qrLib.toDataURL === 'function') {
+            qrUrl = await qrLib.toDataURL(qrPayload, {
                 width: 420,
                 margin: 1,
                 errorCorrectionLevel: 'M',
@@ -38013,7 +34484,14 @@ window.eksekusiTukarHadiahMember = async (memberKey, rewardId) => {
         return alert(`Points member tidak mencukupi. Diperlukan ${reqPoints} Points.`);
     }
 
-    if (!confirm(`Konfirmasi: Tukarkan ${reqPoints} Points dari ${member.name || memberKey} untuk hadiah "${reward.nama}"?`)) return;
+    const okTukar = await dialogService.confirm({
+        title: 'Konfirmasi Tukar Points',
+        message: `Tukarkan ${reqPoints} Points dari ${member.name || memberKey} untuk hadiah "${reward.nama}"?`,
+        confirmText: 'Tukarkan Points',
+        cancelText: 'Batal',
+        icon: 'fa-gift'
+    });
+    if (!okTukar) return;
 
     try {
         const newPoints = Math.max(0, curPoints - reqPoints);
@@ -38461,7 +34939,14 @@ window.batchKonversiMember = async () => {
     const keys = Array.from(window.selectedCustomerKeys);
     if (keys.length === 0) return;
 
-    if (!confirm(`Konversi ${keys.length} non-member yang dipilih menjadi Member resmi?`)) return;
+    const okKonversi = await dialogService.confirm({
+        title: 'Konversi ke Member Resmi',
+        message: `Konversi ${keys.length} non-member yang dipilih menjadi Member resmi?`,
+        confirmText: 'Ya, Konversi',
+        cancelText: 'Batal',
+        icon: 'fa-user-check'
+    });
+    if (!okKonversi) return;
 
     try {
         for (const key of keys) {
@@ -38942,7 +35427,15 @@ window.hapusRewardTier = async (id) => {
 };
 
 window.hapusSemuaDataDummy = async () => {
-    if (!confirm('Hapus semua data dummy member, non-member, dan katalog hadiah bawaan? Data asli yang Anda buat tidak akan hilang.')) return;
+    const okHapusCust = await dialogService.confirm({
+        title: 'Hapus Data Dummy',
+        message: 'Hapus semua data dummy member, non-member, dan katalog hadiah bawaan? Data asli yang Anda buat tidak akan hilang.',
+        confirmText: 'Ya, Hapus',
+        cancelText: 'Batal',
+        isDanger: true,
+        icon: 'fa-trash-can'
+    });
+    if (!okHapusCust) return;
     try {
         const sampleMemberKeys = Object.keys(DEFAULT_SAMPLE_MEMBERS || {});
         const sampleNonMemberKeys = Object.keys(DEFAULT_SAMPLE_NON_MEMBERS || {});
@@ -40784,34 +37277,31 @@ window.renderPanelDatabase = async () => {
     if (typeof window.renderShiftSyncControlCard === 'function') {
         window.renderShiftSyncControlCard();
     }
+    const _renderWorkspaceCards = () => {
+        if (typeof window.renderGoogleSheetsSection === 'function') window.renderGoogleSheetsSection();
+        if (typeof window.renderGooglePickerSection === 'function') window.renderGooglePickerSection();
+        if (typeof window.renderGoogleDocsSection === 'function') window.renderGoogleDocsSection();
+        if (typeof window.renderGoogleChatSection === 'function') window.renderGoogleChatSection();
+        if (typeof window.renderGoogleCalendarSection === 'function') window.renderGoogleCalendarSection();
+        if (typeof window.renderGmailSection === 'function') window.renderGmailSection();
+        if (window.googleDriveAuth?.isConnected()) {
+            window.mainstaySheets?.listSpreadsheets({ force: false }).catch(() => {});
+            window.mainstayDocs?.listDocs({ force: false }).catch(() => {});
+            window.mainstayChat?.listSpaces({ force: false }).catch(() => {});
+            window.mainstayCalendar?.listEvents({ force: false }).catch(() => {});
+            window.mainstayGmail?.listMessages({ force: false }).catch(() => {});
+        }
+    };
     if (typeof window.renderGoogleSheetsSection === 'function') {
-        window.renderGoogleSheetsSection();
-    }
-    if (typeof window.renderGooglePickerSection === 'function') {
-        window.renderGooglePickerSection();
-    }
-    if (typeof window.renderGoogleDocsSection === 'function') {
-        window.renderGoogleDocsSection();
-    }
-    if (typeof window.renderGoogleChatSection === 'function') {
-        window.renderGoogleChatSection();
-    }
-    if (typeof window.renderGoogleCalendarSection === 'function') {
-        window.renderGoogleCalendarSection();
-    }
-    if (typeof window.renderGmailSection === 'function') {
-        window.renderGmailSection();
+        _renderWorkspaceCards();
+    } else if (typeof window.ensureGoogleWorkspaceSuite === 'function') {
+        window.ensureGoogleWorkspaceSuite().then(_renderWorkspaceCards).catch(() => {});
     }
     if (typeof window.renderFirestoreArchiveSection === 'function') {
         window.renderFirestoreArchiveSection();
     }
     if (window.googleDriveAuth?.isConnected()) {
         window.mainstayDriveBackup.listBackups({ interactive: false }).catch(() => {});
-        window.mainstaySheets?.listSpreadsheets({ force: false }).catch(() => {});
-        window.mainstayDocs?.listDocs({ force: false }).catch(() => {});
-        window.mainstayChat?.listSpaces({ force: false }).catch(() => {});
-        window.mainstayCalendar?.listEvents({ force: false }).catch(() => {});
-        window.mainstayGmail?.listMessages({ force: false }).catch(() => {});
         window.mainstayFirestore?.listLaporanSnapshots({ force: false }).catch(() => {});
     }
 
@@ -40824,2282 +37314,9 @@ window.renderPanelDatabase = async () => {
     } catch (e) {}
 };
 
-// =========================================================================
-// INTEGRASI GOOGLE SHEETS API v4 (EKSPOR LAPORAN, LIHAT & PERBARUI SHEET)
-// =========================================================================
-let _sheetsListCache = [];
-let _sheetsLoadingState = false;
-let _sheetsLastError = '';
-let _sheetsActionBusy = false;
-
-window.mainstaySheets = {
-    async _apiFetch(url, options = {}, { interactive = false } = {}) {
-        const token = await window.googleDriveAuth.ensureValidToken({ interactive });
-        if (!token) {
-            throw new Error('Akun Google belum terhubung. Silakan klik "Sign in with Google" terlebih dahulu.');
-        }
-        const headers = {
-            ...(options.headers || {}),
-            Authorization: `Bearer ${token}`
-        };
-        const res = await fetch(url, { ...options, headers });
-        if (res.status === 401) {
-            window.googleDriveAuth.clearToken();
-            _sheetsLastError = 'Sesi Google telah berakhir (401). Silakan masuk kembali dengan Google.';
-            if (typeof window.renderGoogleSheetsSection === 'function') window.renderGoogleSheetsSection();
-            throw new Error(_sheetsLastError);
-        }
-        return res;
-    },
-
-    _buildLaporanValuesPayload() {
-        const st = window._currentLaporanState;
-        if (!st) return null;
-        const scopeLabel = st.scopeLabel || 'Pusat Utama';
-        const startDate = st.startDate || '-';
-        const endDate = st.endDate || '-';
-        const omzet = Number(st.grandTotalOmzet || 0);
-        const hpp = Number(st.totalHpp ?? st.totalHppMenuTerjual ?? 0);
-        const gross = Number(st.grossProfit ?? st.labaKotorMenu ?? (omzet - hpp));
-        const bebanOps = Number(st.totalBebanOperasional ?? 0);
-        const kulakan = Number(st.totalStockPurchaseCost ?? st.totalKulakanStok ?? 0);
-        const gaji = Number(st.totalSalaryBudget ?? st.totalGajiPeriode ?? 0);
-        const waste = Number(st.totalWasteLoss ?? 0);
-        const jamuan = Number(st.totalJamuanHpp ?? 0);
-        const prive = Number(st.totalPriveHpp ?? 0);
-        const labaSebelumPrive = Number(st.labaUsahaSebelumPrive ?? (gross - bebanOps - gaji - waste - jamuan));
-        const labaBersih = Number(st.netProfit ?? st.labaBersihHpp ?? (labaSebelumPrive - prive));
-        const surplusKas = Number(st.cashflowSurplus ?? st.surplusKasRiil ?? (omzet - kulakan - bebanOps - gaji));
-        const asetStok = Number(st.totalInventoryAssetVal ?? st.totalNilaiAsetStok ?? 0);
-        const nowStr = new Date().toLocaleString('id-ID') + ' WIB';
-
-        const summaryRows = [
-            ['MAINSTAY DRINK POS — LAPORAN KEUANGAN', ''],
-            ['Outlet / Cakupan', scopeLabel],
-            ['Periode', `${startDate} s/d ${endDate}`],
-            ['Waktu Ekspor', nowStr],
-            ['', ''],
-            ['Komponen Keuangan', 'Nominal (Rp)'],
-            ['Omzet Kotor', omzet],
-            ['HPP Menu Terjual', hpp],
-            ['Laba Kotor Menu', gross],
-            ['Beban Operasional', bebanOps],
-            ['Belanja Kulakan Stok', kulakan],
-            ['Estimasi Gaji Staff', gaji],
-            ['Beban Waste (Stok Rusak)', waste],
-            ['Jamuan Bisnis (Complimentary HPP)', jamuan],
-            ['Laba Usaha (Sebelum Prive Owner)', labaSebelumPrive],
-            ['Pengambilan Prive Owner (HPP)', prive],
-            ['Laba Bersih (Net Profit)', labaBersih],
-            ['Surplus Arus Kas Riil', surplusKas],
-            ['Nilai Aset Stok Gudang', asetStok],
-            ['Tunai (Cash)', Number(st.totalCash || 0)],
-            ['Non-Tunai (QRIS)', Number(st.totalQris || 0)],
-            ['Total Transaksi Selesai', Number(st.totalTrx ?? ((st.qtyCash || 0) + (st.qtyQris || 0)))]
-        ];
-
-        const menuList = Array.isArray(st.menuBreakdown) && st.menuBreakdown.length > 0
-            ? st.menuBreakdown
-            : (Array.isArray(st.menuProfitList) ? st.menuProfitList : []);
-        const menuRows = [
-            ['Nama Menu', 'Kategori', 'Qty Terjual', 'Omzet (Rp)', 'HPP (Rp)', 'Laba Kotor (Rp)', 'Margin (%)']
-        ];
-        menuList.forEach(m => {
-            menuRows.push([
-                m?.name || 'Menu',
-                m?.category || '-',
-                Number(m?.qty || 0),
-                Number(m?.revenue || 0),
-                Number(m?.hpp ?? m?.totalHpp ?? 0),
-                Number(m?.profit ?? (Number(m?.revenue || 0) - Number(m?.hpp ?? m?.totalHpp ?? 0))),
-                Number(m?.marginPct || 0)
-            ]);
-        });
-
-        const ordersList = Array.isArray(st.completedOrdersList) ? st.completedOrdersList : [];
-        const trxRows = [
-            ['Kode Order', 'Waktu', 'Pelanggan', 'Metode', 'Kanal', 'Total (Rp)', 'Kasir']
-        ];
-        ordersList.slice(0, 500).forEach(o => {
-            trxRows.push([
-                o?.orderId || o?.id || '-',
-                o?.waktu || (o?.timestamp ? new Date(o.timestamp).toLocaleString('id-ID') : '-'),
-                o?.customerName || o?.namaPelanggan || 'Umum',
-                o?.paymentMethod || o?.metode || '-',
-                o?.tipePesanan || o?.channel || '-',
-                Number(o?.totalAmount ?? o?.total ?? 0),
-                o?.kasir || o?.cashier || '-'
-            ]);
-        });
-
-        return {
-            title: `Mainstay_Laporan_${String(scopeLabel).replace(/[^a-zA-Z0-9_-]+/g, '_')}_${startDate}_${endDate}`.slice(0, 95),
-            summaryRows,
-            menuRows,
-            trxRows
-        };
-    },
-
-    async listSpreadsheets({ interactive = false, force = false } = {}) {
-        if (!window.googleDriveAuth?.isConnected() && !interactive) {
-            _sheetsListCache = [];
-            if (typeof window.renderGoogleSheetsSection === 'function') window.renderGoogleSheetsSection();
-            return [];
-        }
-        if (_sheetsLoadingState && !force) return _sheetsListCache;
-        _sheetsLoadingState = true;
-        _sheetsLastError = '';
-        if (typeof window.renderGoogleSheetsSection === 'function') window.renderGoogleSheetsSection();
-        try {
-            const q = encodeURIComponent("mimeType='application/vnd.google-apps.spreadsheet' and trashed=false");
-            const url = `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=15&orderBy=modifiedTime desc&fields=files(id,name,modifiedTime,webViewLink)`;
-            const res = await this._apiFetch(url, { method: 'GET' }, { interactive });
-            if (!res.ok) {
-                const txt = await res.text().catch(() => '');
-                throw new Error(`Gagal memuat daftar Google Sheets (${res.status}): ${txt.slice(0, 120)}`);
-            }
-            const data = await res.json();
-            _sheetsListCache = Array.isArray(data?.files) ? data.files : [];
-            return _sheetsListCache;
-        } catch (err) {
-            _sheetsLastError = err?.message || 'Gagal memuat Google Sheets.';
-            return [];
-        } finally {
-            _sheetsLoadingState = false;
-            if (typeof window.renderGoogleSheetsSection === 'function') window.renderGoogleSheetsSection();
-        }
-    },
-
-    async getSpreadsheetMeta(spreadsheetId) {
-        const res = await this._apiFetch(
-            `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=spreadsheetId,properties.title,sheets(properties(sheetId,title))`,
-            { method: 'GET' },
-            { interactive: true }
-        );
-        if (!res.ok) {
-            throw new Error(`Gagal membaca struktur spreadsheet (${res.status}).`);
-        }
-        return await res.json();
-    },
-
-    async readSheetValues(spreadsheetId, sheetTitle, rangeA1 = 'A1:Z100') {
-        const fullRange = encodeURIComponent(`'${String(sheetTitle).replace(/'/g, "''")}'!${rangeA1}`);
-        const res = await this._apiFetch(
-            `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${fullRange}`,
-            { method: 'GET' },
-            { interactive: true }
-        );
-        if (!res.ok) {
-            throw new Error(`Gagal membaca data tab "${sheetTitle}" (${res.status}).`);
-        }
-        const data = await res.json();
-        return Array.isArray(data?.values) ? data.values : [];
-    },
-
-    async exportCurrentLaporanToSheets() {
-        const payload = this._buildLaporanValuesPayload();
-        if (!payload) {
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi('Data laporan belum ditarik. Buka menu Keuangan & Laporan lalu klik Tarik & Sync terlebih dahulu.', 'warning', 3800);
-            }
-            return;
-        }
-        _sheetsActionBusy = true;
-        if (typeof window.renderGoogleSheetsSection === 'function') window.renderGoogleSheetsSection();
-        try {
-            const token = await window.googleDriveAuth.ensureValidToken({ interactive: true });
-            if (!token) throw new Error('Login Google diperlukan untuk membuat Google Sheets.');
-
-            const createRes = await this._apiFetch(
-                'https://sheets.googleapis.com/v4/spreadsheets',
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        properties: { title: payload.title },
-                        sheets: [
-                            { properties: { title: 'Ringkasan Keuangan', index: 0 } },
-                            { properties: { title: 'Performa Menu', index: 1 } },
-                            { properties: { title: 'Transaksi', index: 2 } }
-                        ]
-                    })
-                },
-                { interactive: true }
-            );
-            if (!createRes.ok) {
-                const errTxt = await createRes.text().catch(() => '');
-                throw new Error(`Gagal membuat spreadsheet baru (${createRes.status}): ${errTxt.slice(0, 140)}`);
-            }
-            const created = await createRes.json();
-            const ssId = created.spreadsheetId;
-            const ssUrl = created.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${ssId}`;
-
-            const batchRes = await this._apiFetch(
-                `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(ssId)}/values:batchUpdate`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        valueInputOption: 'USER_ENTERED',
-                        data: [
-                            { range: "'Ringkasan Keuangan'!A1", values: payload.summaryRows },
-                            { range: "'Performa Menu'!A1", values: payload.menuRows },
-                            { range: "'Transaksi'!A1", values: payload.trxRows }
-                        ]
-                    })
-                },
-                { interactive: false }
-            );
-            if (!batchRes.ok) {
-                throw new Error(`Spreadsheet dibuat, tetapi gagal menulis data (${batchRes.status}).`);
-            }
-
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi(`Laporan berhasil dikirim ke Google Sheets: ${payload.title}`, 'success', 4200);
-            }
-            await this.listSpreadsheets({ force: true }).catch(() => {});
-            if (typeof window.tampilkanKonfirmasiGlobal === 'function') {
-                window.tampilkanKonfirmasiGlobal({
-                    title: 'Google Sheets Berhasil Dibuat',
-                    message: `Spreadsheet "${payload.title}" sudah berisi Ringkasan Keuangan, Performa Menu, dan daftar Transaksi.`,
-                    subtext: 'Anda dapat membukanya di browser atau melihat pratinjaunya langsung di panel Google Sheets.',
-                    icon: 'fa-table',
-                    confirmText: 'Tutup',
-                    cancelText: null,
-                    isDanger: false
-                });
-            }
-            return { spreadsheetId: ssId, spreadsheetUrl: ssUrl };
-        } catch (err) {
-            _sheetsLastError = err?.message || 'Gagal mengekspor laporan ke Google Sheets.';
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi(_sheetsLastError, 'error', 4200);
-            }
-        } finally {
-            _sheetsActionBusy = false;
-            if (typeof window.renderGoogleSheetsSection === 'function') window.renderGoogleSheetsSection();
-        }
-    },
-
-    syncLaporanIntoExistingSheet(spreadsheetId, spreadsheetName) {
-        const payload = this._buildLaporanValuesPayload();
-        if (!payload) {
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi('Data laporan belum siap. Buka Laporan Keuangan dan klik Tarik & Sync terlebih dahulu.', 'warning', 3500);
-            }
-            return;
-        }
-        window.tampilkanKonfirmasiGlobal({
-            title: 'Perbarui Isi Google Sheets?',
-            message: `Data pada tab pertama di spreadsheet "${spreadsheetName}" akan diganti dengan Ringkasan Keuangan periode terbaru.`,
-            subtext: 'Tindakan ini menimpa isi sel pada tab pertama di spreadsheet tersebut.',
-            icon: 'fa-rotate',
-            confirmText: 'Ya, Perbarui',
-            cancelText: 'Batal',
-            isDanger: true,
-            onConfirm: async () => {
-                try {
-                    const meta = await this.getSpreadsheetMeta(spreadsheetId);
-                    const firstTitle = meta?.sheets?.[0]?.properties?.title;
-                    if (!firstTitle) throw new Error('Tidak menemukan tab aktif pada spreadsheet.');
-                    const escapedRange = `'${String(firstTitle).replace(/'/g, "''")}'!A1:Z200`;
-                    const clearRes = await this._apiFetch(
-                        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(escapedRange)}:clear`,
-                        { method: 'POST' },
-                        { interactive: true }
-                    );
-                    if (!clearRes.ok) throw new Error(`Gagal membersihkan tab "${firstTitle}" (${clearRes.status}).`);
-                    const putRes = await this._apiFetch(
-                        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${String(firstTitle).replace(/'/g, "''")}'!A1`)}?valueInputOption=USER_ENTERED`,
-                        {
-                            method: 'PUT',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ values: payload.summaryRows })
-                        },
-                        { interactive: false }
-                    );
-                    if (!putRes.ok) throw new Error(`Gagal menulis data ke tab "${firstTitle}" (${putRes.status}).`);
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(`Tab "${firstTitle}" pada "${spreadsheetName}" berhasil diperbarui.`, 'success', 3600);
-                    }
-                    this.listSpreadsheets({ force: true }).catch(() => {});
-                } catch (err) {
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(err?.message || 'Gagal memperbarui Google Sheets.', 'error', 4000);
-                    }
-                }
-            }
-        });
-    },
-
-    deleteSpreadsheet(spreadsheetId, spreadsheetName) {
-        window.tampilkanKonfirmasiGlobal({
-            title: 'Hapus Google Sheets?',
-            message: `Spreadsheet "${spreadsheetName}" akan dipindahkan ke Sampah (Trash) Google Drive Anda.`,
-            subtext: 'Anda masih bisa memulihkannya dari Sampah Google Drive selama 30 hari.',
-            icon: 'fa-trash-can',
-            confirmText: 'Ya, Hapus',
-            cancelText: 'Batal',
-            isDanger: true,
-            onConfirm: async () => {
-                try {
-                    const res = await this._apiFetch(
-                        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(spreadsheetId)}`,
-                        {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ trashed: true })
-                        },
-                        { interactive: true }
-                    );
-                    if (!res.ok) throw new Error(`Gagal menghapus spreadsheet (${res.status}).`);
-                    _sheetsListCache = _sheetsListCache.filter(x => x.id !== spreadsheetId);
-                    if (typeof window.renderGoogleSheetsSection === 'function') window.renderGoogleSheetsSection();
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(`"${spreadsheetName}" dipindahkan ke Sampah Drive.`, 'success');
-                    }
-                } catch (err) {
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(err?.message || 'Gagal menghapus spreadsheet.', 'error');
-                    }
-                }
-            }
-        });
-    },
-
-    async openPreviewModal(spreadsheetId, spreadsheetName, preferredTab = '') {
-        const old = document.getElementById('modal-sheets-preview');
-        if (old) old.remove();
-        const modal = document.createElement('div');
-        modal.id = 'modal-sheets-preview';
-        modal.className = 'fixed inset-0 z-[99999] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 fade-in';
-        modal.innerHTML = `
-            <div class="bg-white w-full max-w-4xl max-h-[88vh] rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
-                <div class="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
-                    <div class="min-w-0">
-                        <h3 class="text-sm font-black truncate flex items-center gap-2">
-                            <i class="fa-solid fa-table text-emerald-400"></i> ${String(spreadsheetName || 'Google Sheets').replace(/</g, '&lt;')}
-                        </h3>
-                        <p id="sheets-preview-subtitle" class="text-[10px] text-slate-300 font-bold">Memuat tab dan isi spreadsheet...</p>
-                    </div>
-                    <div class="flex items-center gap-2 shrink-0">
-                        <select id="sheets-preview-tab-select" class="hidden bg-slate-800 border border-slate-600 text-white text-[11px] font-bold rounded-lg px-2.5 py-1.5 outline-none cursor-pointer"></select>
-                        <button type="button" onclick="document.getElementById('modal-sheets-preview')?.remove()" class="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-black flex items-center justify-center cursor-pointer">✕</button>
-                    </div>
-                </div>
-                <div id="sheets-preview-body" class="flex-1 overflow-auto p-4 text-xs text-slate-700">
-                    <div class="py-12 text-center text-slate-400 font-bold"><i class="fa-solid fa-circle-notch fa-spin text-lg mr-2"></i>Membaca data langsung dari Google Sheets...</div>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(modal);
-
-        const renderTable = (rows, tabName) => {
-            const bodyEl = document.getElementById('sheets-preview-body');
-            const subEl = document.getElementById('sheets-preview-subtitle');
-            if (!bodyEl) return;
-            if (subEl) subEl.textContent = `Tab: ${tabName} • ${rows.length} baris`;
-            if (!rows || rows.length === 0) {
-                bodyEl.innerHTML = `<div class="py-12 text-center text-slate-400 italic font-bold">Tab "${String(tabName).replace(/</g, '&lt;')}" belum memiliki data.</div>`;
-                return;
-            }
-            const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            const colCount = rows.reduce((mx, r) => Math.max(mx, Array.isArray(r) ? r.length : 0), 0);
-            const thead = rows[0] || [];
-            const tbody = rows.slice(1);
-            bodyEl.innerHTML = `
-                <div class="overflow-x-auto border border-slate-200 rounded-xl">
-                    <table class="min-w-full border-collapse text-[11px]">
-                        <thead class="bg-slate-100 text-slate-800 font-black">
-                            <tr>${Array.from({ length: colCount }, (_, i) => `<th class="px-3 py-2 text-left border-b border-r border-slate-200 whitespace-nowrap">${esc(thead[i] ?? '')}</th>`).join('')}</tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            ${tbody.map(r => `<tr class="hover:bg-slate-50">${Array.from({ length: colCount }, (_, i) => `<td class="px-3 py-1.5 border-r border-slate-100 whitespace-nowrap">${esc(r?.[i] ?? '')}</td>`).join('')}</tr>`).join('')}
-                        </tbody>
-                    </table>
-                </div>
-            `;
-        };
-
-        try {
-            const meta = await this.getSpreadsheetMeta(spreadsheetId);
-            const tabs = Array.isArray(meta?.sheets) ? meta.sheets.map(s => s?.properties?.title).filter(Boolean) : [];
-            if (tabs.length === 0) throw new Error('Spreadsheet tidak memiliki tab.');
-            const activeTab = (preferredTab && tabs.includes(preferredTab)) ? preferredTab : tabs[0];
-            const selEl = document.getElementById('sheets-preview-tab-select');
-            if (selEl) {
-                selEl.innerHTML = tabs.map(t => `<option value="${String(t).replace(/"/g, '&quot;')}" ${t === activeTab ? 'selected' : ''}>${String(t).replace(/</g, '&lt;')}</option>`).join('');
-                selEl.classList.remove('hidden');
-                selEl.onchange = async () => {
-                    const nextTab = selEl.value;
-                    const bodyEl = document.getElementById('sheets-preview-body');
-                    if (bodyEl) bodyEl.innerHTML = `<div class="py-10 text-center text-slate-400 font-bold"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Memuat tab...</div>`;
-                    try {
-                        const r = await this.readSheetValues(spreadsheetId, nextTab);
-                        renderTable(r, nextTab);
-                    } catch (e) {
-                        if (bodyEl) bodyEl.innerHTML = `<div class="py-10 text-center text-rose-600 font-bold">${String(e?.message || e).replace(/</g, '&lt;')}</div>`;
-                    }
-                };
-            }
-            const rows = await this.readSheetValues(spreadsheetId, activeTab);
-            renderTable(rows, activeTab);
-        } catch (err) {
-            const bodyEl = document.getElementById('sheets-preview-body');
-            if (bodyEl) {
-                bodyEl.innerHTML = `<div class="py-10 text-center text-rose-600 font-bold">${String(err?.message || err).replace(/</g, '&lt;')}</div>`;
-            }
-        }
-    }
-};
-
-window.renderGoogleSheetsSection = () => {
-    const cardEl = document.getElementById('db-sheets-status-card');
-    if (!cardEl) return;
-    const isConnected = Boolean(window.googleDriveAuth?.isConnected?.());
-    const user = window.googleDriveAuth?.getUser?.();
-
-    if (!isConnected) {
-        cardEl.innerHTML = `
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0">
-                    <span class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg shrink-0">
-                        <i class="fa-solid fa-table"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h3 class="text-xs font-black text-slate-900 uppercase tracking-wider">Google Sheets Laporan</h3>
-                        <p class="text-[10px] font-medium text-slate-500 mt-0.5 leading-snug">Hubungkan akun Google untuk mengekspor laporan keuangan (termasuk Waste &amp; Suguhan) ke Google Sheets, melihat isi tab, dan memperbarui spreadsheet.</p>
-                    </div>
-                </div>
-                <button type="button" onclick="window.googleDriveAuth.connect().then(() => window.mainstaySheets?.listSpreadsheets({ force: true })).catch(e => window.tampilkanNotifikasi?.(e.message, 'error'))" class="shrink-0 inline-flex items-center justify-center gap-2.5 bg-white hover:bg-slate-50 active:scale-95 text-slate-800 border border-slate-300 rounded-xl px-4 py-2 text-xs font-bold shadow-xs transition cursor-pointer">
-                    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                    </svg>
-                    <span>Sign in with Google</span>
-                </button>
-            </div>
-        `;
-        return;
-    }
-
-    const escAttr = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-    const listHtml = _sheetsLoadingState
-        ? `<div class="py-4 text-center text-[11px] font-bold text-slate-400"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Memuat daftar Google Sheets...</div>`
-        : (_sheetsListCache.length === 0
-            ? `<p class="text-[10px] text-slate-400 text-center py-3 italic">Belum ada file Google Sheets di akun ini. Klik <strong>Buat Sheet Laporan</strong> untuk mengekspor laporan pertama.</p>`
-            : _sheetsListCache.map(f => {
-                const mod = f.modifiedTime ? new Date(f.modifiedTime).toLocaleString('id-ID') : '-';
-                const sid = escAttr(f.id);
-                const sname = escAttr(f.name || 'Spreadsheet');
-                const safeLink = f.webViewLink ? String(f.webViewLink).replace(/"/g, '&quot;') : `https://docs.google.com/spreadsheets/d/${encodeURIComponent(f.id)}`;
-                return `
-                    <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
-                        <div class="min-w-0 flex-1">
-                            <p class="text-[11px] font-black text-slate-800 truncate">${String(f.name || 'Spreadsheet').replace(/</g, '&lt;')}</p>
-                            <p class="text-[10px] font-bold text-slate-500">Diubah: ${mod}</p>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
-                            <button type="button" onclick="window.mainstaySheets.openPreviewModal('${sid}', '${sname}')" class="px-2 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[10px] font-black transition cursor-pointer" title="Lihat isi tab">
-                                <i class="fa-solid fa-eye mr-1"></i>Lihat
-                            </button>
-                            <button type="button" onclick="window.mainstaySheets.syncLaporanIntoExistingSheet('${sid}', '${sname}')" class="px-2 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black transition cursor-pointer" title="Perbarui tab pertama dari laporan terbaru">
-                                <i class="fa-solid fa-rotate mr-1"></i>Perbarui
-                            </button>
-                            <a href="${safeLink}" target="_blank" rel="noopener noreferrer" class="px-2 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-[10px] font-black transition" title="Buka di Google Sheets">
-                                <i class="fa-solid fa-arrow-up-right-from-square"></i>
-                            </a>
-                            <button type="button" onclick="window.mainstaySheets.deleteSpreadsheet('${sid}', '${sname}')" class="px-2 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg text-[10px] font-black transition cursor-pointer" title="Pindahkan ke Sampah">
-                                <i class="fa-solid fa-trash-can"></i>
-                            </button>
-                        </div>
-                    </div>
-                `;
-            }).join(''));
-
-    cardEl.innerHTML = `
-        <div class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-9 h-9 rounded-xl bg-green-100 text-green-700 flex items-center justify-center text-base shrink-0">
-                        <i class="fa-solid fa-table"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h4 class="text-xs font-black text-slate-900 truncate">Google Sheets Laporan</h4>
-                        <p class="text-[10px] font-bold text-slate-500 truncate">${user?.email || 'Terhubung'} • Ringkasan, Menu &amp; Transaksi</p>
-                    </div>
-                </div>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                    <button type="button" onclick="window.mainstayPicker?.openDrivePicker({ viewMode: 'sheets' })" class="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-700 active:scale-95 text-white rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1" title="Pilih spreadsheet lewat Google Picker">
-                        <i class="fa-solid fa-folder-open"></i> Pilih
-                    </button>
-                    <button type="button" ${_sheetsActionBusy ? 'disabled' : ''} onclick="window.mainstaySheets.exportCurrentLaporanToSheets()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 active:scale-95 text-white rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
-                        <i class="fa-solid ${_sheetsActionBusy ? 'fa-circle-notch fa-spin' : 'fa-plus'}"></i> Buat Sheet Laporan
-                    </button>
-                    <button type="button" onclick="window.mainstaySheets.listSpreadsheets({ interactive: true, force: true })" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[10px] font-black transition cursor-pointer" title="Segarkan daftar Google Sheets">
-                        <i class="fa-solid fa-rotate"></i>
-                    </button>
-                </div>
-            </div>
-            ${_sheetsLastError ? `<p class="text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">${String(_sheetsLastError).replace(/</g, '&lt;')}</p>` : ''}
-            <div class="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
-                ${listHtml}
-            </div>
-        </div>
-    `;
-};
-
-// =========================================================================
-// INTEGRASI GOOGLE PICKER API (PEMILIH FILE & UNGGAH GOOGLE DRIVE)
-// =========================================================================
-let _gapiPickerLoadPromise = null;
-let _pickedFilesHistory = [];
-let _pickerLastError = '';
-let _pickerBusy = false;
-
-window.mainstayPicker = {
-    async _ensureGapiPickerLoaded() {
-        if (window.google?.picker?.PickerBuilder) return window.google.picker;
-        if (!_gapiPickerLoadPromise) {
-            _gapiPickerLoadPromise = new Promise((resolve, reject) => {
-                const loadPickerLib = () => {
-                    if (!window.gapi || typeof window.gapi.load !== 'function') {
-                        reject(new Error('Google API loader (gapi) tidak tersedia.'));
-                        return;
-                    }
-                    window.gapi.load('picker', {
-                        callback: () => {
-                            if (window.google?.picker?.PickerBuilder) {
-                                resolve(window.google.picker);
-                            } else {
-                                reject(new Error('Modul Google Picker gagal dimuat.'));
-                            }
-                        },
-                        onerror: () => reject(new Error('Gagal mengunduh modul Google Picker.'))
-                    });
-                };
-
-                if (window.gapi && typeof window.gapi.load === 'function') {
-                    loadPickerLib();
-                    return;
-                }
-                const existing = document.querySelector('script[data-mainstay-gapi="1"]');
-                if (existing) {
-                    existing.addEventListener('load', loadPickerLib, { once: true });
-                    existing.addEventListener('error', () => reject(new Error('Gagal memuat skrip Google API.')), { once: true });
-                    return;
-                }
-                const script = document.createElement('script');
-                script.src = 'https://apis.google.com/js/api.js';
-                script.async = true;
-                script.defer = true;
-                script.dataset.mainstayGapi = '1';
-                script.onload = loadPickerLib;
-                script.onerror = () => reject(new Error('Gagal memuat skrip https://apis.google.com/js/api.js. Periksa koneksi internet Anda.'));
-                document.head.appendChild(script);
-            }).catch((err) => {
-                _gapiPickerLoadPromise = null;
-                throw err;
-            });
-        }
-        return _gapiPickerLoadPromise;
-    },
-
-    async openDrivePicker({ viewMode = 'all', onPicked = null } = {}) {
-        _pickerBusy = true;
-        _pickerLastError = '';
-        if (typeof window.renderGooglePickerSection === 'function') window.renderGooglePickerSection();
-        try {
-            const accessToken = await window.googleDriveAuth.ensureValidToken({ interactive: true });
-            if (!accessToken) {
-                throw new Error('Akun Google belum terhubung. Klik "Sign in with Google" terlebih dahulu.');
-            }
-            await this._ensureGapiPickerLoaded();
-
-            const pickerOrigin =
-                window.location.ancestorOrigins &&
-                window.location.ancestorOrigins.length > 0
-                    ? window.location.ancestorOrigins[window.location.ancestorOrigins.length - 1]
-                    : window.location.origin;
-
-            const builder = new window.google.picker.PickerBuilder()
-                .setOAuthToken(accessToken)
-                .setOrigin(pickerOrigin)
-                .setCallback((data) => {
-                    if (data?.action === window.google.picker.Action.PICKED && Array.isArray(data?.docs) && data.docs.length > 0) {
-                        const file = data.docs[0];
-                        const entry = {
-                            id: file.id || '',
-                            name: file.name || 'File Google Drive',
-                            mimeType: file.mimeType || '',
-                            url: file.url || (file.id ? `https://drive.google.com/file/d/${encodeURIComponent(file.id)}/view` : ''),
-                            pickedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-                        };
-                        _pickedFilesHistory = [entry, ..._pickedFilesHistory.filter(x => x.id !== entry.id)].slice(0, 8);
-                        if (typeof window.renderGooglePickerSection === 'function') window.renderGooglePickerSection();
-                        if (typeof onPicked === 'function') {
-                            onPicked(file);
-                        } else {
-                            this._handleDefaultPickedFile(entry);
-                        }
-                    }
-                });
-
-            if (viewMode === 'sheets') {
-                const sheetsView = new window.google.picker.DocsView(window.google.picker.ViewId.SPREADSHEETS);
-                builder.addView(sheetsView);
-            } else {
-                builder.addView(window.google.picker.ViewId.DOCS);
-                builder.addView(new window.google.picker.DocsView(window.google.picker.ViewId.SPREADSHEETS));
-                if (window.google.picker.DocsUploadView) {
-                    builder.addView(new window.google.picker.DocsUploadView());
-                }
-            }
-
-            const picker = builder.build();
-            picker.setVisible(true);
-        } catch (err) {
-            _pickerLastError = err?.message || 'Gagal membuka Google Picker.';
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi(_pickerLastError, 'error', 4200);
-            }
-        } finally {
-            _pickerBusy = false;
-            if (typeof window.renderGooglePickerSection === 'function') window.renderGooglePickerSection();
-        }
-    },
-
-    _handleDefaultPickedFile(entry) {
-        if (!entry?.id) return;
-        const isSheet = entry.mimeType === 'application/vnd.google-apps.spreadsheet';
-        const isBackup = /\.(json|gz)$/i.test(entry.name || '');
-        if (isSheet && typeof window.mainstaySheets?.openPreviewModal === 'function') {
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi(`Membuka pratinjau Google Sheets: ${entry.name}`, 'success');
-            }
-            window.mainstaySheets.openPreviewModal(entry.id, entry.name);
-            return;
-        }
-        if (isBackup && typeof window.mainstayDriveBackup?.downloadBackupFile === 'function') {
-            window.tampilkanKonfirmasiGlobal({
-                title: 'Unduh File Backup dari Drive?',
-                message: `Anda memilih file backup "${entry.name}". Ingin mengunduhnya ke perangkat sekarang?`,
-                subtext: 'Setelah terunduh, Anda dapat memulihkannya melalui tombol Restore dari File Backup.',
-                icon: 'fa-download',
-                confirmText: 'Ya, Unduh',
-                cancelText: 'Nanti',
-                isDanger: false,
-                onConfirm: () => {
-                    window.mainstayDriveBackup.downloadBackupFile(entry.id, entry.name);
-                }
-            });
-            return;
-        }
-        if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi(`File dipilih: ${entry.name}`, 'success');
-        }
-    }
-};
-
-window.renderGooglePickerSection = () => {
-    const cardEl = document.getElementById('db-picker-status-card');
-    if (!cardEl) return;
-    const isConnected = Boolean(window.googleDriveAuth?.isConnected?.());
-    const user = window.googleDriveAuth?.getUser?.();
-
-    if (!isConnected) {
-        cardEl.innerHTML = `
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0">
-                    <span class="w-10 h-10 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center text-lg shrink-0">
-                        <i class="fa-solid fa-folder-open"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h3 class="text-xs font-black text-slate-900 uppercase tracking-wider">Google Picker (Pilih File Drive)</h3>
-                        <p class="text-[10px] font-medium text-slate-500 mt-0.5 leading-snug">Hubungkan akun Google untuk mencari, memilih, dan mengunggah file Google Drive atau Google Sheets langsung dari jendela pemilih resmi Google.</p>
-                    </div>
-                </div>
-                <button type="button" onclick="window.googleDriveAuth.connect().then(() => window.renderGooglePickerSection?.()).catch(e => window.tampilkanNotifikasi?.(e.message, 'error'))" class="shrink-0 inline-flex items-center justify-center gap-2.5 bg-white hover:bg-slate-50 active:scale-95 text-slate-800 border border-slate-300 rounded-xl px-4 py-2 text-xs font-bold shadow-xs transition cursor-pointer">
-                    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                    </svg>
-                    <span>Sign in with Google</span>
-                </button>
-            </div>
-        `;
-        return;
-    }
-
-    const escJsArg = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-    const historyHtml = _pickedFilesHistory.length === 0
-        ? `<p class="text-[10px] text-slate-400 text-center py-2.5 italic">Belum ada file yang dipilih di sesi ini. Klik <strong>Pilih File Drive</strong> untuk membuka Google Picker.</p>`
-        : _pickedFilesHistory.map(f => {
-            const isSheet = f.mimeType === 'application/vnd.google-apps.spreadsheet';
-            const safeName = _escapeHtmlSafe(f.name);
-            const safeUrl = f.url ? _escapeHtmlSafe(f.url) : `https://drive.google.com/file/d/${encodeURIComponent(f.id)}/view`;
-            return `
-                <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-2">
-                    <div class="min-w-0 flex-1">
-                        <p class="text-[11px] font-black text-slate-800 truncate">${safeName}</p>
-                        <p class="text-[10px] font-bold text-slate-500">Dipilih pukul ${_escapeHtmlSafe(f.pickedAt || '-')}</p>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                        ${isSheet ? `<button type="button" onclick="window.mainstaySheets?.openPreviewModal('${escJsArg(f.id)}', '${escJsArg(f.name)}')" class="px-2 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black cursor-pointer" title="Lihat isi spreadsheet"><i class="fa-solid fa-eye"></i></button>` : ''}
-                        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="px-2 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-[10px] font-black" title="Buka di Google Drive"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
-                    </div>
-                </div>
-            `;
-        }).join('');
-
-    cardEl.innerHTML = `
-        <div class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-9 h-9 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center text-base shrink-0">
-                        <i class="fa-solid fa-folder-open"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h4 class="text-xs font-black text-slate-900 truncate">Google Picker (Pilih File Drive)</h4>
-                        <p class="text-[10px] font-bold text-slate-500 truncate">${_escapeHtmlSafe(user?.email || 'Terhubung')} • Pilih &amp; Unggah File</p>
-                    </div>
-                </div>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                    <button type="button" ${_pickerBusy ? 'disabled' : ''} onclick="window.mainstayPicker.openDrivePicker({ viewMode: 'all' })" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 disabled:opacity-60 active:scale-95 text-white rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
-                        <i class="fa-solid ${_pickerBusy ? 'fa-circle-notch fa-spin' : 'fa-folder-open'}"></i> Pilih File Drive
-                    </button>
-                    <button type="button" ${_pickerBusy ? 'disabled' : ''} onclick="window.mainstayPicker.openDrivePicker({ viewMode: 'sheets' })" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-[10px] font-black transition cursor-pointer">
-                        <i class="fa-solid fa-table mr-1"></i>Sheets
-                    </button>
-                </div>
-            </div>
-            ${_pickerLastError ? `<p class="text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">${_escapeHtmlSafe(_pickerLastError)}</p>` : ''}
-            <div class="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
-                ${historyHtml}
-            </div>
-        </div>
-    `;
-};
-
-// =========================================================================
-// INTEGRASI GOOGLE DOCS API v1 (MEMO LAPORAN, PRATINJAU & ARSIP DOKUMEN)
-// =========================================================================
-let _docsListCache = [];
-let _docsLoadingState = false;
-let _docsLastError = '';
-let _docsActionBusy = false;
-
-const _extractDocPlainText = (docJson) => {
-    const content = docJson?.body?.content;
-    if (!Array.isArray(content)) return '';
-    const out = [];
-    for (const el of content) {
-        if (el?.paragraph?.elements) {
-            const line = el.paragraph.elements
-                .map(pe => pe?.textRun?.content || '')
-                .join('');
-            out.push(line);
-        } else if (el?.table?.tableRows) {
-            for (const row of el.table.tableRows) {
-                const cells = (row.tableCells || []).map(cell =>
-                    (cell.content || [])
-                        .map(ce => (ce?.paragraph?.elements || []).map(pe => pe?.textRun?.content || '').join('').trim())
-                        .filter(Boolean)
-                        .join(' ')
-                );
-                out.push(cells.join(' | ') + '\n');
-            }
-        }
-    }
-    return out.join('').trim();
-};
-
-window.mainstayDocs = {
-    async _apiFetch(url, options = {}, { interactive = false } = {}) {
-        const token = await window.googleDriveAuth.ensureValidToken({ interactive });
-        if (!token) {
-            throw new Error('Akun Google belum terhubung. Klik "Sign in with Google" terlebih dahulu.');
-        }
-        const headers = {
-            ...(options.headers || {}),
-            Authorization: `Bearer ${token}`
-        };
-        const res = await fetch(url, { ...options, headers });
-        if (res.status === 401) {
-            window.googleDriveAuth.clearToken();
-            _docsLastError = 'Sesi Google telah berakhir (401). Silakan masuk kembali dengan Google.';
-            if (typeof window.renderGoogleDocsSection === 'function') window.renderGoogleDocsSection();
-            throw new Error(_docsLastError);
-        }
-        return res;
-    },
-
-    _buildReportDocContent() {
-        const st = window._currentLaporanState;
-        if (!st) return null;
-        const s = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
-        const storeTitle = s.store_title || 'Mainstay Drink';
-        const scopeLabel = st.scopeLabel || 'Pusat Utama';
-        const startDate = st.startDate || '-';
-        const endDate = st.endDate || '-';
-        const fmt = (n) => (typeof formatUang === 'function' ? formatUang(Number(n || 0)) : `Rp ${Number(n || 0).toLocaleString('id-ID')}`);
-        const nowStr = new Date().toLocaleString('id-ID') + ' WIB';
-        const omzet = Number(st.grandTotalOmzet || 0);
-        const hpp = Number(st.totalHpp ?? st.totalHppMenuTerjual ?? 0);
-        const gross = Number(st.grossProfit ?? (omzet - hpp));
-        const bebanOps = Number(st.totalExpenses ?? st.totalBebanOperasional ?? 0);
-        const kulakan = Number(st.totalStockPurchaseCost ?? 0);
-        const gaji = Number(st.totalSalaryBudget ?? 0);
-        const waste = Number(st.totalWasteLoss ?? 0);
-        const jamuan = Number(st.totalJamuanHpp ?? 0);
-        const prive = Number(st.totalPriveHpp ?? 0);
-        const labaSebelumPrive = Number(st.labaUsahaSebelumPrive ?? (gross - bebanOps - gaji - waste - jamuan));
-        const labaBersih = Number(st.netProfit ?? (labaSebelumPrive - prive));
-        const surplusKas = Number(st.cashflowSurplus ?? 0);
-        const asetStok = Number(st.totalInventoryAssetVal ?? 0);
-        const menuList = Array.isArray(st.menuBreakdown) && st.menuBreakdown.length > 0
-            ? st.menuBreakdown.slice(0, 10)
-            : [];
-        const lines = [
-            `${storeTitle.toUpperCase()} — MEMO LAPORAN KEUANGAN`,
-            `Outlet / Cakupan : ${scopeLabel}`,
-            `Periode          : ${startDate} s/d ${endDate}`,
-            `Waktu Ekspor     : ${nowStr}`,
-            '',
-            'RINGKASAN LABA RUGI & ARUS KAS',
-            `- Omzet Kotor                     : ${fmt(omzet)} (${Number(st.totalTrx || 0)} Trx)`,
-            `- HPP Menu Terjual                : ${fmt(hpp)}`,
-            `- Laba Kotor Menu                 : ${fmt(gross)}`,
-            `- Beban Operasional               : ${fmt(bebanOps)}`,
-            `- Belanja Kulakan Stok            : ${fmt(kulakan)}`,
-            `- Estimasi Gaji Staff             : ${fmt(gaji)}`,
-            `- Beban Waste (Stok Rusak)        : ${fmt(waste)}`,
-            `- Jamuan Bisnis (Complimentary)   : ${fmt(jamuan)}`,
-            `- Laba Usaha Sebelum Prive Owner  : ${fmt(labaSebelumPrive)}`,
-            `- Pengambilan Prive Owner (HPP)   : ${fmt(prive)}`,
-            `- Laba Bersih (Net Profit)        : ${fmt(labaBersih)}`,
-            `- Surplus Arus Kas Riil           : ${fmt(surplusKas)}`,
-            `- Nilai Aset Stok Gudang          : ${fmt(asetStok)}`,
-            `- Tunai: ${fmt(st.totalCash || 0)} | QRIS: ${fmt(st.totalQris || 0)}`
-        ];
-        if (menuList.length > 0) {
-            lines.push('', 'TOP PERFORMA MENU');
-            menuList.forEach((m, i) => {
-                lines.push(`${i + 1}. ${m?.name || 'Menu'} — ${Number(m?.qty || 0)} pcs | Omzet ${fmt(m?.revenue || 0)}`);
-            });
-        }
-        lines.push('', 'Dibuat otomatis dari Mainstay Drink POS.');
-        return {
-            title: `Mainstay_Memo_${String(scopeLabel).replace(/[^a-zA-Z0-9_-]+/g, '_')}_${startDate}_${endDate}`.slice(0, 95),
-            text: lines.join('\n') + '\n'
-        };
-    },
-
-    async listDocs({ interactive = false, force = false } = {}) {
-        if (!window.googleDriveAuth?.isConnected?.() && !interactive) {
-            _docsListCache = [];
-            if (typeof window.renderGoogleDocsSection === 'function') window.renderGoogleDocsSection();
-            return [];
-        }
-        if (_docsLoadingState && !force) return _docsListCache;
-        _docsLoadingState = true;
-        _docsLastError = '';
-        if (typeof window.renderGoogleDocsSection === 'function') window.renderGoogleDocsSection();
-        try {
-            const q = encodeURIComponent("mimeType='application/vnd.google-apps.document' and trashed=false");
-            const url = `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=12&orderBy=modifiedTime desc&fields=files(id,name,modifiedTime,webViewLink)`;
-            const res = await this._apiFetch(url, { method: 'GET' }, { interactive });
-            if (!res.ok) {
-                const txt = await res.text().catch(() => '');
-                throw new Error(`Gagal memuat daftar Google Docs (${res.status}): ${txt.slice(0, 120)}`);
-            }
-            const data = await res.json();
-            _docsListCache = Array.isArray(data?.files) ? data.files : [];
-            return _docsListCache;
-        } catch (err) {
-            _docsLastError = err?.message || 'Gagal memuat Google Docs.';
-            return [];
-        } finally {
-            _docsLoadingState = false;
-            if (typeof window.renderGoogleDocsSection === 'function') window.renderGoogleDocsSection();
-        }
-    },
-
-    async exportCurrentLaporanToDoc() {
-        const payload = this._buildReportDocContent();
-        if (!payload) {
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi('Data laporan belum siap. Buka Keuangan & Laporan lalu klik Tarik & Sync terlebih dahulu.', 'warning', 3800);
-            }
-            return null;
-        }
-        _docsActionBusy = true;
-        _docsLastError = '';
-        if (typeof window.renderGoogleDocsSection === 'function') window.renderGoogleDocsSection();
-        try {
-            const createRes = await this._apiFetch(
-                'https://docs.googleapis.com/v1/documents',
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ title: payload.title })
-                },
-                { interactive: true }
-            );
-            if (!createRes.ok) {
-                const txt = await createRes.text().catch(() => '');
-                throw new Error(`Gagal membuat Google Docs (${createRes.status}): ${txt.slice(0, 140)}`);
-            }
-            const created = await createRes.json();
-            const docId = created.documentId;
-            const updateRes = await this._apiFetch(
-                `https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        requests: [
-                            { insertText: { location: { index: 1 }, text: payload.text } }
-                        ]
-                    })
-                },
-                { interactive: false }
-            );
-            if (!updateRes.ok) {
-                throw new Error(`Dokumen dibuat, tetapi gagal menulis isi (${updateRes.status}).`);
-            }
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi(`Memo laporan berhasil dibuat di Google Docs: ${payload.title}`, 'success', 4000);
-            }
-            await this.listDocs({ force: true }).catch(() => {});
-            return docId;
-        } catch (err) {
-            _docsLastError = err?.message || 'Gagal mengekspor laporan ke Google Docs.';
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi(_docsLastError, 'error', 4200);
-            }
-            return null;
-        } finally {
-            _docsActionBusy = false;
-            if (typeof window.renderGoogleDocsSection === 'function') window.renderGoogleDocsSection();
-        }
-    },
-
-    appendReportToDoc(docId, docTitle) {
-        const payload = this._buildReportDocContent();
-        if (!payload) {
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi('Data laporan belum siap. Buka Keuangan & Laporan lalu klik Tarik & Sync terlebih dahulu.', 'warning');
-            }
-            return;
-        }
-        window.tampilkanKonfirmasiGlobal({
-            title: 'Tambahkan Laporan ke Dokumen?',
-            message: `Ringkasan keuangan terbaru akan ditambahkan ke bagian akhir dokumen "${docTitle}".`,
-            subtext: 'Isi dokumen sebelumnya tetap dipertahankan.',
-            icon: 'fa-file-circle-plus',
-            confirmText: 'Ya, Tambahkan',
-            cancelText: 'Batal',
-            isDanger: false,
-            onConfirm: async () => {
-                try {
-                    const getRes = await this._apiFetch(
-                        `https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}`,
-                        { method: 'GET' },
-                        { interactive: true }
-                    );
-                    if (!getRes.ok) throw new Error(`Gagal membaca dokumen (${getRes.status}).`);
-                    const docJson = await getRes.json();
-                    const content = docJson?.body?.content || [];
-                    const lastEnd = content.length > 0 ? Number(content[content.length - 1].endIndex || 2) : 2;
-                    const insertIdx = Math.max(1, lastEnd - 1);
-                    const batchRes = await this._apiFetch(
-                        `https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`,
-                        {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                requests: [
-                                    { insertText: { location: { index: insertIdx }, text: `\n\n${payload.text}` } }
-                                ]
-                            })
-                        },
-                        { interactive: false }
-                    );
-                    if (!batchRes.ok) throw new Error(`Gagal memperbarui dokumen (${batchRes.status}).`);
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(`Laporan ditambahkan ke "${docTitle}".`, 'success');
-                    }
-                    this.listDocs({ force: true }).catch(() => {});
-                } catch (err) {
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(err?.message || 'Gagal menambahkan isi ke dokumen.', 'error');
-                    }
-                }
-            }
-        });
-    },
-
-    async openPreviewModal(docId, docTitle) {
-        const old = document.getElementById('modal-docs-preview');
-        if (old) old.remove();
-        const modal = document.createElement('div');
-        modal.id = 'modal-docs-preview';
-        modal.className = 'fixed inset-0 z-[99999] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 fade-in';
-        modal.innerHTML = `
-            <div class="bg-white w-full max-w-2xl max-h-[85vh] rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
-                <div class="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
-                    <div class="min-w-0">
-                        <h3 class="text-sm font-black truncate flex items-center gap-2"><i class="fa-solid fa-file-lines text-blue-400"></i> ${_escapeHtmlSafe(docTitle || 'Google Docs')}</h3>
-                        <p class="text-[10px] text-slate-300 font-bold">Pratinjau langsung dari Google Docs API</p>
-                    </div>
-                    <button type="button" onclick="document.getElementById('modal-docs-preview')?.remove()" class="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-black flex items-center justify-center cursor-pointer shrink-0">✕</button>
-                </div>
-                <div id="docs-preview-body" class="flex-1 overflow-auto p-5 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed font-medium">
-                    <div class="py-10 text-center text-slate-400 font-bold"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Memuat isi dokumen...</div>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(modal);
-        try {
-            const res = await this._apiFetch(
-                `https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}`,
-                { method: 'GET' },
-                { interactive: true }
-            );
-            if (!res.ok) throw new Error(`Gagal membaca dokumen (${res.status}).`);
-            const docJson = await res.json();
-            const text = _extractDocPlainText(docJson) || '(Dokumen kosong)';
-            const bodyEl = document.getElementById('docs-preview-body');
-            if (bodyEl) bodyEl.textContent = text;
-        } catch (err) {
-            const bodyEl = document.getElementById('docs-preview-body');
-            if (bodyEl) {
-                bodyEl.innerHTML = `<div class="py-10 text-center text-rose-600 font-bold">${_escapeHtmlSafe(err?.message || err)}</div>`;
-            }
-        }
-    },
-
-    deleteDoc(docId, docTitle) {
-        window.tampilkanKonfirmasiGlobal({
-            title: 'Hapus Google Docs?',
-            message: `Dokumen "${docTitle}" akan dipindahkan ke Sampah (Trash) Google Drive Anda.`,
-            subtext: 'Anda masih bisa memulihkannya dari Sampah Google Drive selama 30 hari.',
-            icon: 'fa-trash-can',
-            confirmText: 'Ya, Hapus',
-            cancelText: 'Batal',
-            isDanger: true,
-            onConfirm: async () => {
-                try {
-                    const res = await this._apiFetch(
-                        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(docId)}`,
-                        {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ trashed: true })
-                        },
-                        { interactive: true }
-                    );
-                    if (!res.ok) throw new Error(`Gagal menghapus dokumen (${res.status}).`);
-                    _docsListCache = _docsListCache.filter(x => x.id !== docId);
-                    if (typeof window.renderGoogleDocsSection === 'function') window.renderGoogleDocsSection();
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(`"${docTitle}" dipindahkan ke Sampah Drive.`, 'success');
-                    }
-                } catch (err) {
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(err?.message || 'Gagal menghapus dokumen.', 'error');
-                    }
-                }
-            }
-        });
-    }
-};
-
-window.renderGoogleDocsSection = () => {
-    const cardEl = document.getElementById('db-docs-status-card');
-    if (!cardEl) return;
-    const isConnected = Boolean(window.googleDriveAuth?.isConnected?.());
-    const user = window.googleDriveAuth?.getUser?.();
-
-    if (!isConnected) {
-        cardEl.innerHTML = `
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0">
-                    <span class="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center text-lg shrink-0">
-                        <i class="fa-solid fa-file-lines"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h3 class="text-xs font-black text-slate-900 uppercase tracking-wider">Google Docs Memo Laporan</h3>
-                        <p class="text-[10px] font-medium text-slate-500 mt-0.5 leading-snug">Hubungkan akun Google untuk membuat memo ringkasan keuangan (termasuk Waste &amp; Suguhan), membaca isi dokumen, dan menambahkan catatan ke Google Docs.</p>
-                    </div>
-                </div>
-                <button type="button" onclick="window.googleDriveAuth.connect().then(() => window.mainstayDocs?.listDocs({ force: true })).catch(e => window.tampilkanNotifikasi?.(e.message, 'error'))" class="shrink-0 inline-flex items-center justify-center gap-2.5 bg-white hover:bg-slate-50 active:scale-95 text-slate-800 border border-slate-300 rounded-xl px-4 py-2 text-xs font-bold shadow-xs transition cursor-pointer">
-                    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                    </svg>
-                    <span>Sign in with Google</span>
-                </button>
-            </div>
-        `;
-        return;
-    }
-
-    const escJsArg = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-    const listHtml = _docsLoadingState
-        ? `<div class="py-4 text-center text-[11px] font-bold text-slate-400"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Memuat daftar Google Docs...</div>`
-        : (_docsListCache.length === 0
-            ? `<p class="text-[10px] text-slate-400 text-center py-3 italic">Belum ada dokumen Google Docs. Klik <strong>Buat Memo Docs</strong> untuk menyimpan ringkasan laporan.</p>`
-            : _docsListCache.map(f => {
-                const mod = f.modifiedTime ? new Date(f.modifiedTime).toLocaleString('id-ID') : '-';
-                const did = escJsArg(f.id);
-                const dname = escJsArg(f.name || 'Dokumen');
-                const safeLink = f.webViewLink ? _escapeHtmlSafe(f.webViewLink) : `https://docs.google.com/document/d/${encodeURIComponent(f.id)}/edit`;
-                return `
-                    <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
-                        <div class="min-w-0 flex-1">
-                            <p class="text-[11px] font-black text-slate-800 truncate">${_escapeHtmlSafe(f.name || 'Dokumen')}</p>
-                            <p class="text-[10px] font-bold text-slate-500">Diubah: ${_escapeHtmlSafe(mod)}</p>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
-                            <button type="button" onclick="window.mainstayDocs.openPreviewModal('${did}', '${dname}')" class="px-2 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[10px] font-black cursor-pointer" title="Lihat isi dokumen"><i class="fa-solid fa-eye mr-1"></i>Lihat</button>
-                            <button type="button" onclick="window.mainstayDocs.appendReportToDoc('${did}', '${dname}')" class="px-2 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-black cursor-pointer" title="Tambahkan ringkasan terbaru"><i class="fa-solid fa-plus mr-1"></i>Tambah</button>
-                            <a href="${safeLink}" target="_blank" rel="noopener noreferrer" class="px-2 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-lg text-[10px] font-black" title="Buka di Google Docs"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
-                            <button type="button" onclick="window.mainstayDocs.deleteDoc('${did}', '${dname}')" class="px-2 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg text-[10px] font-black cursor-pointer" title="Pindahkan ke Sampah"><i class="fa-solid fa-trash-can"></i></button>
-                        </div>
-                    </div>
-                `;
-            }).join(''));
-
-    cardEl.innerHTML = `
-        <div class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center text-base shrink-0">
-                        <i class="fa-solid fa-file-lines"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h4 class="text-xs font-black text-slate-900 truncate">Google Docs Memo Laporan</h4>
-                        <p class="text-[10px] font-bold text-slate-500 truncate">${_escapeHtmlSafe(user?.email || 'Terhubung')} • Memo Eksekutif &amp; Catatan</p>
-                    </div>
-                </div>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                    <button type="button" ${_docsActionBusy ? 'disabled' : ''} onclick="window.mainstayDocs.exportCurrentLaporanToDoc()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 active:scale-95 text-white rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
-                        <i class="fa-solid ${_docsActionBusy ? 'fa-circle-notch fa-spin' : 'fa-plus'}"></i> Buat Memo Docs
-                    </button>
-                    <button type="button" onclick="window.mainstayDocs.listDocs({ interactive: true, force: true })" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[10px] font-black transition cursor-pointer" title="Segarkan daftar Google Docs">
-                        <i class="fa-solid fa-rotate"></i>
-                    </button>
-                </div>
-            </div>
-            ${_docsLastError ? `<p class="text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">${_escapeHtmlSafe(_docsLastError)}</p>` : ''}
-            <div class="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
-                ${listHtml}
-            </div>
-        </div>
-    `;
-};
-
-// =========================================================================
-// INTEGRASI GOOGLE CHAT API v1 (RUANG TIM WORKSPACE & KIRIM LAPORAN)
-// =========================================================================
-let _chatSpacesCache = [];
-let _chatLoadingState = false;
-let _chatLastError = '';
-let _chatNeedsConsoleSetup = false;
-
-window.mainstayChat = {
-    getConsoleConfigUrl() {
-        const pid = oauthFirebaseConfig?.projectId || 'atthoriqi-154406';
-        return `https://console.cloud.google.com/apis/api/chat.googleapis.com/hangouts-chat?project=${encodeURIComponent(pid)}`;
-    },
-
-    async _apiFetch(url, options = {}, { interactive = false } = {}) {
-        const token = await window.googleDriveAuth.ensureValidToken({ interactive });
-        if (!token) {
-            throw new Error('Akun Google belum terhubung. Klik "Sign in with Google" terlebih dahulu.');
-        }
-        const headers = {
-            ...(options.headers || {}),
-            Authorization: `Bearer ${token}`
-        };
-        const res = await fetch(url, { ...options, headers });
-        if (res.status === 401) {
-            window.googleDriveAuth.clearToken();
-            _chatLastError = 'Sesi Google telah berakhir (401). Silakan masuk kembali dengan Google.';
-            if (typeof window.renderGoogleChatSection === 'function') window.renderGoogleChatSection();
-            throw new Error(_chatLastError);
-        }
-        return res;
-    },
-
-    async listSpaces({ interactive = false, force = false } = {}) {
-        if (!window.googleDriveAuth?.isConnected?.() && !interactive) {
-            _chatSpacesCache = [];
-            if (typeof window.renderGoogleChatSection === 'function') window.renderGoogleChatSection();
-            return [];
-        }
-        if (_chatLoadingState && !force) return _chatSpacesCache;
-        _chatLoadingState = true;
-        _chatLastError = '';
-        _chatNeedsConsoleSetup = false;
-        if (typeof window.renderGoogleChatSection === 'function') window.renderGoogleChatSection();
-        try {
-            const res = await this._apiFetch('https://chat.googleapis.com/v1/spaces?pageSize=20', { method: 'GET' }, { interactive });
-            if (!res.ok) {
-                const errBody = await res.json().catch(() => null);
-                const rawMsg = errBody?.error?.message || `HTTP ${res.status}`;
-                if (res.status === 404 || /chat app not found|configure the app/i.test(rawMsg)) {
-                    _chatNeedsConsoleSetup = true;
-                    _chatLastError = 'Google Chat app not found. To create a Chat app, you must turn on the Chat API and configure the app in the Google Cloud console.';
-                } else if (res.status === 403) {
-                    _chatLastError = `Akses Google Chat ditolak (403). Fitur Google Chat API hanya mendukung akun Google Workspace Business/Enterprise (bukan @gmail.com biasa). Detail: ${rawMsg}`;
-                } else {
-                    _chatLastError = `Gagal memuat ruang Google Chat (${res.status}): ${rawMsg}`;
-                }
-                return [];
-            }
-            const data = await res.json();
-            _chatSpacesCache = Array.isArray(data?.spaces) ? data.spaces : [];
-            return _chatSpacesCache;
-        } catch (err) {
-            _chatLastError = err?.message || 'Gagal memuat ruang Google Chat.';
-            return [];
-        } finally {
-            _chatLoadingState = false;
-            if (typeof window.renderGoogleChatSection === 'function') window.renderGoogleChatSection();
-        }
-    },
-
-    async openSpaceMessagesModal(spaceName, displayName) {
-        const old = document.getElementById('modal-chat-preview');
-        if (old) old.remove();
-        const modal = document.createElement('div');
-        modal.id = 'modal-chat-preview';
-        modal.className = 'fixed inset-0 z-[99999] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 fade-in';
-        modal.innerHTML = `
-            <div class="bg-white w-full max-w-2xl max-h-[85vh] rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
-                <div class="px-5 py-3.5 bg-teal-800 text-white flex items-center justify-between gap-3 shrink-0">
-                    <div class="min-w-0">
-                        <h3 class="text-sm font-black truncate flex items-center gap-2"><i class="fa-solid fa-comments text-teal-200"></i> ${_escapeHtmlSafe(displayName || 'Ruang Google Chat')}</h3>
-                        <p class="text-[10px] text-teal-100 font-bold">Pesan terbaru langsung dari Google Chat API</p>
-                    </div>
-                    <button type="button" onclick="document.getElementById('modal-chat-preview')?.remove()" class="w-8 h-8 rounded-full bg-teal-900 hover:bg-teal-950 text-white text-xs font-black flex items-center justify-center cursor-pointer shrink-0">✕</button>
-                </div>
-                <div id="chat-preview-body" class="flex-1 overflow-auto p-4 space-y-2.5 text-xs text-slate-700">
-                    <div class="py-10 text-center text-slate-400 font-bold"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Memuat pesan...</div>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(modal);
-        try {
-            const res = await this._apiFetch(
-                `https://chat.googleapis.com/v1/${spaceName}/messages?pageSize=20&orderBy=createTime%20desc`,
-                { method: 'GET' },
-                { interactive: true }
-            );
-            const bodyEl = document.getElementById('chat-preview-body');
-            if (!bodyEl) return;
-            if (!res.ok) {
-                const errBody = await res.json().catch(() => null);
-                throw new Error(errBody?.error?.message || `Gagal memuat pesan (${res.status}).`);
-            }
-            const data = await res.json();
-            const msgs = Array.isArray(data?.messages) ? data.messages : [];
-            if (msgs.length === 0) {
-                bodyEl.innerHTML = `<div class="py-10 text-center text-slate-400 italic font-bold">Belum ada pesan di ruang ini.</div>`;
-                return;
-            }
-            bodyEl.innerHTML = msgs.map(m => `
-                <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                    <div class="flex items-center justify-between gap-2 mb-1">
-                        <span class="text-[10px] font-black text-teal-800">${_escapeHtmlSafe(m?.sender?.displayName || 'Pengguna')}</span>
-                        <span class="text-[9px] font-bold text-slate-400">${_escapeHtmlSafe(m?.createTime ? new Date(m.createTime).toLocaleString('id-ID') : '')}</span>
-                    </div>
-                    <p class="text-[11px] font-medium text-slate-700 whitespace-pre-wrap">${_escapeHtmlSafe(m?.text || m?.formattedText || '(Pesan non-teks)')}</p>
-                </div>
-            `).join('');
-        } catch (err) {
-            const bodyEl = document.getElementById('chat-preview-body');
-            if (bodyEl) {
-                bodyEl.innerHTML = `<div class="py-10 text-center text-rose-600 font-bold">${_escapeHtmlSafe(err?.message || err)}</div>`;
-            }
-        }
-    },
-
-    sendReportToSpace(spaceName, displayName) {
-        const st = window._currentLaporanState;
-        if (!st) {
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi('Data laporan belum siap. Buka Keuangan & Laporan lalu klik Tarik & Sync terlebih dahulu.', 'warning');
-            }
-            return;
-        }
-        const fmt = (n) => (typeof formatUang === 'function' ? formatUang(Number(n || 0)) : `Rp ${Number(n || 0).toLocaleString('id-ID')}`);
-        const text = [
-            `*Ringkasan Laporan Mainstay POS (${st.scopeLabel || 'Pusat Utama'})*`,
-            `Periode: ${st.startDate || '-'} s/d ${st.endDate || '-'}`,
-            `• Omzet Kotor: ${fmt(st.grandTotalOmzet)} (${Number(st.totalTrx || 0)} Trx)`,
-            `• HPP: ${fmt(st.totalHpp)} | Laba Kotor: ${fmt(st.grossProfit)}`,
-            `• Beban Ops: ${fmt(st.totalExpenses ?? st.totalBebanOperasional)} | Waste: ${fmt(st.totalWasteLoss)}`,
-            `• Jamuan Bisnis (HPP): ${fmt(st.totalJamuanHpp)} | Prive Owner (HPP): ${fmt(st.totalPriveHpp)}`,
-            `• Laba Bersih: ${fmt(st.netProfit)}`,
-            `• Surplus Kas Riil: ${fmt(st.cashflowSurplus)}`
-        ].join('\n');
-
-        window.tampilkanKonfirmasiGlobal({
-            title: 'Kirim Laporan ke Google Chat?',
-            message: `Ringkasan keuangan periode terbaru akan dikirim ke ruang "${displayName}".`,
-            subtext: 'Semua anggota di ruang Chat tersebut akan dapat melihat pesan ini.',
-            icon: 'fa-paper-plane',
-            confirmText: 'Ya, Kirim',
-            cancelText: 'Batal',
-            isDanger: false,
-            onConfirm: async () => {
-                try {
-                    const res = await this._apiFetch(
-                        `https://chat.googleapis.com/v1/${spaceName}/messages`,
-                        {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ text })
-                        },
-                        { interactive: true }
-                    );
-                    if (!res.ok) {
-                        const errBody = await res.json().catch(() => null);
-                        throw new Error(errBody?.error?.message || `Gagal mengirim pesan (${res.status}).`);
-                    }
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(`Laporan berhasil dikirim ke "${displayName}"!`, 'success');
-                    }
-                } catch (err) {
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(err?.message || 'Gagal mengirim pesan Google Chat.', 'error', 4200);
-                    }
-                }
-            }
-        });
-    }
-};
-
-window.renderGoogleChatSection = () => {
-    const cardEl = document.getElementById('db-chat-status-card');
-    if (!cardEl) return;
-    const isConnected = Boolean(window.googleDriveAuth?.isConnected?.());
-    const user = window.googleDriveAuth?.getUser?.();
-    const consoleUrl = window.mainstayChat.getConsoleConfigUrl();
-
-    if (!isConnected) {
-        cardEl.innerHTML = `
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0">
-                    <span class="w-10 h-10 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center text-lg shrink-0">
-                        <i class="fa-solid fa-comments"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h3 class="text-xs font-black text-slate-900 uppercase tracking-wider">Google Chat Tim Workspace</h3>
-                        <p class="text-[10px] font-medium text-slate-500 mt-0.5 leading-snug">Hubungkan akun <strong>Google Workspace Business/Enterprise</strong> untuk membaca ruang chat dan mengirim ringkasan laporan ke tim (memerlukan konfigurasi satu kali di Cloud Console).</p>
-                    </div>
-                </div>
-                <button type="button" onclick="window.googleDriveAuth.connect().then(() => window.mainstayChat?.listSpaces({ force: true })).catch(e => window.tampilkanNotifikasi?.(e.message, 'error'))" class="shrink-0 inline-flex items-center justify-center gap-2.5 bg-white hover:bg-slate-50 active:scale-95 text-slate-800 border border-slate-300 rounded-xl px-4 py-2 text-xs font-bold shadow-xs transition cursor-pointer">
-                    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                    </svg>
-                    <span>Sign in with Google</span>
-                </button>
-            </div>
-        `;
-        return;
-    }
-
-    const escJsArg = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-    const errorHtml = _chatLastError
-        ? `<div class="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-2 space-y-1">
-            <p>${_escapeHtmlSafe(_chatLastError)}</p>
-            ${_chatNeedsConsoleSetup ? `<a href="${_escapeHtmlSafe(consoleUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 underline text-rose-900 font-black">Buka Halaman Konfigurasi Google Chat API <i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : ''}
-          </div>`
-        : '';
-
-    const listHtml = _chatLoadingState
-        ? `<div class="py-4 text-center text-[11px] font-bold text-slate-400"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Memuat ruang Google Chat...</div>`
-        : (_chatSpacesCache.length === 0
-            ? `<p class="text-[10px] text-slate-400 text-center py-2.5 italic">${_chatLastError ? 'Silakan selesaikan prasyarat di atas lalu klik segarkan.' : 'Tidak ada ruang Google Chat yang ditemukan pada akun ini.'}</p>`
-            : _chatSpacesCache.map(sp => {
-                const sname = escJsArg(sp.name || '');
-                const dname = sp.displayName || sp.type || sp.name || 'Ruang Chat';
-                const escDname = escJsArg(dname);
-                return `
-                    <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-2">
-                        <div class="min-w-0 flex-1">
-                            <p class="text-[11px] font-black text-slate-800 truncate">${_escapeHtmlSafe(dname)}</p>
-                            <p class="text-[10px] font-bold text-slate-500">${_escapeHtmlSafe(sp.spaceType || sp.type || 'SPACE')}</p>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                            <button type="button" onclick="window.mainstayChat.openSpaceMessagesModal('${sname}', '${escDname}')" class="px-2 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[10px] font-black cursor-pointer" title="Baca pesan"><i class="fa-solid fa-eye mr-1"></i>Baca</button>
-                            <button type="button" onclick="window.mainstayChat.sendReportToSpace('${sname}', '${escDname}')" class="px-2 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-[10px] font-black cursor-pointer" title="Kirim ringkasan laporan"><i class="fa-solid fa-paper-plane mr-1"></i>Kirim</button>
-                        </div>
-                    </div>
-                `;
-            }).join(''));
-
-    cardEl.innerHTML = `
-        <div class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-9 h-9 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center text-base shrink-0">
-                        <i class="fa-solid fa-comments"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h4 class="text-xs font-black text-slate-900 truncate">Google Chat Tim Workspace</h4>
-                        <p class="text-[10px] font-bold text-slate-500 truncate">${_escapeHtmlSafe(user?.email || 'Terhubung')} • Khusus Workspace Business/Enterprise</p>
-                    </div>
-                </div>
-                <div class="flex items-center gap-1.5">
-                    <a href="${_escapeHtmlSafe(consoleUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl text-[10px] font-black" title="Pengaturan Chat App di Cloud Console">
-                        <i class="fa-solid fa-gear mr-1"></i>Console
-                    </a>
-                    <button type="button" onclick="window.mainstayChat.listSpaces({ interactive: true, force: true })" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[10px] font-black cursor-pointer" title="Segarkan ruang Google Chat">
-                        <i class="fa-solid fa-rotate"></i>
-                    </button>
-                </div>
-            </div>
-            ${errorHtml}
-            <div class="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
-                ${listHtml}
-            </div>
-        </div>
-    `;
-};
-
-// =========================================================================
-// INTEGRASI GOOGLE CALENDAR API v3 (JADWAL KULAKAN, TUTUP BUKU & PENGINGAT)
-// =========================================================================
-let _calEventsCache = [];
-let _calLoadingState = false;
-let _calLastError = '';
-
-window.mainstayCalendar = {
-    async _apiFetch(url, options = {}, { interactive = false } = {}) {
-        const token = await window.googleDriveAuth.ensureValidToken({ interactive });
-        if (!token) {
-            throw new Error('Akun Google belum terhubung. Klik "Sign in with Google" terlebih dahulu.');
-        }
-        const headers = {
-            ...(options.headers || {}),
-            Authorization: `Bearer ${token}`
-        };
-        const res = await fetch(url, { ...options, headers });
-        if (res.status === 401) {
-            window.googleDriveAuth.clearToken();
-            _calLastError = 'Sesi Google telah berakhir (401). Silakan masuk kembali dengan Google.';
-            if (typeof window.renderGoogleCalendarSection === 'function') window.renderGoogleCalendarSection();
-            throw new Error(_calLastError);
-        }
-        return res;
-    },
-
-    async listEvents({ interactive = false, force = false } = {}) {
-        if (!window.googleDriveAuth?.isConnected?.() && !interactive) {
-            _calEventsCache = [];
-            if (typeof window.renderGoogleCalendarSection === 'function') window.renderGoogleCalendarSection();
-            return [];
-        }
-        if (_calLoadingState && !force) return _calEventsCache;
-        _calLoadingState = true;
-        _calLastError = '';
-        if (typeof window.renderGoogleCalendarSection === 'function') window.renderGoogleCalendarSection();
-        try {
-            const params = new URLSearchParams({
-                timeMin: new Date().toISOString(),
-                singleEvents: 'true',
-                orderBy: 'startTime',
-                maxResults: '12'
-            });
-            const res = await this._apiFetch(
-                `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
-                { method: 'GET' },
-                { interactive }
-            );
-            if (!res.ok) {
-                const txt = await res.text().catch(() => '');
-                throw new Error(`Gagal memuat agenda Google Calendar (${res.status}): ${txt.slice(0, 120)}`);
-            }
-            const data = await res.json();
-            _calEventsCache = Array.isArray(data?.items) ? data.items : [];
-            return _calEventsCache;
-        } catch (err) {
-            _calLastError = err?.message || 'Gagal memuat Google Calendar.';
-            return [];
-        } finally {
-            _calLoadingState = false;
-            if (typeof window.renderGoogleCalendarSection === 'function') window.renderGoogleCalendarSection();
-        }
-    },
-
-    openCreateEventModal() {
-        const now = new Date();
-        const pad = (n) => String(n).padStart(2, '0');
-        const defaultDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-        const defaultStartHour = pad(Math.min(22, now.getHours() + 1));
-        const defaultEndHour = pad(Math.min(23, now.getHours() + 2));
-
-        const old = document.getElementById('modal-cal-create');
-        if (old) old.remove();
-        const modal = document.createElement('div');
-        modal.id = 'modal-cal-create';
-        modal.className = 'fixed inset-0 z-[99999] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 fade-in';
-        modal.innerHTML = `
-            <div class="bg-white w-full max-w-md rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
-                <div class="px-5 py-3.5 bg-cyan-700 text-white flex items-center justify-between">
-                    <h3 class="text-sm font-black flex items-center gap-2"><i class="fa-solid fa-calendar-plus"></i> Tambah Jadwal POS</h3>
-                    <button type="button" onclick="document.getElementById('modal-cal-create')?.remove()" class="w-8 h-8 rounded-full bg-cyan-800 hover:bg-cyan-900 text-white text-xs font-black cursor-pointer">✕</button>
-                </div>
-                <div class="p-4 space-y-3 text-xs">
-                    <div>
-                        <label class="block text-[10px] font-black text-slate-600 uppercase mb-1">Judul Agenda</label>
-                        <input id="cal-ev-title" type="text" value="Jadwal Kulakan & Stok Mainstay POS" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold outline-none focus:border-cyan-500">
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-black text-slate-600 uppercase mb-1">Tanggal</label>
-                        <input id="cal-ev-date" type="date" value="${defaultDate}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold outline-none focus:border-cyan-500">
-                    </div>
-                    <div class="grid grid-cols-2 gap-2.5">
-                        <div>
-                            <label class="block text-[10px] font-black text-slate-600 uppercase mb-1">Jam Mulai</label>
-                            <input id="cal-ev-start" type="time" value="${defaultStartHour}:00" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold outline-none focus:border-cyan-500">
-                        </div>
-                        <div>
-                            <label class="block text-[10px] font-black text-slate-600 uppercase mb-1">Jam Selesai</label>
-                            <input id="cal-ev-end" type="time" value="${defaultEndHour}:00" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold outline-none focus:border-cyan-500">
-                        </div>
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-black text-slate-600 uppercase mb-1">Catatan (Opsional)</label>
-                        <textarea id="cal-ev-desc" rows="3" placeholder="Daftar bahan baku, jadwal tutup buku, atau catatan shift..." class="w-full px-3 py-2 border border-slate-300 rounded-xl font-medium outline-none focus:border-cyan-500"></textarea>
-                    </div>
-                    <div class="flex items-center justify-end gap-2 pt-1">
-                        <button type="button" onclick="document.getElementById('modal-cal-create')?.remove()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-black cursor-pointer">Batal</button>
-                        <button type="button" id="cal-ev-submit" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl font-black cursor-pointer flex items-center gap-1.5">
-                            <i class="fa-solid fa-check"></i> Lanjut Konfirmasi
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(modal);
-        const btn = document.getElementById('cal-ev-submit');
-        if (btn) {
-            btn.onclick = () => {
-                const summary = document.getElementById('cal-ev-title')?.value?.trim() || 'Jadwal POS';
-                const dateStr = document.getElementById('cal-ev-date')?.value || defaultDate;
-                const startTime = document.getElementById('cal-ev-start')?.value || '09:00';
-                const endTime = document.getElementById('cal-ev-end')?.value || '10:00';
-                const description = document.getElementById('cal-ev-desc')?.value?.trim() || '';
-                const startDt = new Date(`${dateStr}T${startTime}:00`);
-                const endDt = new Date(`${dateStr}T${endTime}:00`);
-                if (!Number.isFinite(startDt.getTime()) || !Number.isFinite(endDt.getTime()) || endDt <= startDt) {
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi('Jam selesai harus lebih akhir dari jam mulai.', 'warning');
-                    }
-                    return;
-                }
-                modal.remove();
-                this.createEventWithConfirmation({
-                    summary,
-                    description,
-                    startIso: startDt.toISOString(),
-                    endIso: endDt.toISOString(),
-                    displayWhen: `${dateStr} • ${startTime}–${endTime}`
-                });
-            };
-        }
-    },
-
-    createEventWithConfirmation({ summary, description, startIso, endIso, displayWhen }) {
-        window.tampilkanKonfirmasiGlobal({
-            title: 'Tambah Agenda ke Google Calendar?',
-            message: `Simpan jadwal "${summary}" (${displayWhen}) ke kalender utama Anda?`,
-            subtext: 'Pengingat ini akan muncul di Google Calendar pada semua perangkat Anda.',
-            icon: 'fa-calendar-plus',
-            confirmText: 'Ya, Simpan',
-            cancelText: 'Batal',
-            isDanger: false,
-            onConfirm: async () => {
-                try {
-                    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
-                    const res = await this._apiFetch(
-                        'https://www.googleapis.com/calendar/v3/calendars/primary/events',
-                        {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                summary,
-                                description,
-                                start: { dateTime: startIso, timeZone: tz },
-                                end: { dateTime: endIso, timeZone: tz }
-                            })
-                        },
-                        { interactive: true }
-                    );
-                    if (!res.ok) {
-                        const txt = await res.text().catch(() => '');
-                        throw new Error(`Gagal menyimpan jadwal (${res.status}): ${txt.slice(0, 120)}`);
-                    }
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(`Jadwal "${summary}" ditambahkan ke Google Calendar!`, 'success');
-                    }
-                    this.listEvents({ force: true }).catch(() => {});
-                } catch (err) {
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(err?.message || 'Gagal menambah jadwal.', 'error', 4000);
-                    }
-                }
-            }
-        });
-    },
-
-    deleteEvent(eventId, summary) {
-        window.tampilkanKonfirmasiGlobal({
-            title: 'Hapus Agenda Google Calendar?',
-            message: `Agenda "${summary}" akan dihapus dari kalender utama Anda.`,
-            subtext: 'Tindakan ini tidak dapat dibatalkan.',
-            icon: 'fa-trash-can',
-            confirmText: 'Ya, Hapus',
-            cancelText: 'Batal',
-            isDanger: true,
-            onConfirm: async () => {
-                try {
-                    const res = await this._apiFetch(
-                        `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
-                        { method: 'DELETE' },
-                        { interactive: true }
-                    );
-                    if (!res.ok && res.status !== 204) {
-                        throw new Error(`Gagal menghapus agenda (${res.status}).`);
-                    }
-                    _calEventsCache = _calEventsCache.filter(ev => ev.id !== eventId);
-                    if (typeof window.renderGoogleCalendarSection === 'function') window.renderGoogleCalendarSection();
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(`Agenda "${summary}" dihapus dari Google Calendar.`, 'success');
-                    }
-                } catch (err) {
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(err?.message || 'Gagal menghapus agenda.', 'error');
-                    }
-                }
-            }
-        });
-    }
-};
-
-window.renderGoogleCalendarSection = () => {
-    const cardEl = document.getElementById('db-calendar-status-card');
-    if (!cardEl) return;
-    const isConnected = Boolean(window.googleDriveAuth?.isConnected?.());
-    const user = window.googleDriveAuth?.getUser?.();
-
-    if (!isConnected) {
-        cardEl.innerHTML = `
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0">
-                    <span class="w-10 h-10 rounded-xl bg-cyan-100 text-cyan-700 flex items-center justify-center text-lg shrink-0">
-                        <i class="fa-solid fa-calendar-days"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h3 class="text-xs font-black text-slate-900 uppercase tracking-wider">Google Calendar &amp; Pengingat</h3>
-                        <p class="text-[10px] font-medium text-slate-500 mt-0.5 leading-snug">Hubungkan akun Google untuk melihat agenda mendatang dan menjadwalkan pengingat kulakan, tutup buku, atau shift langsung di Google Calendar.</p>
-                    </div>
-                </div>
-                <button type="button" onclick="window.googleDriveAuth.connect().then(() => window.mainstayCalendar?.listEvents({ force: true })).catch(e => window.tampilkanNotifikasi?.(e.message, 'error'))" class="shrink-0 inline-flex items-center justify-center gap-2.5 bg-white hover:bg-slate-50 active:scale-95 text-slate-800 border border-slate-300 rounded-xl px-4 py-2 text-xs font-bold shadow-xs transition cursor-pointer">
-                    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                    </svg>
-                    <span>Sign in with Google</span>
-                </button>
-            </div>
-        `;
-        return;
-    }
-
-    const escJsArg = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-    const formatWhen = (ev) => {
-        const dt = ev?.start?.dateTime;
-        const d = ev?.start?.date;
-        if (dt) return new Date(dt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-        if (d) return d;
-        return '-';
-    };
-    const listHtml = _calLoadingState
-        ? `<div class="py-4 text-center text-[11px] font-bold text-slate-400"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Memuat agenda Google Calendar...</div>`
-        : (_calEventsCache.length === 0
-            ? `<p class="text-[10px] text-slate-400 text-center py-2.5 italic">Belum ada agenda mendatang. Klik <strong>+ Jadwal</strong> untuk membuat pengingat baru.</p>`
-            : _calEventsCache.map(ev => {
-                const eid = escJsArg(ev.id || '');
-                const esum = ev.summary || '(Tanpa Judul)';
-                const escSum = escJsArg(esum);
-                const safeLink = ev.htmlLink ? _escapeHtmlSafe(ev.htmlLink) : 'https://calendar.google.com';
-                return `
-                    <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-2">
-                        <div class="min-w-0 flex-1">
-                            <p class="text-[11px] font-black text-slate-800 truncate">${_escapeHtmlSafe(esum)}</p>
-                            <p class="text-[10px] font-bold text-slate-500">${_escapeHtmlSafe(formatWhen(ev))}</p>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                            <a href="${safeLink}" target="_blank" rel="noopener noreferrer" class="px-2 py-1.5 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded-lg text-[10px] font-black" title="Buka di Google Calendar"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
-                            <button type="button" onclick="window.mainstayCalendar.deleteEvent('${eid}', '${escSum}')" class="px-2 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg text-[10px] font-black cursor-pointer" title="Hapus agenda"><i class="fa-solid fa-trash-can"></i></button>
-                        </div>
-                    </div>
-                `;
-            }).join(''));
-
-    cardEl.innerHTML = `
-        <div class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-9 h-9 rounded-xl bg-cyan-100 text-cyan-700 flex items-center justify-center text-base shrink-0">
-                        <i class="fa-solid fa-calendar-days"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h4 class="text-xs font-black text-slate-900 truncate">Google Calendar &amp; Pengingat</h4>
-                        <p class="text-[10px] font-bold text-slate-500 truncate">${_escapeHtmlSafe(user?.email || 'Terhubung')} • Agenda Kulakan &amp; Tutup Buku</p>
-                    </div>
-                </div>
-                <div class="flex items-center gap-1.5">
-                    <button type="button" onclick="window.mainstayCalendar.openCreateEventModal()" class="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 active:scale-95 text-white rounded-xl text-[10px] font-black cursor-pointer flex items-center gap-1">
-                        <i class="fa-solid fa-plus"></i> Jadwal
-                    </button>
-                    <button type="button" onclick="window.mainstayCalendar.listEvents({ interactive: true, force: true })" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[10px] font-black cursor-pointer" title="Segarkan agenda Google Calendar">
-                        <i class="fa-solid fa-rotate"></i>
-                    </button>
-                </div>
-            </div>
-            ${_calLastError ? `<p class="text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">${_escapeHtmlSafe(_calLastError)}</p>` : ''}
-            <div class="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
-                ${listHtml}
-            </div>
-        </div>
-    `;
-};
-
-// =========================================================================
-// INTEGRASI GMAIL API v1 (KIRIM LAPORAN, BACA KOTAK MASUK & HAPUS KE SAMPAH)
-// =========================================================================
-let _gmailMessagesCache = [];
-let _gmailLoadingState = false;
-let _gmailLastError = '';
-let _gmailActionBusy = false;
-
-const _escapeHtmlSafe = (val) => String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-
-const _encodeUtf8ToBase64 = (str) => {
-    const bytes = new TextEncoder().encode(String(str || ''));
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) {
-        binary += String.fromCharCode(bytes[i]);
-    }
-    return btoa(binary);
-};
-
-const _bytesToBase64Chunked = (uint8) => {
-    let binary = '';
-    const chunk = 0x8000;
-    for (let i = 0; i < uint8.length; i += chunk) {
-        binary += String.fromCharCode(...uint8.subarray(i, i + chunk));
-    }
-    return btoa(binary);
-};
-
-const _toBase64Url = (b64) => String(b64 || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-const _decodeBase64UrlUtf8 = (input) => {
-    try {
-        const norm = String(input || '').replace(/-/g, '+').replace(/_/g, '/');
-        const padded = norm + '='.repeat((4 - (norm.length % 4)) % 4);
-        const binary = atob(padded);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-    } catch (_) {
-        return '';
-    }
-};
-
-const _extractPlainTextFromPayload = (payload) => {
-    if (!payload) return '';
-    if (payload.mimeType === 'text/plain' && payload.body?.data) {
-        return _decodeBase64UrlUtf8(payload.body.data);
-    }
-    if (Array.isArray(payload.parts)) {
-        for (const p of payload.parts) {
-            const found = _extractPlainTextFromPayload(p);
-            if (found) return found;
-        }
-        for (const p of payload.parts) {
-            if (p.mimeType === 'text/html' && p.body?.data) {
-                const htmlStr = _decodeBase64UrlUtf8(p.body.data);
-                const doc = new DOMParser().parseFromString(htmlStr, 'text/html');
-                return (doc.body?.textContent || '').trim();
-            }
-        }
-    }
-    if (payload.body?.data) {
-        const raw = _decodeBase64UrlUtf8(payload.body.data);
-        if (payload.mimeType === 'text/html') {
-            const doc = new DOMParser().parseFromString(raw, 'text/html');
-            return (doc.body?.textContent || '').trim();
-        }
-        return raw;
-    }
-    return '';
-};
-
-const _sanitizeEmailHeader = (str) => String(str || '').replace(/[\r\n]+/g, ' ').trim();
-
-window.mainstayGmail = {
-    async _apiFetch(url, options = {}, { interactive = false } = {}) {
-        const token = await window.googleDriveAuth.ensureValidToken({ interactive });
-        if (!token) {
-            throw new Error('Akun Google belum terhubung. Klik "Sign in with Google" terlebih dahulu.');
-        }
-        const headers = {
-            ...(options.headers || {}),
-            Authorization: `Bearer ${token}`
-        };
-        const res = await fetch(url, { ...options, headers });
-        if (res.status === 401) {
-            window.googleDriveAuth.clearToken();
-            _gmailLastError = 'Sesi Google telah berakhir (401). Silakan masuk kembali dengan Google.';
-            if (typeof window.renderGmailSection === 'function') window.renderGmailSection();
-            throw new Error(_gmailLastError);
-        }
-        return res;
-    },
-
-    async listMessages({ interactive = false, force = false, maxResults = 10, q = '' } = {}) {
-        if (!window.googleDriveAuth?.isConnected?.() && !interactive) {
-            _gmailMessagesCache = [];
-            if (typeof window.renderGmailSection === 'function') window.renderGmailSection();
-            return [];
-        }
-        if (_gmailLoadingState && !force) return _gmailMessagesCache;
-        _gmailLoadingState = true;
-        _gmailLastError = '';
-        if (typeof window.renderGmailSection === 'function') window.renderGmailSection();
-        try {
-            const params = new URLSearchParams({ maxResults: String(Math.min(20, Math.max(1, maxResults))) });
-            if (q && q.trim()) params.set('q', q.trim());
-            const listRes = await this._apiFetch(
-                `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`,
-                { method: 'GET' },
-                { interactive }
-            );
-            if (!listRes.ok) {
-                const txt = await listRes.text().catch(() => '');
-                throw new Error(`Gagal memuat kotak masuk Gmail (${listRes.status}): ${txt.slice(0, 120)}`);
-            }
-            const listJson = await listRes.json();
-            const refs = Array.isArray(listJson?.messages) ? listJson.messages : [];
-            if (refs.length === 0) {
-                _gmailMessagesCache = [];
-                return [];
-            }
-            const details = await Promise.all(
-                refs.slice(0, 10).map(async (m) => {
-                    try {
-                        const r = await this._apiFetch(
-                            `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(m.id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`,
-                            { method: 'GET' },
-                            { interactive: false }
-                        );
-                        if (!r.ok) return null;
-                        const d = await r.json();
-                        const hdrs = Array.isArray(d?.payload?.headers) ? d.payload.headers : [];
-                        const getHdr = (name) => hdrs.find(h => String(h.name || '').toLowerCase() === name.toLowerCase())?.value || '';
-                        return {
-                            id: d.id,
-                            threadId: d.threadId || '',
-                            subject: getHdr('Subject') || '(Tanpa Subjek)',
-                            from: getHdr('From') || '-',
-                            date: getHdr('Date') || '',
-                            snippet: d.snippet || '',
-                            isUnread: Array.isArray(d.labelIds) && d.labelIds.includes('UNREAD')
-                        };
-                    } catch (_) {
-                        return null;
-                    }
-                })
-            );
-            _gmailMessagesCache = details.filter(Boolean);
-            return _gmailMessagesCache;
-        } catch (err) {
-            _gmailLastError = err?.message || 'Gagal memuat pesan Gmail.';
-            return [];
-        } finally {
-            _gmailLoadingState = false;
-            if (typeof window.renderGmailSection === 'function') window.renderGmailSection();
-        }
-    },
-
-    async openMessageModal(messageId) {
-        const old = document.getElementById('modal-gmail-preview');
-        if (old) old.remove();
-        const modal = document.createElement('div');
-        modal.id = 'modal-gmail-preview';
-        modal.className = 'fixed inset-0 z-[99999] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 fade-in';
-        modal.innerHTML = `
-            <div class="bg-white w-full max-w-2xl max-h-[85vh] rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
-                <div class="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
-                    <div class="min-w-0">
-                        <h3 id="gmail-preview-subject" class="text-sm font-black truncate">Memuat Email...</h3>
-                        <p id="gmail-preview-meta" class="text-[10px] text-slate-300 font-bold truncate">Mengambil pesan langsung dari Gmail API</p>
-                    </div>
-                    <button type="button" onclick="document.getElementById('modal-gmail-preview')?.remove()" class="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-black flex items-center justify-center cursor-pointer shrink-0">✕</button>
-                </div>
-                <div id="gmail-preview-body" class="flex-1 overflow-auto p-5 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed font-medium">
-                    <div class="py-10 text-center text-slate-400 font-bold"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Memuat isi pesan...</div>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(modal);
-        try {
-            const res = await this._apiFetch(
-                `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}?format=full`,
-                { method: 'GET' },
-                { interactive: true }
-            );
-            if (!res.ok) throw new Error(`Gagal membaca email (${res.status}).`);
-            const data = await res.json();
-            const hdrs = Array.isArray(data?.payload?.headers) ? data.payload.headers : [];
-            const getHdr = (name) => hdrs.find(h => String(h.name || '').toLowerCase() === name.toLowerCase())?.value || '';
-            const subEl = document.getElementById('gmail-preview-subject');
-            const metaEl = document.getElementById('gmail-preview-meta');
-            const bodyEl = document.getElementById('gmail-preview-body');
-            if (subEl) subEl.textContent = getHdr('Subject') || '(Tanpa Subjek)';
-            if (metaEl) metaEl.textContent = `${getHdr('From') || '-'} • ${getHdr('Date') || ''}`;
-            const plain = _extractPlainTextFromPayload(data?.payload) || data?.snippet || '(Isi pesan kosong)';
-            if (bodyEl) bodyEl.textContent = plain;
-        } catch (err) {
-            const bodyEl = document.getElementById('gmail-preview-body');
-            if (bodyEl) {
-                bodyEl.innerHTML = `<div class="py-10 text-center text-rose-600 font-bold">${_escapeHtmlSafe(err?.message || err)}</div>`;
-            }
-        }
-    },
-
-    async _sendRawMime({ to, subject, bodyText, attachmentBlob = null, attachmentName = '', attachmentMime = 'application/pdf' }) {
-        const cleanTo = _sanitizeEmailHeader(to);
-        const cleanSubject = _sanitizeEmailHeader(subject);
-        const encodedSubject = `=?UTF-8?B?${_encodeUtf8ToBase64(cleanSubject)}?=`;
-        let rawMime = '';
-        if (attachmentBlob && attachmentName) {
-            const boundary = `mainstay_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-            const arrBuf = await attachmentBlob.arrayBuffer();
-            const attB64 = _bytesToBase64Chunked(new Uint8Array(arrBuf)).replace(/.{76}/g, '$&\r\n');
-            const safeFilename = _sanitizeEmailHeader(attachmentName).replace(/"/g, '');
-            rawMime = [
-                `To: ${cleanTo}`,
-                `Subject: ${encodedSubject}`,
-                'MIME-Version: 1.0',
-                `Content-Type: multipart/mixed; boundary="${boundary}"`,
-                '',
-                `--${boundary}`,
-                'Content-Type: text/plain; charset="UTF-8"',
-                'Content-Transfer-Encoding: base64',
-                '',
-                _encodeUtf8ToBase64(bodyText).replace(/.{76}/g, '$&\r\n'),
-                '',
-                `--${boundary}`,
-                `Content-Type: ${attachmentMime}; name="${safeFilename}"`,
-                'Content-Transfer-Encoding: base64',
-                `Content-Disposition: attachment; filename="${safeFilename}"`,
-                '',
-                attB64,
-                '',
-                `--${boundary}--`
-            ].join('\r\n');
-        } else {
-            rawMime = [
-                `To: ${cleanTo}`,
-                `Subject: ${encodedSubject}`,
-                'MIME-Version: 1.0',
-                'Content-Type: text/plain; charset="UTF-8"',
-                'Content-Transfer-Encoding: base64',
-                '',
-                _encodeUtf8ToBase64(bodyText).replace(/.{76}/g, '$&\r\n')
-            ].join('\r\n');
-        }
-        const encodedRaw = _toBase64Url(_encodeUtf8ToBase64(rawMime));
-        const res = await this._apiFetch(
-            'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
-            {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ raw: encodedRaw })
-            },
-            { interactive: true }
-        );
-        if (!res.ok) {
-            const txt = await res.text().catch(() => '');
-            throw new Error(`Gagal mengirim email lewat Gmail (${res.status}): ${txt.slice(0, 140)}`);
-        }
-        return await res.json();
-    },
-
-    sendEmailWithConfirmation({ to, subject, bodyText, attachmentBlob = null, attachmentName = '', attachmentMime = 'application/pdf' }) {
-        const cleanTo = _sanitizeEmailHeader(to);
-        if (!cleanTo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanTo)) {
-            if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi('Alamat email tujuan tidak valid.', 'warning');
-            }
-            return;
-        }
-        const attDesc = attachmentName ? ` dengan lampiran "${attachmentName}"` : '';
-        window.tampilkanKonfirmasiGlobal({
-            title: 'Kirim Email via Gmail?',
-            message: `Kirim email "${subject}" ke ${cleanTo}${attDesc}?`,
-            subtext: 'Email akan dikirim langsung melalui akun Gmail yang sedang terhubung.',
-            icon: 'fa-paper-plane',
-            confirmText: 'Ya, Kirim',
-            cancelText: 'Batal',
-            isDanger: false,
-            onConfirm: async () => {
-                _gmailActionBusy = true;
-                if (typeof window.renderGmailSection === 'function') window.renderGmailSection();
-                try {
-                    await this._sendRawMime({ to: cleanTo, subject, bodyText, attachmentBlob, attachmentName, attachmentMime });
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(`Email berhasil dikirim ke ${cleanTo} lewat Gmail!`, 'success', 4000);
-                    }
-                    this.listMessages({ force: true }).catch(() => {});
-                } catch (err) {
-                    _gmailLastError = err?.message || 'Gagal mengirim email.';
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(_gmailLastError, 'error', 4200);
-                    }
-                } finally {
-                    _gmailActionBusy = false;
-                    if (typeof window.renderGmailSection === 'function') window.renderGmailSection();
-                }
-            }
-        });
-    },
-
-    openSendLaporanModal() {
-        const st = window._currentLaporanState;
-        const s = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
-        const defaultTo = (document.getElementById('fset-owner-email')?.value || s.owner_email || window.googleDriveAuth?.getUser?.()?.email || '').trim();
-        const storeTitle = s.store_title || 'Mainstay Drink';
-        const scopeLabel = st?.scopeLabel || 'Pusat Utama';
-        const startDate = st?.startDate || '-';
-        const endDate = st?.endDate || '-';
-        const fmt = (n) => (typeof formatUang === 'function' ? formatUang(Number(n || 0)) : `Rp ${Number(n || 0).toLocaleString('id-ID')}`);
-        const defaultSubject = st
-            ? `[${storeTitle}] Ringkasan Laporan (${scopeLabel}: ${startDate} s/d ${endDate})`
-            : `[${storeTitle}] Pesan Laporan POS`;
-        const defaultBody = st
-            ? [
-                `Halo Owner ${storeTitle},`,
-                '',
-                `Berikut ringkasan laporan keuangan (${scopeLabel}) periode ${startDate} s/d ${endDate}:`,
-                `- Omzet Kotor: ${fmt(st.grandTotalOmzet)} (${Number(st.totalTrx || 0)} Trx)`,
-                `- HPP Modal Menu: ${fmt(st.totalHpp)} | Laba Kotor: ${fmt(st.grossProfit)}`,
-                `- Beban Operasional: ${fmt(st.totalExpenses ?? st.totalBebanOperasional)}`,
-                `- Kulakan Stok: ${fmt(st.totalStockPurchaseCost)}`,
-                `- Estimasi Gaji Staff: ${fmt(st.totalSalaryBudget)}`,
-                `- Beban Waste: ${fmt(st.totalWasteLoss)}`,
-                `- Jamuan Bisnis (HPP): ${fmt(st.totalJamuanHpp)}`,
-                `- Laba Usaha Sebelum Prive: ${fmt(st.labaUsahaSebelumPrive)}`,
-                `- Prive Owner (HPP): ${fmt(st.totalPriveHpp)}`,
-                `- Laba Bersih (Net Profit): ${fmt(st.netProfit)}`,
-                `- Surplus Arus Kas Riil: ${fmt(st.cashflowSurplus)}`,
-                '',
-                'Dikirim langsung melalui Mainstay POS (Gmail API).'
-            ].join('\n')
-            : `Halo Owner ${storeTitle},\n\nTuliskan catatan laporan Anda di sini.\n\nDikirim dari Mainstay POS.`;
-
-        const old = document.getElementById('modal-gmail-compose');
-        if (old) old.remove();
-        const modal = document.createElement('div');
-        modal.id = 'modal-gmail-compose';
-        modal.className = 'fixed inset-0 z-[99999] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 fade-in';
-        modal.innerHTML = `
-            <div class="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
-                <div class="px-5 py-3.5 bg-indigo-700 text-white flex items-center justify-between">
-                    <h3 class="text-sm font-black flex items-center gap-2"><i class="fa-solid fa-envelope"></i> Kirim Ringkasan via Gmail</h3>
-                    <button type="button" onclick="document.getElementById('modal-gmail-compose')?.remove()" class="w-8 h-8 rounded-full bg-indigo-800 hover:bg-indigo-900 text-white text-xs font-black cursor-pointer">✕</button>
-                </div>
-                <div class="p-4 space-y-3 text-xs">
-                    <div>
-                        <label class="block text-[10px] font-black text-slate-600 uppercase mb-1">Kepada (Email Tujuan)</label>
-                        <input id="gmail-compose-to" type="email" value="${_escapeHtmlSafe(defaultTo)}" placeholder="owner@toko.com" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold outline-none focus:border-indigo-500">
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-black text-slate-600 uppercase mb-1">Subjek</label>
-                        <input id="gmail-compose-subject" type="text" value="${_escapeHtmlSafe(defaultSubject)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold outline-none focus:border-indigo-500">
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-black text-slate-600 uppercase mb-1">Isi Pesan</label>
-                        <textarea id="gmail-compose-body" rows="8" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-medium outline-none focus:border-indigo-500">${_escapeHtmlSafe(defaultBody)}</textarea>
-                    </div>
-                    <div class="flex items-center justify-end gap-2 pt-1">
-                        <button type="button" onclick="document.getElementById('modal-gmail-compose')?.remove()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-black cursor-pointer">Batal</button>
-                        <button type="button" id="gmail-compose-submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-black cursor-pointer flex items-center gap-1.5">
-                            <i class="fa-solid fa-paper-plane"></i> Lanjut Konfirmasi
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(modal);
-        const submitBtn = document.getElementById('gmail-compose-submit');
-        if (submitBtn) {
-            submitBtn.onclick = () => {
-                const to = document.getElementById('gmail-compose-to')?.value?.trim() || '';
-                const subject = document.getElementById('gmail-compose-subject')?.value?.trim() || '';
-                const bodyText = document.getElementById('gmail-compose-body')?.value || '';
-                modal.remove();
-                this.sendEmailWithConfirmation({ to, subject, bodyText });
-            };
-        }
-    },
-
-    trashMessage(messageId, subject) {
-        window.tampilkanKonfirmasiGlobal({
-            title: 'Pindahkan Email ke Sampah?',
-            message: `Email "${subject}" akan dipindahkan ke Sampah (Trash) Gmail Anda.`,
-            subtext: 'Anda masih bisa memulihkannya dari folder Trash Gmail.',
-            icon: 'fa-trash-can',
-            confirmText: 'Ya, Pindahkan',
-            cancelText: 'Batal',
-            isDanger: true,
-            onConfirm: async () => {
-                try {
-                    const res = await this._apiFetch(
-                        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}/trash`,
-                        { method: 'POST' },
-                        { interactive: true }
-                    );
-                    if (!res.ok) throw new Error(`Gagal memindahkan email (${res.status}).`);
-                    _gmailMessagesCache = _gmailMessagesCache.filter(m => m.id !== messageId);
-                    if (typeof window.renderGmailSection === 'function') window.renderGmailSection();
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi('Email dipindahkan ke Sampah Gmail.', 'success');
-                    }
-                } catch (err) {
-                    if (typeof window.tampilkanNotifikasi === 'function') {
-                        window.tampilkanNotifikasi(err?.message || 'Gagal memindahkan email.', 'error');
-                    }
-                }
-            }
-        });
-    }
-};
-
-window.renderGmailSection = () => {
-    const cardEl = document.getElementById('db-gmail-status-card');
-    if (!cardEl) return;
-    const isConnected = Boolean(window.googleDriveAuth?.isConnected?.());
-    const user = window.googleDriveAuth?.getUser?.();
-
-    if (!isConnected) {
-        cardEl.innerHTML = `
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0">
-                    <span class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-lg shrink-0">
-                        <i class="fa-solid fa-envelope"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h3 class="text-xs font-black text-slate-900 uppercase tracking-wider">Gmail Laporan &amp; Kotak Masuk</h3>
-                        <p class="text-[10px] font-medium text-slate-500 mt-0.5 leading-snug">Hubungkan akun Google untuk mengirim laporan PDF/ringkasan langsung via Gmail dan melihat pesan terbaru di kotak masuk.</p>
-                    </div>
-                </div>
-                <button type="button" onclick="window.googleDriveAuth.connect().then(() => window.mainstayGmail?.listMessages({ force: true })).catch(e => window.tampilkanNotifikasi?.(e.message, 'error'))" class="shrink-0 inline-flex items-center justify-center gap-2.5 bg-white hover:bg-slate-50 active:scale-95 text-slate-800 border border-slate-300 rounded-xl px-4 py-2 text-xs font-bold shadow-xs transition cursor-pointer">
-                    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                    </svg>
-                    <span>Sign in with Google</span>
-                </button>
-            </div>
-        `;
-        return;
-    }
-
-    const escJsArg = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-    const listHtml = _gmailLoadingState
-        ? `<div class="py-4 text-center text-[11px] font-bold text-slate-400"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Memuat kotak masuk Gmail...</div>`
-        : (_gmailMessagesCache.length === 0
-            ? `<p class="text-[10px] text-slate-400 text-center py-3 italic">Tidak ada pesan ditemukan atau belum dimuat. Klik ikon segarkan untuk memuat email terbaru.</p>`
-            : _gmailMessagesCache.map(m => {
-                const mid = escJsArg(m.id);
-                const msub = escJsArg(m.subject);
-                return `
-                    <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-2">
-                        <div class="min-w-0 flex-1">
-                            <p class="text-[11px] ${m.isUnread ? 'font-black text-slate-900' : 'font-bold text-slate-700'} truncate">${_escapeHtmlSafe(m.subject)}</p>
-                            <p class="text-[10px] text-slate-500 truncate">${_escapeHtmlSafe(m.from)}</p>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                            <button type="button" onclick="window.mainstayGmail.openMessageModal('${mid}')" class="px-2 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[10px] font-black cursor-pointer" title="Baca pesan">
-                                <i class="fa-solid fa-eye"></i>
-                            </button>
-                            <button type="button" onclick="window.mainstayGmail.trashMessage('${mid}', '${msub}')" class="px-2 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg text-[10px] font-black cursor-pointer" title="Pindahkan ke Sampah">
-                                <i class="fa-solid fa-trash-can"></i>
-                            </button>
-                        </div>
-                    </div>
-                `;
-            }).join(''));
-
-    cardEl.innerHTML = `
-        <div class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-base shrink-0">
-                        <i class="fa-solid fa-envelope"></i>
-                    </span>
-                    <div class="min-w-0">
-                        <h4 class="text-xs font-black text-slate-900 truncate">Gmail Laporan &amp; Kotak Masuk</h4>
-                        <p class="text-[10px] font-bold text-slate-500 truncate">${_escapeHtmlSafe(user?.email || 'Terhubung')} • Kirim Laporan Langsung</p>
-                    </div>
-                </div>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                    <button type="button" ${_gmailActionBusy ? 'disabled' : ''} onclick="window.mainstayGmail.openSendLaporanModal()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 active:scale-95 text-white rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
-                        <i class="fa-solid ${_gmailActionBusy ? 'fa-circle-notch fa-spin' : 'fa-paper-plane'}"></i> Kirim Ringkasan
-                    </button>
-                    <button type="button" onclick="window.mainstayGmail.listMessages({ interactive: true, force: true })" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[10px] font-black transition cursor-pointer" title="Segarkan kotak masuk Gmail">
-                        <i class="fa-solid fa-rotate"></i>
-                    </button>
-                </div>
-            </div>
-            ${_gmailLastError ? `<p class="text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">${_escapeHtmlSafe(_gmailLastError)}</p>` : ''}
-            <div class="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
-                ${listHtml}
-            </div>
-        </div>
-    `;
-};
+// Google Workspace Suite (Sheets, Picker, Docs, Chat, Calendar, Gmail) telah dipisah ke
+// ./src/core/googleWorkspaceSuite.js dan dimuat secara lazy via window.ensureGoogleWorkspaceSuite().
+const _escapeHtmlSafe = (val) => dialogService.escapeHtml(val);
 
 // =========================================================================
 // INTEGRASI CLOUD FIRESTORE (ARSIP SNAPSHOT LAPORAN & CATATAN AUDIT OWNER)
@@ -55221,7 +49438,7 @@ window.lihatLogAbsensi = () => {
     if (!container) return;
 
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe select-none">
+        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col panel-enter pb-safe select-none">
             <!-- Header Panel -->
             <div class="bg-slate-900 text-white p-4 flex items-center justify-between shrink-0 shadow-md">
                 <div class="flex items-center gap-3">
@@ -59521,7 +53738,14 @@ window.klaimVoucherPOSManual = async (presetCode) => {
     if (matched.targetAudience === 'member') {
         if (!isMemberCheck && !isRegisteredMember) {
             window.playScannerBeep('error');
-            const ok = confirm(`⭐ Voucher "${kode}" KHUSUS MEMBER RESMI!\n\nPelanggan belum terdaftar sebagai member. Apakah ingin mencentang 'Member' untuk pelanggan ini?`);
+            const ok = await dialogService.confirm({
+                title: 'Voucher Khusus Member',
+                message: `Voucher "${kode}" KHUSUS MEMBER RESMI!`,
+                subtext: "Pelanggan belum terdaftar sebagai member. Apakah ingin mencentang 'Member' untuk pelanggan ini?",
+                confirmText: 'Centang Member',
+                cancelText: 'Batal',
+                icon: 'fa-star'
+            });
             if (ok) {
                 const memberChk = document.getElementById('pos-member');
                 if (memberChk) memberChk.checked = true;
@@ -59543,7 +53767,14 @@ window.klaimVoucherPOSManual = async (presetCode) => {
 
         if (!isPhoneMatched) {
             window.playScannerBeep('error');
-            const pass = confirm(`👤 Voucher "${kode}" adalah Kupon Personal Perorangan.\n\nTarget No. WA: ${matched.waList || 'Personal'}\nNomor Kasir Saat Ini: ${rawPhone || '(Kosong)'}\n\nJika pelanggan memegang bukti fisik QR code voucher, kasir dapat mengesahkan klaim ini. Lanjutkan klaim voucher?`);
+            const pass = await dialogService.confirm({
+                title: 'Kupon Personal Perorangan',
+                message: `Voucher "${kode}" adalah Kupon Personal Perorangan.\nTarget No. WA: ${matched.waList || 'Personal'}\nNomor Kasir Saat Ini: ${rawPhone || '(Kosong)'}`,
+                subtext: 'Jika pelanggan memegang bukti fisik QR code voucher, kasir dapat mengesahkan klaim ini. Lanjutkan klaim voucher?',
+                confirmText: 'Sahkan Klaim',
+                cancelText: 'Batal',
+                icon: 'fa-user-lock'
+            });
             if (!pass) return;
         }
     }
@@ -62941,8 +57172,9 @@ window.bukaModalQrProduk = async (menuKey) => {
 
     let qrImageUrl = '';
     try {
-        if (window.QRCode && typeof window.QRCode.toDataURL === 'function') {
-            qrImageUrl = await window.QRCode.toDataURL(productUrl, {
+        const qrLib = await window.ensureQrCode();
+        if (qrLib && typeof qrLib.toDataURL === 'function') {
+            qrImageUrl = await qrLib.toDataURL(productUrl, {
                 width: 600,
                 margin: 2,
                 errorCorrectionLevel: 'H',
