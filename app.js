@@ -5812,26 +5812,146 @@ window.validasiOtentikasiPin = async (pinInput) => {
         return;
     }
 
-    const masterPin = String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : "888888");
-    
-    // 1. Cek Master Owner (Hardcoded 888888 atau Database Master Owner) -> Bebas akses 24/7
-    let isOwnerMatched = (String(pinInput) === masterPin || String(pinInput) === "888888");
-    let ownerMatchedName = "Owner";
-    if (!isOwnerMatched && !window._masterOwnerLoaded) {
-        try {
-            const moSnap = await get(ref(db, 'master_owner'));
-            globalMasterOwner = moSnap.exists() ? (moSnap.val() || {}) : {};
-            window.globalMasterOwner = globalMasterOwner;
-            window._masterOwnerLoaded = true;
-        } catch (e) {}
+    // Helper cepat cek PIN Owner & fallback fetch paralel bertimeout agar autentikasi instan
+    if (typeof window._pinFetchWithTimeout !== 'function') {
+        window._pinFetchWithTimeout = (promise, ms = 1500) => {
+            let timer;
+            return Promise.race([
+                promise,
+                new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), ms); })
+            ]).finally(() => clearTimeout(timer));
+        };
     }
+    if (typeof window.verifyOwnerPinFast !== 'function') {
+        window.verifyOwnerPinFast = async (rawPin) => {
+            const cleanPin = String(rawPin || '').trim();
+            if (!cleanPin) return { valid: false, ownerName: '' };
+            const mPin = String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : '888888');
+            if (cleanPin === mPin || cleanPin === '888888') {
+                return { valid: true, ownerName: 'Owner' };
+            }
+            const checkOwnerMap = (mapObj) => {
+                if (!mapObj || typeof mapObj !== 'object') return null;
+                for (const k in mapObj) {
+                    if (String(mapObj[k]?.pin || '').trim() === cleanPin) {
+                        return String(mapObj[k]?.name || 'Owner').replace(/\s*\(\s*master\s*\)/i, '').trim() || 'Owner';
+                    }
+                }
+                return null;
+            };
+            const cachedOwnerName = checkOwnerMap(typeof globalMasterOwner !== 'undefined' ? globalMasterOwner : window.globalMasterOwner);
+            if (cachedOwnerName) return { valid: true, ownerName: cachedOwnerName };
+            const cachedSettings = window.storeSettings || (typeof window.safeJsonParse === 'function' ? window.safeJsonParse(localStorage.getItem('mainstay_store_settings'), {}) : {});
+            if (cachedSettings && cachedSettings.emergency_pin && String(cachedSettings.emergency_pin).trim() === cleanPin) {
+                return { valid: true, ownerName: 'Owner' };
+            }
+            // Fallback ke database hanya jika belum cocok di memori & diberi batas 1.5 detik
+            try {
+                const tasks = [];
+                if (!window._masterOwnerLoaded) {
+                    tasks.push(window._pinFetchWithTimeout(get(ref(db, 'master_owner')), 1500).then(snap => {
+                        if (snap && snap.exists()) {
+                            globalMasterOwner = snap.val() || {};
+                            window.globalMasterOwner = globalMasterOwner;
+                        }
+                        window._masterOwnerLoaded = true;
+                    }));
+                }
+                tasks.push(window._pinFetchWithTimeout(get(ref(db, 'store_settings')), 1500).then(snap => {
+                    if (snap && snap.exists()) {
+                        const s = snap.val() || {};
+                        window.storeSettings = { ...(window.storeSettings || {}), ...s };
+                    }
+                }));
+                await Promise.allSettled(tasks);
+                const freshOwnerName = checkOwnerMap(typeof globalMasterOwner !== 'undefined' ? globalMasterOwner : window.globalMasterOwner);
+                if (freshOwnerName) return { valid: true, ownerName: freshOwnerName };
+                if (window.storeSettings && window.storeSettings.emergency_pin && String(window.storeSettings.emergency_pin).trim() === cleanPin) {
+                    return { valid: true, ownerName: 'Owner' };
+                }
+            } catch (e) {}
+            return { valid: false, ownerName: '' };
+        };
+    }
+
+    const matchStaffFromMap = (mapObj, targetPin) => {
+        if (!mapObj || typeof mapObj !== 'object') return null;
+        for (const key in mapObj) {
+            const staffObj = mapObj[key];
+            if (!staffObj) continue;
+            const sPin = String(staffObj.pin || staffObj.password || staffObj.pass || '').trim();
+            if (sPin && sPin === String(targetPin).trim()) {
+                return { staffObj, key };
+            }
+        }
+        return null;
+    };
+
+    const masterPin = String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : "888888");
+    const cleanInputPin = String(pinInput || '').trim();
+
+    // 1. Cek Master Owner & Emergency PIN di memori dulu (0ms instan)
+    let isOwnerMatched = (cleanInputPin === masterPin || cleanInputPin === "888888");
+    let ownerMatchedName = "Owner";
     if (!isOwnerMatched && typeof globalMasterOwner !== 'undefined' && globalMasterOwner) {
         for (const k in globalMasterOwner) {
-            if (String(globalMasterOwner[k]?.pin) === String(pinInput)) {
+            if (String(globalMasterOwner[k]?.pin || '').trim() === cleanInputPin) {
                 isOwnerMatched = true;
                 ownerMatchedName = String(globalMasterOwner[k]?.name || "Owner").replace(/\s*\(\s*master\s*\)/i, '').trim() || "Owner";
                 break;
             }
+        }
+    }
+    if (!isOwnerMatched) {
+        const localSettings = window.storeSettings || (typeof window.safeJsonParse === 'function' ? window.safeJsonParse(localStorage.getItem('mainstay_store_settings'), {}) : {});
+        if (localSettings && localSettings.emergency_pin && String(localSettings.emergency_pin).trim() === cleanInputPin) {
+            isOwnerMatched = true;
+            ownerMatchedName = "Owner";
+        }
+    }
+
+    // 2. Cek Database Staff di memori dulu (0ms instan, tanpa tunggu Firebase!)
+    let effectiveStaffMap = typeof window.getEffectiveBranchStaffMap === 'function' ? window.getEffectiveBranchStaffMap() : (globalStaff || {});
+    let staffHit = !isOwnerMatched ? matchStaffFromMap(effectiveStaffMap, cleanInputPin) : null;
+
+    // 3. Jika belum cocok di memori, ambil node yang belum dimuat secara PARALEL (timeout 1.5s)
+    if (!isOwnerMatched && !staffHit) {
+        const pendingFetches = [];
+        if (!window._masterOwnerLoaded) {
+            pendingFetches.push(window._pinFetchWithTimeout(get(ref(db, 'master_owner')), 1500).then(moSnap => {
+                globalMasterOwner = moSnap && moSnap.exists() ? (moSnap.val() || {}) : {};
+                window.globalMasterOwner = globalMasterOwner;
+                window._masterOwnerLoaded = true;
+            }));
+        }
+        if (!window._staffLoaded || Object.keys(effectiveStaffMap).length === 0) {
+            if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.getBranchStaff === 'function' && Object.keys(effectiveStaffMap).length === 0) {
+                pendingFetches.push(window._pinFetchWithTimeout(window.mainstayIndexedDB.getBranchStaff(window.ACTIVE_BRANCH_ID || 'pusat'), 1000).catch(() => {}));
+            }
+            pendingFetches.push(window._pinFetchWithTimeout(get(ref(db, 'staff')), 1500).then(staffSnap => {
+                globalStaff = staffSnap && staffSnap.exists() ? (staffSnap.val() || {}) : {};
+                window.globalStaff = globalStaff;
+                window._staffLoaded = true;
+                if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.syncBranchStaff === 'function') {
+                    window.mainstayIndexedDB.syncBranchStaff(window.ACTIVE_BRANCH_ID || 'pusat', globalStaff).catch(() => {});
+                }
+            }));
+        }
+        if (pendingFetches.length > 0) {
+            await Promise.allSettled(pendingFetches);
+        }
+        if (typeof globalMasterOwner !== 'undefined' && globalMasterOwner) {
+            for (const k in globalMasterOwner) {
+                if (String(globalMasterOwner[k]?.pin || '').trim() === cleanInputPin) {
+                    isOwnerMatched = true;
+                    ownerMatchedName = String(globalMasterOwner[k]?.name || "Owner").replace(/\s*\(\s*master\s*\)/i, '').trim() || "Owner";
+                    break;
+                }
+            }
+        }
+        effectiveStaffMap = typeof window.getEffectiveBranchStaffMap === 'function' ? window.getEffectiveBranchStaffMap() : (globalStaff || {});
+        if (!isOwnerMatched) {
+            staffHit = matchStaffFromMap(effectiveStaffMap, cleanInputPin);
         }
     }
 
@@ -5851,26 +5971,9 @@ window.validasiOtentikasiPin = async (pinInput) => {
         return;
     }
 
-    // Pastikan data staff cabang sudah dimuat dari Firebase & IndexedDB sebelum memvalidasi PIN Staff
-    if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.getBranchStaff === 'function') {
-        await window.mainstayIndexedDB.getBranchStaff(window.ACTIVE_BRANCH_ID || 'pusat').catch(() => {});
-    }
-    if (!window._staffLoaded) {
-        try {
-            const staffSnap = await get(ref(db, 'staff'));
-            globalStaff = staffSnap.exists() ? (staffSnap.val() || {}) : {};
-            window.globalStaff = globalStaff;
-            window._staffLoaded = true;
-            if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.syncBranchStaff === 'function') {
-                window.mainstayIndexedDB.syncBranchStaff(window.ACTIVE_BRANCH_ID || 'pusat', globalStaff).catch(() => {});
-            }
-        } catch (e) {}
-    }
-
-    // 2. Cek Database Staff (Khusus cabang: WAJIB pakai data staff cabang sendiri dari Firebase + IndexedDB, tanpa fallback demo/Pusat)
-    const effectiveStaffMap = typeof window.getEffectiveBranchStaffMap === 'function' ? window.getEffectiveBranchStaffMap() : (globalStaff || {});
-    let foundStaff = null;
-    let staffKey = null;
+    // 4. Hasil pencarian Staff
+    let foundStaff = staffHit ? staffHit.staffObj : null;
+    let staffKey = staffHit ? staffHit.key : null;
 
     for (const key in effectiveStaffMap) {
         const staffObj = effectiveStaffMap[key];
@@ -6040,10 +6143,15 @@ window.generateDailyOrderId = (channelType = 'CSH') => {
         prefix = 'GFD';
     } else if (c === 'shopee' || c === 'shopeefood' || c === 'shoper' || c === 'shp') {
         prefix = 'SHP';
+    } else if (c === 'suguhan' || c === 'complimentary' || c === 'sgh') {
+        prefix = 'SGH';
     } else if (c === 'lainnya' || c === 'oth' || c === 'other') {
         prefix = 'OTH';
     } else if (c === 'ksr' || c === 'kasir' || c === 'biasa' || c === 'manual') {
         prefix = 'KSR';
+    } else if (typeof window.getOrderSourceMeta === 'function') {
+        const meta = window.getOrderSourceMeta(c);
+        if (meta && meta.code) prefix = String(meta.code).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'KSR';
     }
 
     let highestSeq = 0;
@@ -6358,101 +6466,237 @@ window.updateKasirActiveProfileUI = (namaKasir) => {
 // ==========================================
 // FITUR GANTI KASIR (VALIDASI PIN & ABSENSI)
 // ==========================================
-window.bukaGantiKasir = () => {
+window.tutupGantiKasir = () => {
     const modal = document.getElementById('modal-ganti-kasir');
-    const select = document.getElementById('select-ganti-kasir');
-    
-    // Reset Form
-    document.getElementById('pin-ganti-kasir').value = '';
-    modal.classList.remove('hidden');
-    select.innerHTML = '<option value="">Memuat data staff...</option>';
-
-    const tglSekarang = new Date().toLocaleDateString('id-ID', {year: 'numeric', month: '2-digit', day: '2-digit'}).split('/').reverse().join('-');
-
-    get(ref(db, `attendance/${tglSekarang}`))
-        .then(snap => (snap && snap.exists() ? snap.val() : null))
-        .then(data => {
-            let optionsHtml = `<option value="Owner">👑 Owner</option>`; 
-            let staffHadir = new Set(); 
-
-            if(data) {
-                Object.values(data).forEach(log => {
-                    if(log.tipe === 'Masuk' && log.nama) staffHadir.add(log.nama);
-                });
-            }
-
-            staffHadir.forEach(nama => {
-                optionsHtml += `<option value="${nama}">👤 ${nama} (Hadir)</option>`;
-            });
-
-            // Juga tampilkan karyawan lain dari globalStaff jika belum absen tapi terdaftar di HRD
-            if (typeof globalStaff === 'object' && globalStaff) {
-                Object.values(globalStaff).forEach(s => {
-                    if (s && s.name && !staffHadir.has(s.name)) {
-                        optionsHtml += `<option value="${s.name}">👤 ${s.name}</option>`;
-                    }
-                });
-            }
-
-            select.innerHTML = optionsHtml;
-        }).catch(e => {
-            let optionsHtml = `<option value="Owner">👑 Owner</option>`;
-            if (typeof globalStaff === 'object' && globalStaff) {
-                Object.values(globalStaff).forEach(s => {
-                    if (s && s.name) {
-                        optionsHtml += `<option value="${s.name}">👤 ${s.name}</option>`;
-                    }
-                });
-            }
-            select.innerHTML = optionsHtml;
-        });
+    if (!modal || modal.classList.contains('hidden')) return;
+    if (modal._gkClosingTimer) {
+        clearTimeout(modal._gkClosingTimer);
+        modal._gkClosingTimer = null;
+    }
+    const card = modal.querySelector('[data-ganti-kasir-card]');
+    modal.classList.add('pointer-events-none', 'opacity-0');
+    modal.classList.remove('opacity-100');
+    if (card) {
+        card.classList.remove('opacity-100', 'scale-100', 'translate-y-0');
+        card.classList.add('opacity-0', 'scale-[0.95]', 'translate-y-2');
+    }
+    // JANGAN panggil dialogService.animateOut karena itu menghapus node statis #modal-ganti-kasir dari DOM!
+    modal._gkClosingTimer = setTimeout(() => {
+        modal._gkClosingTimer = null;
+        modal.classList.add('hidden');
+        modal.classList.remove('pointer-events-none');
+    }, 170);
 };
 
-window.prosesGantiKasir = () => {
-    const namaDipilih = document.getElementById('select-ganti-kasir').value;
-    const pinInput = document.getElementById('pin-ganti-kasir').value.trim();
+window._renderGantiKasirOptions = () => {
+    const select = document.getElementById('select-ganti-kasir');
+    const countBadge = document.getElementById('ganti-kasir-count-badge');
+    const helperEl = document.getElementById('ganti-kasir-helper');
+    if (!select) return;
 
-    if(!namaDipilih) return alert("Peringatan: Pilih nama penginput terlebih dahulu!");
-    if(pinInput.length !== 6) return alert("Peringatan: Masukkan 6 digit PIN dengan benar!");
+    const esc = (v) => (typeof dialogService !== 'undefined' && typeof dialogService.escapeHtml === 'function'
+        ? dialogService.escapeHtml(v)
+        : String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
 
-    if(namaDipilih === "Owner") {
-        const masterPIN = "888888";
-        let isOwnerPinValid = (pinInput === masterPIN);
-        if (!isOwnerPinValid && typeof globalMasterOwner === 'object' && globalMasterOwner) {
-            for (const k in globalMasterOwner) {
-                if (String(globalMasterOwner[k]?.pin) === pinInput) {
-                    isOwnerPinValid = true;
-                    break;
-                }
+    const effectiveStaff = typeof window.getEffectiveBranchStaffMap === 'function'
+        ? window.getEffectiveBranchStaffMap()
+        : (globalStaff || {});
+    const currentActiveName = String((window.activeStaff && window.activeStaff.name) || localStorage.getItem('mainstay_staff_name') || 'Owner')
+        .replace(/\s*\(\s*master\s*\)/i, '').trim() || 'Owner';
+    const currentActiveLow = currentActiveName.toLowerCase();
+
+    const onDutyList = [];
+    const seenNames = new Set();
+
+    // 1. Cek staf terdaftar yang SEDANG BERTUGAS (sudah absen Masuk & belum Pulang) hari ini
+    Object.values(effectiveStaff || {}).forEach(s => {
+        if (!s || !(s.name || s.nama)) return;
+        const staffName = String(s.name || s.nama).trim();
+        const nameLow = staffName.toLowerCase();
+        if (nameLow === 'owner' || seenNames.has(nameLow)) return;
+        const duty = typeof window.cekStatusTugasStaf === 'function'
+            ? window.cekStatusTugasStaf(staffName, s.pin)
+            : { isOnDuty: false };
+        if (duty && duty.isOnDuty) {
+            seenNames.add(nameLow);
+            onDutyList.push({ name: staffName, isCurrent: nameLow === currentActiveLow, isOnDuty: true });
+        }
+    });
+
+    // 2. Pastikan staf pada log absensi Masuk hari ini tetap muncul walau belum sinkron di effectiveStaff
+    (Array.isArray(window.todayAttendanceCache) ? window.todayAttendanceCache : []).forEach(log => {
+        if (!log || !(log.nama || log.name)) return;
+        const staffName = String(log.nama || log.name).trim();
+        const nameLow = staffName.toLowerCase();
+        if (nameLow === 'owner' || seenNames.has(nameLow)) return;
+        const duty = typeof window.cekStatusTugasStaf === 'function'
+            ? window.cekStatusTugasStaf(staffName, log.pin)
+            : { isOnDuty: log.tipe === 'Masuk' };
+        if (duty && duty.isOnDuty) {
+            seenNames.add(nameLow);
+            onDutyList.push({ name: staffName, isCurrent: nameLow === currentActiveLow, isOnDuty: true });
+        }
+    });
+
+    const ownerSelected = currentActiveLow === 'owner';
+    let optionsHtml = `<option value="Owner"${ownerSelected ? ' selected' : ''}>👑 Owner${ownerSelected ? ' • Aktif' : ''}</option>`;
+    onDutyList.forEach(item => {
+        optionsHtml += `<option value="${esc(item.name)}"${item.isCurrent ? ' selected' : ''}>🟢 ${esc(item.name)}${item.isCurrent ? ' • Aktif' : ''}</option>`;
+    });
+
+    // Jika kasir yang sedang terpilih bukan Owner dan belum tercatat absen masuk hari ini, tetap tampilkan agar jelas status Nonaktif
+    if (!ownerSelected && !seenNames.has(currentActiveLow)) {
+        optionsHtml += `<option value="${esc(currentActiveName)}" selected>⚪ ${esc(currentActiveName)} • Nonaktif</option>`;
+    }
+
+    select.innerHTML = optionsHtml;
+    if (countBadge) {
+        countBadge.innerText = onDutyList.length > 0 ? `${onDutyList.length} Aktif` : '0 Aktif';
+        countBadge.className = onDutyList.length > 0
+            ? 'text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full normal-case shrink-0'
+            : 'text-[10px] font-black text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full normal-case shrink-0';
+    }
+    if (helperEl) {
+        helperEl.innerText = onDutyList.length > 0
+            ? `Owner & ${onDutyList.length} staf aktif bertugas hari ini.`
+            : 'Belum ada staf absen masuk hari ini.';
+    }
+};
+
+window.bukaGantiKasir = async () => {
+    const modal = document.getElementById('modal-ganti-kasir');
+    const select = document.getElementById('select-ganti-kasir');
+    const pinInput = document.getElementById('pin-ganti-kasir');
+    if (!modal || !select) return;
+
+    if (modal._gkClosingTimer) {
+        clearTimeout(modal._gkClosingTimer);
+        modal._gkClosingTimer = null;
+    }
+    if (pinInput) pinInput.value = '';
+    modal.classList.remove('hidden', 'pointer-events-none', 'opacity-100');
+    modal.classList.add('opacity-0');
+    const card = modal.querySelector('[data-ganti-kasir-card]');
+    if (card) {
+        card.classList.remove('opacity-100', 'scale-100', 'translate-y-0', 'scale-[0.95]', 'translate-y-2');
+        card.classList.add('opacity-0', 'scale-[0.94]', 'translate-y-3');
+    }
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+            modal.classList.remove('opacity-0');
+            modal.classList.add('opacity-100');
+            if (card) {
+                card.classList.remove('opacity-0', 'scale-[0.94]', 'translate-y-3');
+                card.classList.add('opacity-100', 'scale-100', 'translate-y-0');
+            }
+        });
+    });
+
+    const now = new Date();
+    const tglSekarang = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+    // Gabungkan cache lokal dulu supaya dropdown langsung muncul instan tanpa menunggu jaringan
+    if (!Array.isArray(window.todayAttendanceCache) || window.todayAttendanceCache.length === 0) {
+        try {
+            const localLogs = JSON.parse(localStorage.getItem('mainstay_attendance_local_logs') || '[]');
+            const todayLocal = Array.isArray(localLogs) ? localLogs.filter(l => l && l.tanggal === tglSekarang) : [];
+            if (todayLocal.length > 0) window.todayAttendanceCache = todayLocal;
+        } catch (e) {}
+    }
+    window._renderGantiKasirOptions();
+
+    // Refresh absensi hari ini (dan staff bila kosong) dari Firebase secara paralel dengan batas waktu 1.5s
+    const withTimeout = typeof window._pinFetchWithTimeout === 'function'
+        ? window._pinFetchWithTimeout
+        : (p, ms = 1500) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+
+    const tasks = [
+        withTimeout(get(ref(db, `attendance/${tglSekarang}`)), 1500).then(snap => {
+            if (snap && snap.exists()) {
+                const val = snap.val() || {};
+                window.todayAttendanceCache = Object.values(val).filter(x => x && typeof x === 'object');
+            }
+        })
+    ];
+    if (!window._staffLoaded) {
+        tasks.push(withTimeout(get(ref(db, 'staff')), 1500).then(snap => {
+            if (snap && snap.exists()) {
+                globalStaff = snap.val() || {};
+                window.globalStaff = globalStaff;
+                window._staffLoaded = true;
+            }
+        }));
+    }
+    try {
+        await Promise.allSettled(tasks);
+        if (!modal.classList.contains('hidden')) {
+            const prevSelected = select.value;
+            window._renderGantiKasirOptions();
+            if (prevSelected && Array.from(select.options).some(o => o.value === prevSelected)) {
+                select.value = prevSelected;
             }
         }
-        
-        if(isOwnerPinValid) {
-            const ownerProf = window.getKasirProfileData("Owner");
-            document.getElementById('kasir-active-name').innerText = "Owner";
+    } catch (e) {}
+};
+
+window.prosesGantiKasir = async () => {
+    const namaDipilih = String(document.getElementById('select-ganti-kasir')?.value || '').trim();
+    const pinInput = String(document.getElementById('pin-ganti-kasir')?.value || '').trim();
+    const notify = (msg, type = 'warning') => {
+        if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi(msg, type);
+        else if (typeof dialogService !== 'undefined') dialogService.toast(msg, type);
+    };
+
+    if (!namaDipilih) return notify("Pilih nama penginput terlebih dahulu!", "warning");
+    if (pinInput.length !== 6) return notify("Masukkan 6 digit PIN dengan benar!", "warning");
+
+    if (namaDipilih.toLowerCase() === "owner") {
+        let isOwnerPinValid = false;
+        if (typeof window.verifyOwnerPinFast === 'function') {
+            const res = await window.verifyOwnerPinFast(pinInput);
+            isOwnerPinValid = Boolean(res && res.valid);
+        } else {
+            isOwnerPinValid = (pinInput === String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : '888888') || pinInput === '888888');
+        }
+
+        if (isOwnerPinValid) {
+            const nameEl = document.getElementById('kasir-active-name');
+            if (nameEl) nameEl.innerText = "Owner";
             window.safeSetItem('mainstay_staff_name', "Owner");
             activeStaff = { name: "Owner", role: "owner", pin: pinInput };
+            window.activeStaff = activeStaff;
             window.safeSetItem('mainstay_session_staff', JSON.stringify(activeStaff));
-            
-            window.updateKasirActiveProfileUI("Owner");
-            document.getElementById('modal-ganti-kasir').classList.add('hidden');
-            alert("Berhasil! Penginput dialihkan ke Owner.");
-        } else {
-            alert("Gagal: PIN Owner Salah!");
-        }
-        
-    } else {
-        let staffValid = null;
-        for (const key in globalStaff) {
-            if (globalStaff[key].name === namaDipilih && String(globalStaff[key].pin).trim() === pinInput) {
-                staffValid = { ...globalStaff[key], key: key };
-                break;
-            }
-        }
 
-        if(staffValid) {
+            try { if (typeof window.updateKasirActiveProfileUI === 'function') window.updateKasirActiveProfileUI("Owner"); } catch (e) {}
+            window.tutupGantiKasir();
+            notify("Penginput berhasil dialihkan ke Owner.", "success");
+        } else {
+            notify("PIN Owner tidak cocok!", "error");
+        }
+    } else {
+        const targetLow = namaDipilih.toLowerCase();
+        const findStaffMatch = (mapObj) => {
+            if (!mapObj || typeof mapObj !== 'object') return null;
+            for (const key in mapObj) {
+                const s = mapObj[key];
+                if (!s) continue;
+                const sName = String(s.name || s.nama || '').trim().toLowerCase();
+                const sPin = String(s.pin || s.password || s.pass || '').trim();
+                if (sName === targetLow && sPin === pinInput) {
+                    return { ...s, name: String(s.name || s.nama).trim(), key };
+                }
+            }
+            return null;
+        };
+        const effectiveStaff = typeof window.getEffectiveBranchStaffMap === 'function'
+            ? window.getEffectiveBranchStaffMap()
+            : (globalStaff || {});
+        let staffValid = findStaffMatch(effectiveStaff) || findStaffMatch(globalStaff);
+
+        if (staffValid) {
             const staffPic = staffValid.photo || staffValid.foto || staffValid.avatar || '';
-            document.getElementById('kasir-active-name').innerText = staffValid.name;
+            const nameEl = document.getElementById('kasir-active-name');
+            if (nameEl) nameEl.innerText = staffValid.name;
             window.safeSetItem('mainstay_staff_name', staffValid.name);
             activeStaff = {
                 name: staffValid.name,
@@ -6466,14 +6710,14 @@ window.prosesGantiKasir = () => {
             window.activeStaff = activeStaff;
             window.safeSetItem('mainstay_session_staff', JSON.stringify(activeStaff));
             if (typeof window.persistKasirAvatarThumbnail === 'function' && staffPic) {
-                window.persistKasirAvatarThumbnail(staffValid.name, staffPic);
+                try { window.persistKasirAvatarThumbnail(staffValid.name, staffPic); } catch (e) {}
             }
 
-            window.updateKasirActiveProfileUI(staffValid.name);
-            document.getElementById('modal-ganti-kasir').classList.add('hidden');
-            alert(`Berhasil! Penginput dialihkan ke ${staffValid.name}.`);
+            try { if (typeof window.updateKasirActiveProfileUI === 'function') window.updateKasirActiveProfileUI(staffValid.name); } catch (e) {}
+            window.tutupGantiKasir();
+            notify(`Penginput berhasil dialihkan ke ${staffValid.name}.`, "success");
         } else {
-            alert(`Gagal: PIN tidak cocok dengan identitas ${namaDipilih}!`);
+            notify(`PIN tidak cocok dengan ${namaDipilih}!`, "error");
         }
     }
 };
@@ -8271,7 +8515,16 @@ const initFirebaseListeners = () => {
             window.storeSettings = settings;
             try {
                 localStorage.setItem('mainstay_store_settings', JSON.stringify(settings));
+                if (Array.isArray(settings.custom_order_sources)) {
+                    localStorage.setItem('mainstay_custom_order_sources', JSON.stringify(settings.custom_order_sources));
+                }
+                if (settings.platform_manual_discounts && typeof settings.platform_manual_discounts === 'object') {
+                    localStorage.setItem('mainstay_platform_manual_discounts', JSON.stringify(settings.platform_manual_discounts));
+                }
             } catch(e) {}
+            if (typeof window.refreshPosOrderSourceSelect === 'function') {
+                try { window.refreshPosOrderSourceSelect(); } catch(e) {}
+            }
             
             // A. Update Variabel Global langsung dari server
             isStoreOpen = settings.isStoreOpen !== false;
@@ -12687,26 +12940,93 @@ window.prosesLogin = async () => {
     }
     
     try {
-        // 1. Cek Master PIN Owner (Bypass Database / Hardcoded 888888 atau Database Master Owner)
-        let isOwnerLogin = (pin === MASTER_PIN || pin === "888888");
+        const cleanPin = String(pin || '').trim();
+        const masterPinStr = String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : '888888');
+        let isOwnerLogin = (cleanPin === masterPinStr || cleanPin === '888888');
         let ownerSessionName = "Owner";
-        if (!isOwnerLogin && !window._masterOwnerLoaded) {
-            try {
-                const moSnap = await get(ref(db, 'master_owner'));
-                globalMasterOwner = moSnap.exists() ? (moSnap.val() || {}) : {};
-                window.globalMasterOwner = globalMasterOwner;
-                window._masterOwnerLoaded = true;
-            } catch (e) {}
-        }
+
+        // 1. Cek Master Owner & Emergency PIN di memori (0ms instan)
         if (!isOwnerLogin && typeof globalMasterOwner !== 'undefined' && globalMasterOwner) {
             for (const k in globalMasterOwner) {
-                if (String(globalMasterOwner[k]?.pin) === String(pin)) {
+                if (String(globalMasterOwner[k]?.pin || '').trim() === cleanPin) {
                     isOwnerLogin = true;
                     ownerSessionName = String(globalMasterOwner[k]?.name || "Owner").replace(/\s*\(\s*master\s*\)/i, '').trim() || "Owner";
                     break;
                 }
             }
         }
+        if (!isOwnerLogin) {
+            const cachedS = window.storeSettings || (typeof window.safeJsonParse === 'function' ? window.safeJsonParse(localStorage.getItem('mainstay_store_settings'), {}) : {});
+            if (cachedS && cachedS.emergency_pin && String(cachedS.emergency_pin).trim() === cleanPin) {
+                isOwnerLogin = true;
+                ownerSessionName = 'Owner';
+            }
+        }
+
+        // 2. Cek Staff di memori (0ms instan) sebelum memanggil Firebase
+        const findStaff = (mapObj) => {
+            if (!mapObj || typeof mapObj !== 'object') return null;
+            for (const key in mapObj) {
+                const s = mapObj[key];
+                if (s && String(s.pin || s.password || '').trim() === cleanPin) {
+                    return { id: key, ...s };
+                }
+            }
+            return null;
+        };
+        let effectiveStaffMap = typeof window.getEffectiveBranchStaffMap === 'function' ? window.getEffectiveBranchStaffMap() : (globalStaff || {});
+        let authenticatedStaff = !isOwnerLogin ? findStaff(effectiveStaffMap) : null;
+
+        // 3. Jika belum cocok di memori, ambil node yang belum ada secara paralel (timeout 1.5s)
+        if (!isOwnerLogin && !authenticatedStaff) {
+            const withTimeout = typeof window._pinFetchWithTimeout === 'function'
+                ? window._pinFetchWithTimeout
+                : (p, ms = 1500) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+            const tasks = [];
+            if (!window._masterOwnerLoaded) {
+                tasks.push(withTimeout(get(ref(db, 'master_owner')), 1500).then(moSnap => {
+                    globalMasterOwner = moSnap && moSnap.exists() ? (moSnap.val() || {}) : {};
+                    window.globalMasterOwner = globalMasterOwner;
+                    window._masterOwnerLoaded = true;
+                }));
+            }
+            tasks.push(withTimeout(get(ref(db, 'store_settings')), 1500).then(settingsSnap => {
+                if (settingsSnap && settingsSnap.exists()) {
+                    const sd = settingsSnap.val() || {};
+                    window.storeSettings = { ...(window.storeSettings || {}), ...sd };
+                }
+            }));
+            if (!window._staffLoaded || Object.keys(effectiveStaffMap).length === 0) {
+                tasks.push(withTimeout(get(ref(db, 'staff')), 1500).then(staffSnap => {
+                    globalStaff = staffSnap && staffSnap.exists() ? (staffSnap.val() || {}) : {};
+                    window.globalStaff = globalStaff;
+                    window._staffLoaded = true;
+                    if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.syncBranchStaff === 'function') {
+                        window.mainstayIndexedDB.syncBranchStaff(window.ACTIVE_BRANCH_ID || 'pusat', globalStaff).catch(() => {});
+                    }
+                }));
+            }
+            await Promise.allSettled(tasks);
+
+            if (typeof globalMasterOwner !== 'undefined' && globalMasterOwner) {
+                for (const k in globalMasterOwner) {
+                    if (String(globalMasterOwner[k]?.pin || '').trim() === cleanPin) {
+                        isOwnerLogin = true;
+                        ownerSessionName = String(globalMasterOwner[k]?.name || "Owner").replace(/\s*\(\s*master\s*\)/i, '').trim() || "Owner";
+                        break;
+                    }
+                }
+            }
+            if (!isOwnerLogin && window.storeSettings?.emergency_pin && String(window.storeSettings.emergency_pin).trim() === cleanPin) {
+                isOwnerLogin = true;
+                ownerSessionName = 'Owner';
+            }
+            if (!isOwnerLogin) {
+                effectiveStaffMap = typeof window.getEffectiveBranchStaffMap === 'function' ? window.getEffectiveBranchStaffMap() : (globalStaff || {});
+                authenticatedStaff = findStaff(effectiveStaffMap);
+            }
+        }
+
         if (isOwnerLogin) {
             if (typeof window.resetPinLockoutState === 'function') window.resetPinLockoutState();
             localStorage.setItem('mainstay_session_role', 'owner');
@@ -12718,46 +13038,6 @@ window.prosesLogin = async () => {
             }
             return;
         }
-
-        // 2. Fetch PIN Darurat (Emergency PIN) secara Real-Time dari Firebase
-        const settingsSnap = await get(ref(db, 'store_settings'));
-        if (settingsSnap.exists()) {
-            const settingsData = settingsSnap.val();
-            if (settingsData.emergency_pin && settingsData.emergency_pin === pin) {
-                if (typeof window.resetPinLockoutState === 'function') window.resetPinLockoutState();
-                localStorage.setItem('mainstay_session_role', 'owner');
-                localStorage.setItem('mainstay_staff_name', 'Owner');
-                window.closeModalLogin();
-                window.switchRoleView('owner');
-                if (typeof window.tampilkanPopupLoginOwner === 'function') {
-                    window.tampilkanPopupLoginOwner('Owner');
-                }
-                return;
-            }
-        }
-
-        // 3. Cek PIN Staff (Kasir) langsung dari database staff cabang aktif + IndexedDB
-        if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.getBranchStaff === 'function') {
-            await window.mainstayIndexedDB.getBranchStaff(window.ACTIVE_BRANCH_ID || 'pusat').catch(() => {});
-        }
-        if (!window._staffLoaded) {
-            try {
-                const staffSnap = await get(ref(db, 'staff'));
-                globalStaff = staffSnap.exists() ? (staffSnap.val() || {}) : {};
-                window.globalStaff = globalStaff;
-                window._staffLoaded = true;
-                if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.syncBranchStaff === 'function') {
-                    window.mainstayIndexedDB.syncBranchStaff(window.ACTIVE_BRANCH_ID || 'pusat', globalStaff).catch(() => {});
-                }
-            } catch (e) {}
-        }
-        const effectiveStaffMap = typeof window.getEffectiveBranchStaffMap === 'function' ? window.getEffectiveBranchStaffMap() : (globalStaff || {});
-        let authenticatedStaff = null;
-        Object.keys(effectiveStaffMap).forEach(key => {
-            if (effectiveStaffMap[key] && String(effectiveStaffMap[key].pin) === String(pin)) {
-                authenticatedStaff = { id: key, ...effectiveStaffMap[key] };
-            }
-        });
 
         // 4. Eksekusi Hasil Login
         if (authenticatedStaff) {
@@ -12940,12 +13220,13 @@ window.toggleShowAllPastSelesaiOrders = () => {
 
 // ==========================================
 // DETEKSI & FILTER KANAL MERCHANT KASIR
-// (GrabFood, GoFood, ShopeeFood, Kasir POS, Self-Order, Lainnya)
+// (GrabFood, GoFood, ShopeeFood, Kasir POS, Self-Order, Suguhan & Kustom)
 // ==========================================
 window._kasirChannelFilter = window._kasirChannelFilter || 'all';
+if (window._kasirChannelFilter === 'lainnya') window._kasirChannelFilter = 'all';
 
 window.detectMerchantOrderChannel = (order, orderCode = '') => {
-    if (!order) return 'lainnya';
+    if (!order) return 'kasir';
     const rawCode = String(orderCode || order.orderId || order.id || '').toUpperCase().trim();
     const rawExplicit = String(order.merchantChannel || order.channel || order.platform || '').toLowerCase().trim();
     const rawTipe = String(order.tipePesanan || order.source || order.sumber || '').toLowerCase().trim();
@@ -12963,16 +13244,40 @@ window.detectMerchantOrderChannel = (order, orderCode = '') => {
     if (rawCode.startsWith('SHP') || rawCode.includes('SHOPEE') || /\b(shopee|shopeefood|shp)\b/.test(combined) || /\bshopee(food)?\b/.test(rawKasir) || /\bshopeefood\b/.test(rawCust)) {
         return 'shopee';
     }
-    if (rawCode.startsWith('KSR') || /\b(kasir|biasa|manual|pos)\b/.test(rawTipe) || /\b(kasir|staff|barista|owner)\b/.test(rawKasir)) {
-        return 'kasir';
+    if (rawCode.startsWith('SGH') || /\b(suguhan|complimentary)\b/.test(combined)) {
+        return 'suguhan';
+    }
+    if (typeof window.getCustomOrderSources === 'function') {
+        const customSources = window.getCustomOrderSources();
+        const found = customSources.find(cs => {
+            if (!cs || !cs.id) return false;
+            const csId = String(cs.id).toLowerCase();
+            const csCode = String(cs.code || '').toUpperCase();
+            return rawExplicit === csId || rawTipe === csId || (csCode && rawCode.startsWith(csCode));
+        });
+        if (found) return found.id;
     }
     if (rawCode.startsWith('CSH') || /\b(self|csh|self_order|self-order)\b/.test(`${rawExplicit} ${rawTipe}`) || /\bself\b/.test(rawKasir) || order.isNewMember !== undefined) {
         return 'self';
     }
-    return 'lainnya';
+    return 'kasir';
 };
 
 window.syncKasirChannelFilterUI = (counts = null) => {
+    const customSources = typeof window.getCustomOrderSources === 'function' ? window.getCustomOrderSources() : [];
+    const customWrap = document.getElementById('kf-custom-chips-wrap');
+    if (customWrap) {
+        const esc = (v) => (typeof dialogService !== 'undefined' && typeof dialogService.escapeHtml === 'function')
+            ? dialogService.escapeHtml(v)
+            : String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        customWrap.innerHTML = customSources.filter(cs => cs && cs.id).map(cs => {
+            const safeHex = /^#[0-9a-f]{6}$/i.test(String(cs.color || '')) ? cs.color : '#334155';
+            const txtC = typeof window.getReadableTextOnHex === 'function' ? window.getReadableTextOnHex(safeHex) : '#ffffff';
+            const cid = esc(cs.id);
+            const cnt = counts ? (counts[cs.id] || 0) : Number(document.getElementById(`kf-count-${cs.id}`)?.innerText || 0);
+            return `<button type="button" data-channel-filter="${cid}" onclick="window.setKasirChannelFilter('${cid}')" style="background-color:${safeHex};color:${txtC};" class="kf-chip inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-black shrink-0 shadow-2xs opacity-85 hover:opacity-100 transition active:scale-95 cursor-pointer whitespace-nowrap" title="Filter pesanan ${esc(cs.name || cs.id)}"><i class="fa-solid ${cs.isOjol ? 'fa-motorcycle' : 'fa-tag'} text-[9px]"></i><span>${esc(cs.name || cs.code || cs.id)}</span><span id="kf-count-${cid}" class="px-1.5 py-0.2 rounded bg-black/15 text-[9px] tabular-nums">${cnt}</span></button>`;
+        }).join('');
+    }
     const active = window._kasirChannelFilter || 'all';
     const bar = document.getElementById('kasir-channel-filter-bar');
     if (bar) {
@@ -12990,7 +13295,8 @@ window.syncKasirChannelFilterUI = (counts = null) => {
         });
     }
     if (counts && typeof counts === 'object') {
-        ['all', 'grab', 'gofood', 'shopee', 'kasir', 'self', 'lainnya'].forEach(key => {
+        const keys = ['all', 'grab', 'gofood', 'shopee', 'kasir', 'self', 'suguhan', ...customSources.map(c => String(c.id))];
+        keys.forEach(key => {
             const el = document.getElementById(`kf-count-${key}`);
             if (el) el.innerText = String(counts[key] || 0);
         });
@@ -12998,7 +13304,8 @@ window.syncKasirChannelFilterUI = (counts = null) => {
 };
 
 window.setKasirChannelFilter = (channel = 'all') => {
-    const valid = ['all', 'grab', 'gofood', 'shopee', 'kasir', 'self', 'lainnya'];
+    const customIds = typeof window.getCustomOrderSources === 'function' ? window.getCustomOrderSources().map(c => String(c.id)) : [];
+    const valid = ['all', 'grab', 'gofood', 'shopee', 'kasir', 'self', 'suguhan', ...customIds];
     const target = valid.includes(channel) ? channel : 'all';
     window._kasirChannelFilter = (window._kasirChannelFilter === target && target !== 'all') ? 'all' : target;
     window.syncKasirChannelFilterUI();
@@ -13434,7 +13741,7 @@ window.renderKasirOrders = () => {
         window.playOrderNotificationSound();
     }
     if (latestIncomingOrderInfo && (currentRole === 'kasir' || currentRole === 'owner') && window.mainstayPushNotif && typeof window.mainstayPushNotif.sendLocalPush === 'function') {
-        const chLabelMap = { grab: 'GrabFood', gofood: 'GoFood', shopee: 'ShopeeFood', kasir: 'Kasir', self: 'Self-Order', lainnya: 'Pesanan' };
+        const chLabelMap = { grab: 'GrabFood', gofood: 'GoFood', shopee: 'ShopeeFood', kasir: 'Kasir', self: 'Self-Order', suguhan: 'Suguhan' };
         const chLbl = latestIncomingOrderInfo.isPre ? 'Pre-Order' : (chLabelMap[latestIncomingOrderInfo.channel] || 'Pesanan');
         window.mainstayPushNotif.sendLocalPush({
             title: `${chLbl} Baru #${latestIncomingOrderInfo.orderId}`,
@@ -13799,7 +14106,7 @@ window.renderKasirOrders = () => {
 
     // Hitung jumlah pesanan per kanal pada tab aktif (untuk badge filter Kasir)
     const activeChannelFilter = window._kasirChannelFilter || 'all';
-    const channelCounts = { all: 0, grab: 0, gofood: 0, shopee: 0, kasir: 0, self: 0, lainnya: 0 };
+    const channelCounts = { all: 0, grab: 0, gofood: 0, shopee: 0, kasir: 0, self: 0, suguhan: 0 };
     const seenChannelCountCodes = new Set();
     orderKeys.forEach(k => {
         const o = globalOrders[k];
@@ -13922,11 +14229,12 @@ window.renderKasirOrders = () => {
             // Non-Ojol (bebas selain warna ojol):
             // - Kasir (KSR): Biru (Blue: bg-blue-600)
             // - Self-Order (CSH): Ungu (Purple: bg-purple-600)
-            // - Lainnya (OTH): Slate / Abu-abu gelap (bg-slate-700)
-            let prefixBadgeClass = 'bg-slate-700 text-white border-slate-800';
-            let cardAccentBorder = 'border-l-[6px] border-l-slate-700';
-            let channelLabel = 'Lainnya';
-            let channelIcon = '<i class="fa-solid fa-box text-slate-300 mr-1"></i>';
+            let prefixBadgeClass = 'bg-blue-600 text-white border-blue-700';
+            let cardAccentBorder = 'border-l-[6px] border-l-blue-600';
+            let customBadgeInline = '';
+            let customBorderInline = '';
+            let channelLabel = 'Kasir POS';
+            let channelIcon = '<i class="fa-solid fa-receipt text-blue-200 mr-1"></i>';
 
             const rawCode = String(orderCode || '').toUpperCase();
             const rawTipe = String(order.tipePesanan || order.channel || order.source || order.sumber || '').toLowerCase();
@@ -13952,6 +14260,11 @@ window.renderKasirOrders = () => {
                 cardAccentBorder = 'border-l-[6px] border-l-[#f97316]';
                 channelLabel = 'ShopeeFood';
                 channelIcon = '<i class="fa-solid fa-bag-shopping text-orange-200 mr-1"></i>';
+            } else if (detectedChannelKey === 'suguhan') {
+                prefixBadgeClass = 'bg-indigo-600 text-white border-indigo-700';
+                cardAccentBorder = 'border-l-[6px] border-l-indigo-600';
+                channelLabel = 'Suguhan';
+                channelIcon = '<i class="fa-solid fa-mug-hot text-indigo-200 mr-1"></i>';
             } else if (detectedChannelKey === 'kasir') {
                 // Kasir (KSR) -> BIRU (Bukan Ojol)
                 prefixBadgeClass = 'bg-blue-600 text-white border-blue-700';
@@ -13965,11 +14278,24 @@ window.renderKasirOrders = () => {
                 channelLabel = 'Self-Order';
                 channelIcon = '<i class="fa-solid fa-mobile-screen text-purple-200 mr-1"></i>';
             } else {
-                // Lainnya (OTH) -> SLATE / ABU GELAP (Bukan Ojol)
-                prefixBadgeClass = 'bg-slate-700 text-white border-slate-800';
-                cardAccentBorder = 'border-l-[6px] border-l-slate-700';
-                channelLabel = 'Lainnya';
-                channelIcon = '<i class="fa-solid fa-box text-slate-300 mr-1"></i>';
+                const customMeta = typeof window.getCustomOrderSourceById === 'function'
+                    ? (window.getCustomOrderSourceById(detectedChannelKey) || window.getCustomOrderSourceById(order.channel || order.tipePesanan))
+                    : null;
+                if (customMeta) {
+                    const hexColor = /^#[0-9a-f]{6}$/i.test(String(customMeta.color || '')) ? customMeta.color : '#475569';
+                    const textColor = typeof window.getReadableTextOnHex === 'function' ? window.getReadableTextOnHex(hexColor) : '#ffffff';
+                    prefixBadgeClass = 'border-transparent';
+                    cardAccentBorder = 'border-l-[6px]';
+                    channelLabel = customMeta.name || 'Kustom';
+                    channelIcon = `<i class="fa-solid ${customMeta.isOjol ? 'fa-motorcycle' : 'fa-tag'} mr-1"></i>`;
+                    customBadgeInline = `background-color:${hexColor};color:${textColor};`;
+                    customBorderInline = `border-left-color:${hexColor};`;
+                } else {
+                    prefixBadgeClass = 'bg-slate-700 text-white border-slate-800';
+                    cardAccentBorder = 'border-l-[6px] border-l-slate-700';
+                    channelLabel = order.sourceLabel || 'Kasir POS';
+                    channelIcon = '<i class="fa-solid fa-receipt text-slate-300 mr-1"></i>';
+                }
             }
 
             let actionButtons = '';
@@ -14292,18 +14618,20 @@ window.renderKasirOrders = () => {
                 : 'order-card-anim';
             const effectiveDelay = isRecentMoved ? 0 : cardDelay;
 
+            const ojolOrderCodeDisplay = String(order.kodePesananOjol || order.pickupCode || order.externalOrderId || '').trim();
+
             htmlChunks.push(`
-                <div id="order-card-${key}" style="animation-delay: ${effectiveDelay}ms;" class="${cardAnimClass} bg-white rounded-2xl p-4 shadow-sm border border-gray-200/80 ${cardAccentBorder} ${preOrderCardClass} flex flex-col hover:shadow-md transition-shadow min-w-0">
+                <div id="order-card-${key}" style="animation-delay: ${effectiveDelay}ms; ${customBorderInline}" class="${cardAnimClass} bg-white rounded-2xl p-4 shadow-sm border border-gray-200/80 ${cardAccentBorder} ${preOrderCardClass} flex flex-col hover:shadow-md transition-shadow min-w-0">
                     ${preOrderHeaderBadge}
                     <div class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 mb-2.5 border-b border-gray-100 pb-2.5">
                         <div class="min-w-0">
                             <div class="flex items-center gap-1 flex-wrap">
-                                <span class="inline-flex items-center text-[10px] font-black px-2 py-0.5 rounded-md border tracking-wider uppercase shadow-2xs ${prefixBadgeClass}">
-                                    ${channelIcon}${channelLabel} • ${orderCode} ${statusHarianBadge}
+                                <span style="${customBadgeInline}" class="inline-flex items-center text-[10px] font-black px-2 py-0.5 rounded-md border tracking-wider uppercase shadow-2xs ${prefixBadgeClass}">
+                                    ${channelIcon}${escHtml(channelLabel)} • ${escHtml(orderCode)} ${statusHarianBadge}
                                 </span>
-                                ${(order.isWebhookOrder || order.externalOrderId) ? `
-                                    <span class="inline-flex items-center gap-1 text-[9.5px] font-black px-1.5 py-0.5 rounded-md bg-slate-900 text-amber-300 border border-slate-700 shadow-2xs tracking-wide">
-                                        <i class="fa-solid fa-plug text-[8px]"></i> ${escHtml(order.pickupCode || order.externalOrderId || 'WEBHOOK')}
+                                ${ojolOrderCodeDisplay ? `
+                                    <span class="inline-flex items-center gap-1 text-[9.5px] font-black px-1.5 py-0.5 rounded-md bg-slate-900 text-amber-300 border border-slate-700 shadow-2xs tracking-wide uppercase">
+                                        <i class="fa-solid ${order.isWebhookOrder ? 'fa-plug' : 'fa-hashtag'} text-[8px]"></i> ${escHtml(ojolOrderCodeDisplay)}
                                     </span>` : ''}
                                 ${(order.nomorMeja || order.table || order.meja) ? `
                                     <span class="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-md bg-teal-600 text-white shadow-2xs tracking-wider uppercase">
@@ -14381,8 +14709,9 @@ window.renderKasirOrders = () => {
     if (renderedOrderIndex === 0) {
         let labelKosong = 'Tidak ada pesanan di tab ini.';
         if (activeChannelFilter !== 'all') {
-            const labelMap = { grab: 'GrabFood', gofood: 'GoFood', shopee: 'ShopeeFood', kasir: 'Kasir POS', self: 'Self-Order', lainnya: 'Lainnya' };
-            labelKosong = `Tidak ada pesanan kanal ${labelMap[activeChannelFilter] || activeChannelFilter} pada tab ini.`;
+            const labelMap = { grab: 'GrabFood', gofood: 'GoFood', shopee: 'ShopeeFood', kasir: 'Kasir POS', self: 'Self-Order', suguhan: 'Suguhan' };
+            const customMetaEmpty = typeof window.getCustomOrderSourceById === 'function' ? window.getCustomOrderSourceById(activeChannelFilter) : null;
+            labelKosong = `Tidak ada pesanan kanal ${labelMap[activeChannelFilter] || customMetaEmpty?.name || activeChannelFilter} pada tab ini.`;
         } else if (activeKasirTab === 'pending') labelKosong = 'Belum ada pesanan masuk.';
         else if (activeKasirTab === 'proses') labelKosong = 'Tidak ada pesanan yang sedang dimasak di dapur.';
         else if (activeKasirTab === 'selesai') {
@@ -15801,40 +16130,32 @@ window.renderModalEditPesananContent = () => {
                 </div>
             </div>
 
-            <div class="p-3 bg-amber-50/70 rounded-2xl border border-amber-200/80 mb-3 space-y-2.5">
-                <div class="flex items-center justify-between gap-2">
-                    <label for="edit-order-diskon-manual" class="text-[10px] font-black text-amber-900 uppercase tracking-wide flex items-center gap-1.5">
-                        <i class="fa-solid fa-tag text-amber-600"></i> Diskon Manual / Voucher (Rp)
-                    </label>
-                    <input type="number" id="edit-order-diskon-manual" min="0" step="500" value="${diskon}" oninput="window.setEditOrderDiskonManual(this.value)" class="w-32 bg-white border border-amber-300 px-2.5 py-1.5 rounded-xl text-xs font-black text-right text-slate-900 outline-none focus:ring-2 focus:ring-amber-400 tabular-nums" placeholder="0">
-                </div>
-                <div class="space-y-1">
-                    <span class="block text-[10px] font-black text-slate-600 uppercase tracking-wide">
-                        <i class="fa-solid fa-shield-halved text-blue-600 mr-1"></i> Alasan Edit (Tercatat di Log Audit):
-                    </span>
-                    <div class="flex flex-wrap gap-1.5">
-                        ${['Pelanggan ubah menu', 'Salah input kasir', 'Promo khusus Owner', 'Kompensasi'].map(r => {
-                            const active = (window._editingOrderReason || 'Pelanggan ubah menu') === r;
-                            return `<button type="button" onclick="window.setEditOrderReason('${r}')" class="px-2.5 py-1 rounded-lg text-[10px] font-black border transition cursor-pointer ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}">${r}</button>`;
-                        }).join('')}
-                    </div>
+            <div class="p-3 bg-slate-50 rounded-2xl border border-slate-200 mb-3 space-y-1.5">
+                <span class="block text-[10px] font-black text-slate-600 uppercase tracking-wide">
+                    <i class="fa-solid fa-shield-halved text-blue-600 mr-1"></i> Alasan Edit (Tercatat di Log Audit):
+                </span>
+                <div class="flex flex-wrap gap-1.5">
+                    ${['Pelanggan ubah menu', 'Salah input kasir', 'Promo khusus Owner', 'Kompensasi'].map(r => {
+                        const active = (window._editingOrderReason || 'Pelanggan ubah menu') === r;
+                        return `<button type="button" onclick="window.setEditOrderReason('${r}')" class="px-2.5 py-1 rounded-lg text-[10px] font-black border transition cursor-pointer ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}">${r}</button>`;
+                    }).join('')}
                 </div>
             </div>
 
-            <div class="bg-slate-900 text-white p-3.5 rounded-2xl mb-4 space-y-1">
-                <div class="flex items-center justify-between text-xs text-slate-300">
-                    <span>Subtotal:</span>
-                    <span class="font-bold text-white tabular-nums">${formatRupiah(subtotal)}</span>
+            <div class="bg-slate-900 text-white rounded-2xl mb-4 overflow-hidden border border-slate-800 shadow-sm">
+                <div class="px-4 py-2.5 flex items-center justify-between text-xs border-b border-slate-800/90">
+                    <span class="text-slate-400 font-bold tracking-wide">Subtotal Menu</span>
+                    <span class="font-bold text-slate-100 tabular-nums">${formatRupiah(subtotal)}</span>
                 </div>
                 ${diskon > 0 ? `
-                    <div class="flex items-center justify-between text-xs text-rose-300 font-bold">
-                        <span>Diskon / Voucher:</span>
+                    <div class="px-4 py-2 flex items-center justify-between text-xs text-emerald-300 font-bold border-b border-slate-800/90 bg-emerald-950/20">
+                        <span>Potongan Voucher / Promo</span>
                         <span class="tabular-nums">-${formatRupiah(diskon)}</span>
                     </div>
                 ` : ''}
-                <div class="flex items-center justify-between text-sm font-black pt-1 border-t border-slate-800">
-                    <span class="text-amber-400">Total Akhir Tagihan:</span>
-                    <span id="edit-order-grand-total-display" class="text-base text-amber-400 tabular-nums">${formatRupiah(grandTotal)}</span>
+                <div class="px-4 py-3 flex items-center justify-between gap-2 bg-slate-950/50">
+                    <span class="text-xs font-black uppercase tracking-wider text-amber-400">Total Akhir Tagihan</span>
+                    <span id="edit-order-grand-total-display" class="text-lg font-black text-amber-400 tabular-nums">${formatRupiah(grandTotal)}</span>
                 </div>
             </div>
 
@@ -16309,8 +16630,7 @@ window.simpanEditPesananMasuk = async () => {
 
     const newItems = window._editingOrderItems;
     const subtotal = newItems.reduce((sum, it) => sum + (Number(it.total) || 0), 0);
-    const diskonInputEl = document.getElementById('edit-order-diskon-manual');
-    const diskon = Math.max(0, Math.round(diskonInputEl ? (Number(diskonInputEl.value) || 0) : Number(window._editingOrderDiskon || 0)));
+    const diskon = Math.max(0, Math.round(Number(window._editingOrderDiskon || 0)));
     const newTotal = Math.max(0, subtotal - diskon);
     const editReason = String(window._editingOrderReason || 'Pelanggan ubah menu').trim();
     const beforeSnap = window._editingOrderBeforeSnapshot || null;
@@ -16534,6 +16854,10 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
         toastBorder = 'border-l-4 border-[#f97316]';
         toastIconBg = 'bg-orange-100 text-[#f97316]';
         channelBadge = '<span class="text-[9px] font-black px-1.5 py-0.5 rounded bg-[#f97316] text-white"><i class="fa-solid fa-bag-shopping mr-1 text-orange-200"></i>Shopee</span>';
+    } else if (detectedCh === 'suguhan') {
+        toastBorder = 'border-l-4 border-indigo-600';
+        toastIconBg = 'bg-indigo-100 text-indigo-700';
+        channelBadge = '<span class="text-[9px] font-black px-1.5 py-0.5 rounded bg-indigo-600 text-white"><i class="fa-solid fa-mug-hot mr-1"></i>Suguhan</span>';
     } else if (detectedCh === 'kasir') {
         toastBorder = 'border-l-4 border-blue-600';
         toastIconBg = 'bg-blue-100 text-blue-700';
@@ -16542,6 +16866,15 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
         toastBorder = 'border-l-4 border-purple-600';
         toastIconBg = 'bg-purple-100 text-purple-700';
         channelBadge = '<span class="text-[9px] font-black px-1.5 py-0.5 rounded bg-purple-600 text-white">Self-Order</span>';
+    } else if (typeof window.getCustomOrderSourceById === 'function') {
+        const cm = window.getCustomOrderSourceById(detectedCh);
+        if (cm && /^#[0-9a-f]{6}$/i.test(String(cm.color || ''))) {
+            const txtC = typeof window.getReadableTextOnHex === 'function' ? window.getReadableTextOnHex(cm.color) : '#ffffff';
+            const escC = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            toastBorder = 'border-l-4 border-slate-700';
+            toastIconBg = 'bg-slate-100 text-slate-700';
+            channelBadge = `<span style="background-color:${cm.color};color:${txtC};" class="text-[9px] font-black px-1.5 py-0.5 rounded">${escC(cm.name)}</span>`;
+        }
     }
 
     const escToast = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -18439,12 +18772,17 @@ window.renderPanelMenu = () => {
                         </span>
                         <div class="min-w-0">
                             <h3 class="text-sm font-black text-slate-900 leading-tight">Mark-Up Harga Ojol (%)</h3>
-                            <p class="text-[10px] text-slate-500 font-medium leading-snug">Otomatis menyesuaikan harga menu saat kasir memilih GrabFood, GoFood, atau ShopeeFood</p>
+                            <p class="text-[10px] text-slate-500 font-medium leading-snug">Otomatis menyesuaikan harga menu saat kasir memilih GrabFood, GoFood, ShopeeFood, atau sumber kustom</p>
                         </div>
                     </div>
-                    <button type="button" onclick="window.bukaModalKomisiOjol()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-orange-50 text-slate-700 hover:text-orange-700 border border-slate-200 text-[11px] font-black transition inline-flex items-center gap-1.5 cursor-pointer shrink-0">
-                        <i class="fa-solid fa-sliders"></i> Atur Potongan Komisi
-                    </button>
+                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                        <button type="button" onclick="window.bukaModalKomisiOjol()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-orange-50 text-slate-700 hover:text-orange-700 border border-slate-200 text-[11px] font-black transition inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                            <i class="fa-solid fa-sliders"></i> Atur Potongan Komisi
+                        </button>
+                        <button type="button" onclick="window.bukaModalKelolaSumberPesanan && window.bukaModalKelolaSumberPesanan()" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 active:scale-95 text-indigo-700 border border-indigo-200 text-[11px] font-black transition inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap" title="Tambah tipe sumber pesanan atau atur diskon manual platform">
+                            <i class="fa-solid fa-plus text-[10px]"></i> Tambah / Atur
+                        </button>
+                    </div>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -18493,6 +18831,21 @@ window.renderPanelMenu = () => {
                     <button type="button" onclick="window.simpanOjolMarkupKatalog()" class="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 active:scale-95 text-white text-xs font-black shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer">
                         <i class="fa-solid fa-floppy-disk"></i> Simpan Mark-Up Ojol
                     </button>
+                </div>
+
+                <!-- Pengaturan Sumber Pesanan & Ringkasan Tipe Kustom / Diskon Platform -->
+                <div class="pt-3 border-t border-orange-100 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-[10px] font-black uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                            <i class="fa-solid fa-layer-group text-indigo-500"></i> Pengaturan Sumber Pesanan &amp; Diskon Platform
+                        </span>
+                        <button type="button" onclick="window.bukaModalKelolaSumberPesanan && window.bukaModalKelolaSumberPesanan()" class="text-[10px] font-black text-indigo-600 hover:text-indigo-800 cursor-pointer underline-offset-2 hover:underline">
+                            Kelola Semua →
+                        </button>
+                    </div>
+                    <div id="katalog-order-sources-summary" class="flex flex-wrap gap-1.5">
+                        ${typeof window.getKatalogOrderSourcesSummaryHtml === 'function' ? window.getKatalogOrderSourcesSummaryHtml() : ''}
+                    </div>
                 </div>
             </div>
             `;
@@ -18632,20 +18985,6 @@ window.renderPanelMenu = () => {
                             <select id="fm-cat" class="w-full bg-slate-50 border border-gray-200 p-3 rounded-xl text-xs font-bold focus:outline-none focus:border-amber-500 transition cursor-pointer">
                                 <option value="" disabled selected>-- Pilih Kategori --</option>
                             </select>
-                        </div>
-                    </div>
-                    <div class="grid grid-cols-3 gap-2 mb-2 p-2.5 bg-indigo-50/50 border border-indigo-100 rounded-xl">
-                        <div>
-                            <label class="block text-[9px] font-black text-indigo-800 uppercase mb-1">Komisi Ojol Avg (%)</label>
-                            <input type="number" id="fm-ojol-pct" step="0.1" min="0" max="50" value="${Number((typeof window.getFinanceConfig === 'function' ? window.getFinanceConfig().defaultOjolCommPct : 20) ?? 20)}" oninput="window.updateMenuHppPreview()" class="w-full bg-white border border-indigo-200 p-2 rounded-lg text-xs font-black text-indigo-900 focus:outline-none focus:border-indigo-500">
-                        </div>
-                        <div>
-                            <label class="block text-[9px] font-black text-indigo-800 uppercase mb-1">Admin QRIS (%)</label>
-                            <input type="number" id="fm-qris-pct" step="0.1" min="0" max="20" value="${Number((typeof window.getFinanceConfig === 'function' ? window.getFinanceConfig().defaultQrisAdminPct : 0.7) ?? 0.7)}" oninput="window.updateMenuHppPreview()" class="w-full bg-white border border-indigo-200 p-2 rounded-lg text-xs font-black text-indigo-900 focus:outline-none focus:border-indigo-500">
-                        </div>
-                        <div>
-                            <label class="block text-[9px] font-black text-indigo-800 uppercase mb-1">Toleransi Waste (%)</label>
-                            <input type="number" id="fm-waste-pct" step="0.5" min="0" max="30" value="${Number((typeof window.getFinanceConfig === 'function' ? window.getFinanceConfig().defaultWastePct : 3) ?? 3)}" oninput="window.updateMenuHppPreview()" class="w-full bg-white border border-indigo-200 p-2 rounded-lg text-xs font-black text-indigo-900 focus:outline-none focus:border-indigo-500">
                         </div>
                     </div>
                     <div id="menu-hpp-margin-preview" class="mb-3 px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-col gap-1 text-[11px] font-bold text-slate-500">
@@ -26381,8 +26720,17 @@ window.detectOrderChannel = (ord) => {
     if (ch.includes('shopee') || id.startsWith('SHP')) {
         return { key: 'shopeefood', name: 'ShopeeFood', code: 'SHP', color: 'orange', isOjol: true, icon: 'fa-bowl-food' };
     }
+    if (ch.includes('suguhan') || id.startsWith('SGH')) {
+        return { key: 'suguhan', name: 'Suguhan', code: 'SGH', color: 'indigo', isOjol: false, icon: 'fa-mug-hot' };
+    }
+    if (typeof window.getCustomOrderSourceById === 'function') {
+        const cm = window.getCustomOrderSourceById(ch) || (window.getCustomOrderSources?.() || []).find(cs => cs.code && id.startsWith(String(cs.code).toUpperCase()));
+        if (cm) {
+            return { key: cm.id, name: cm.name, code: cm.code, color: cm.color, isOjol: Boolean(cm.isOjol), icon: cm.isOjol ? 'fa-motorcycle' : 'fa-tag' };
+        }
+    }
     if (ch.includes('lain') || id.startsWith('OTH')) {
-        return { key: 'lainnya', name: 'Pesanan Lainnya', code: 'OTH', color: 'purple', isOjol: false, icon: 'fa-boxes-packing' };
+        return { key: 'lainnya', name: 'Pesanan Lainnya', code: 'OTH', color: 'slate', isOjol: false, icon: 'fa-boxes-packing' };
     }
     return { key: 'biasa', name: 'Kasir & Self-Order', code: 'KSR', color: 'blue', isOjol: false, icon: 'fa-cash-register' };
 };
@@ -28127,18 +28475,566 @@ window.getOjolMarkupPercentForChannel = (chKey) => {
     return 0;
 };
 
-window.applyOjolMarkupToPosUI = () => {
+window.getReadableTextOnHex = (hex = '#334155') => {
+    const clean = String(hex || '').replace('#', '').trim();
+    if (!/^[0-9a-f]{6}$/i.test(clean)) return '#ffffff';
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return lum > 0.62 ? '#0f172a' : '#ffffff';
+};
+
+window.getCustomOrderSources = () => {
+    try {
+        const s = window.storeSettings || window.safeJsonParse(localStorage.getItem('mainstay_store_settings'), {});
+        const fromSettings = s && Array.isArray(s.custom_order_sources) ? s.custom_order_sources : null;
+        const fromStorage = window.safeJsonParse(localStorage.getItem('mainstay_custom_order_sources'), null);
+        const list = Array.isArray(fromSettings) ? fromSettings : (Array.isArray(fromStorage) ? fromStorage : []);
+        return list.filter(item => item && item.id && item.name).map(item => ({
+            id: String(item.id).trim(),
+            name: String(item.name).trim(),
+            code: String(item.code || item.name.slice(0, 3)).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'SRC',
+            calcType: item.calcType === 'markup' ? 'markup' : 'bayar',
+            markupPct: Math.max(0, Math.min(150, Number(item.markupPct || 0))),
+            discountType: item.discountType === 'persen' ? 'persen' : 'nominal',
+            discountVal: Math.max(0, Number(item.discountVal || 0)),
+            color: /^#[0-9a-f]{6}$/i.test(String(item.color || '')) ? String(item.color) : '#0ea5e9',
+            isOjol: Boolean(item.isOjol)
+        }));
+    } catch (e) {
+        return [];
+    }
+};
+
+window.getCustomOrderSourceById = (idOrName) => {
+    const q = String(idOrName || '').toLowerCase().trim();
+    if (!q) return null;
+    return window.getCustomOrderSources().find(cs =>
+        cs.id.toLowerCase() === q || cs.name.toLowerCase() === q || cs.code.toLowerCase() === q
+    ) || null;
+};
+
+window.getPlatformManualDiscounts = () => {
+    try {
+        const s = window.storeSettings || window.safeJsonParse(localStorage.getItem('mainstay_store_settings'), {});
+        const fromSettings = s && s.platform_manual_discounts && typeof s.platform_manual_discounts === 'object' ? s.platform_manual_discounts : null;
+        const fromStorage = window.safeJsonParse(localStorage.getItem('mainstay_platform_manual_discounts'), null);
+        const raw = fromSettings || fromStorage || {};
+        const norm = (v) => ({
+            type: v && v.type === 'persen' ? 'persen' : 'nominal',
+            value: Math.max(0, Number(v && v.value || 0))
+        });
+        return {
+            grabfood: norm(raw.grabfood),
+            gofood: norm(raw.gofood),
+            shopeefood: norm(raw.shopeefood)
+        };
+    } catch (e) {
+        return {
+            grabfood: { type: 'nominal', value: 0 },
+            gofood: { type: 'nominal', value: 0 },
+            shopeefood: { type: 'nominal', value: 0 }
+        };
+    }
+};
+
+window.getOrderSourceMeta = (sourceKey = 'biasa') => {
+    const key = String(sourceKey || 'biasa').toLowerCase().trim();
+    const markups = window.getOjolMarkupConfig();
+    const discMap = window.getPlatformManualDiscounts();
+
+    if (key === 'grabfood' || key === 'grab' || key === 'grb') {
+        return { id: 'grabfood', name: 'GrabFood', code: 'GRB', calcType: 'markup', markupPct: Number(markups.grabfood ?? 20), isOjol: true, color: '#064e3b', discountType: discMap.grabfood.type, discountVal: discMap.grabfood.value };
+    }
+    if (key === 'gofood' || key === 'gojek' || key === 'gfd') {
+        return { id: 'gofood', name: 'GoFood', code: 'GFD', calcType: 'markup', markupPct: Number(markups.gofood ?? 20), isOjol: true, color: '#22c55e', discountType: discMap.gofood.type, discountVal: discMap.gofood.value };
+    }
+    if (key === 'shopeefood' || key === 'shopee' || key === 'shp') {
+        return { id: 'shopeefood', name: 'ShopeeFood', code: 'SHP', calcType: 'markup', markupPct: Number(markups.shopeefood ?? 20), isOjol: true, color: '#f97316', discountType: discMap.shopeefood.type, discountVal: discMap.shopeefood.value };
+    }
+    if (key === 'suguhan' || key === 'complimentary' || key === 'sgh') {
+        return { id: 'suguhan', name: 'Suguhan', code: 'SGH', calcType: 'suguhan', markupPct: 0, isOjol: false, color: '#4f46e5', discountType: 'nominal', discountVal: 0 };
+    }
+    const custom = window.getCustomOrderSourceById(key);
+    if (custom) return custom;
+    return { id: 'biasa', name: 'Kasir / Pelanggan Biasa', code: 'KSR', calcType: 'bayar', markupPct: 0, isOjol: false, color: '#2563eb', discountType: 'nominal', discountVal: 0 };
+};
+
+window.saveCustomOrderSources = async (list) => {
+    const safeList = Array.isArray(list) ? list : [];
+    window.rawBranchStoreSettings = window.rawBranchStoreSettings || {};
+    window.rawBranchStoreSettings.custom_order_sources = safeList;
+    window.storeSettings = window.storeSettings || {};
+    window.storeSettings.custom_order_sources = safeList;
+    try {
+        localStorage.setItem('mainstay_custom_order_sources', JSON.stringify(safeList));
+        localStorage.setItem('mainstay_store_settings', JSON.stringify(window.storeSettings));
+    } catch (e) {}
+    window.refreshPosOrderSourceSelect();
+    if (typeof window.renderKatalogOrderSourcesSummary === 'function') window.renderKatalogOrderSourcesSummary();
+    try {
+        await update(ref(db, 'store_settings'), { custom_order_sources: safeList });
+    } catch (e) {}
+};
+
+window.savePlatformManualDiscounts = async (discMap) => {
+    const clean = {
+        grabfood: { type: discMap?.grabfood?.type === 'persen' ? 'persen' : 'nominal', value: Math.max(0, Number(discMap?.grabfood?.value || 0)) },
+        gofood: { type: discMap?.gofood?.type === 'persen' ? 'persen' : 'nominal', value: Math.max(0, Number(discMap?.gofood?.value || 0)) },
+        shopeefood: { type: discMap?.shopeefood?.type === 'persen' ? 'persen' : 'nominal', value: Math.max(0, Number(discMap?.shopeefood?.value || 0)) }
+    };
+    window.rawBranchStoreSettings = window.rawBranchStoreSettings || {};
+    window.rawBranchStoreSettings.platform_manual_discounts = clean;
+    window.storeSettings = window.storeSettings || {};
+    window.storeSettings.platform_manual_discounts = clean;
+    try {
+        localStorage.setItem('mainstay_platform_manual_discounts', JSON.stringify(clean));
+        localStorage.setItem('mainstay_store_settings', JSON.stringify(window.storeSettings));
+    } catch (e) {}
+    window.refreshPosOrderSourceSelect();
+    if (typeof window.renderKatalogOrderSourcesSummary === 'function') window.renderKatalogOrderSourcesSummary();
+    try {
+        await update(ref(db, 'store_settings'), { platform_manual_discounts: clean });
+    } catch (e) {}
+};
+
+window.getKatalogOrderSourcesSummaryHtml = () => {
+    const esc = (v) => (typeof dialogService !== 'undefined' && typeof dialogService.escapeHtml === 'function')
+        ? dialogService.escapeHtml(String(v ?? ''))
+        : String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const customList = window.getCustomOrderSources();
+    const discMap = window.getPlatformManualDiscounts();
+    const chips = [];
+
+    const ojolMeta = [
+        { key: 'grabfood', code: 'GRB', color: '#064e3b' },
+        { key: 'gofood', code: 'GFD', color: '#22c55e' },
+        { key: 'shopeefood', code: 'SHP', color: '#f97316' }
+    ];
+    ojolMeta.forEach(p => {
+        const d = discMap[p.key];
+        if (d && Number(d.value) > 0) {
+            const lbl = d.type === 'persen' ? `Disc ${d.value}%` : `Disc Rp ${Number(d.value).toLocaleString('id-ID')}`;
+            chips.push(`<span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-[10px] font-black text-rose-700"><span style="background-color:${p.color};" class="w-2 h-2 rounded-full shrink-0"></span>${esc(p.code)}: ${esc(lbl)}</span>`);
+        }
+    });
+
+    customList.forEach(cs => {
+        const safeHex = /^#[0-9a-f]{6}$/i.test(String(cs.color || '')) ? cs.color : '#334155';
+        const txtC = typeof window.getReadableTextOnHex === 'function' ? window.getReadableTextOnHex(safeHex) : '#ffffff';
+        const modeTxt = cs.calcType === 'markup' ? `+${Number(cs.markupPct || 0)}%` : 'Bayar';
+        const dTxt = Number(cs.discountVal || 0) > 0
+            ? (cs.discountType === 'persen' ? ` • -${cs.discountVal}%` : ` • -Rp ${Number(cs.discountVal).toLocaleString('id-ID')}`)
+            : '';
+        chips.push(`<span class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-black text-slate-800"><span style="background-color:${safeHex};color:${txtC};" class="px-1.5 py-0.2 rounded text-[9px] font-black uppercase">${esc(cs.code)}</span><span>${esc(cs.name)}</span><span class="text-slate-500 font-bold">(${esc(modeTxt)}${esc(dTxt)})</span></span>`);
+    });
+
+    if (chips.length === 0) {
+        return '<span class="text-[10px] text-slate-400 font-medium">Bawaan aktif: Kasir Biasa (KSR), GrabFood, GoFood, ShopeeFood &amp; Suguhan (SGH). Klik <b>Tambah / Atur</b> untuk tambah sumber kustom atau diskon manual platform.</span>';
+    }
+    return chips.join('');
+};
+
+window.renderKatalogOrderSourcesSummary = () => {
+    const el = document.getElementById('katalog-order-sources-summary');
+    if (el) el.innerHTML = window.getKatalogOrderSourcesSummaryHtml();
+};
+
+window.refreshPosOrderSourceSelect = () => {
     const sel = document.getElementById('pos-tipe-pesanan');
     if (!sel) return;
+    const prevVal = sel.value || 'biasa';
     const cfg = window.getOjolMarkupConfig();
-    const labelMap = {
-        grabfood: `GrabFood (GRB - Markup +${cfg.grabfood}%)`,
-        gofood: `GoFood (GFD - Markup +${cfg.gofood}%)`,
-        shopeefood: `ShopeeFood (SHP - Markup +${cfg.shopeefood}%)`
+    const discMap = window.getPlatformManualDiscounts();
+    const customList = window.getCustomOrderSources();
+    const fmtDiscTag = (d) => {
+        if (!d || !d.value) return '';
+        return d.type === 'persen' ? ` • Disc ${d.value}%` : ` • Disc Rp ${Number(d.value).toLocaleString('id-ID')}`;
     };
-    Array.from(sel.options).forEach(opt => {
-        if (labelMap[opt.value]) opt.text = labelMap[opt.value];
+
+    const opts = [
+        { value: 'biasa', label: 'Kasir / Pelanggan Biasa (KSR)' },
+        { value: 'grabfood', label: `GrabFood (GRB - Markup +${cfg.grabfood}%${fmtDiscTag(discMap.grabfood)})` },
+        { value: 'gofood', label: `GoFood (GFD - Markup +${cfg.gofood}%${fmtDiscTag(discMap.gofood)})` },
+        { value: 'shopeefood', label: `ShopeeFood (SHP - Markup +${cfg.shopeefood}%${fmtDiscTag(discMap.shopeefood)})` },
+        { value: 'suguhan', label: 'Suguhan / Complimentary Owner (Rp 0)' }
+    ];
+    customList.forEach(cs => {
+        const modeTxt = cs.calcType === 'markup' ? `Markup +${cs.markupPct}%` : 'Bayar';
+        const dTxt = cs.discountVal > 0 ? (cs.discountType === 'persen' ? ` • Disc ${cs.discountVal}%` : ` • Disc Rp ${Number(cs.discountVal).toLocaleString('id-ID')}`) : '';
+        opts.push({ value: cs.id, label: `${cs.name} (${cs.code} - ${modeTxt}${dTxt})` });
     });
+
+    sel.innerHTML = opts.map(o => `<option value="${dialogService.escapeHtml(o.value)}">${dialogService.escapeHtml(o.label)}</option>`).join('');
+    sel.value = opts.some(o => o.value === prevVal) ? prevVal : 'biasa';
+
+    if (typeof window.onChangePosOrderSource === 'function') {
+        window.onChangePosOrderSource({ skipRenderCart: true });
+    }
+};
+
+window.onChangePosOrderSource = (opts = {}) => {
+    const sel = document.getElementById('pos-tipe-pesanan');
+    const sourceKey = sel ? sel.value : 'biasa';
+    const meta = window.getOrderSourceMeta(sourceKey);
+    const isKasirBiasa = meta.id === 'biasa';
+    const isSuguhan = meta.id === 'suguhan';
+    const isOjol = Boolean(meta.isOjol);
+    const isMejaOn = typeof window.isQrMejaFeatureEnabled === 'function' ? window.isQrMejaFeatureEnabled() : true;
+    const showMeja = isMejaOn && isKasirBiasa;
+
+    const kodeWrap = document.getElementById('pos-kode-pesanan-wrap');
+    const kodeLbl = document.getElementById('pos-kode-ojol-label');
+    const kodeInput = document.getElementById('pos-kode-ojol');
+    const namaInput = document.getElementById('pos-nama');
+    const namaReq = document.getElementById('pos-nama-req-badge');
+    const catWrap = document.getElementById('pos-catatan-wrap');
+    const catLbl = document.getElementById('pos-catatan-label-text');
+    const catReq = document.getElementById('pos-catatan-req-badge');
+    const catInput = document.getElementById('pos-catatan-pesanan');
+    const mejaInput = document.getElementById('pos-meja-input');
+    const mejaWrap = document.getElementById('pos-active-table-wrap');
+    const mejaLbl = document.getElementById('pos-active-table-label');
+
+    if (kodeWrap) kodeWrap.classList.toggle('hidden', !isOjol);
+    if (kodeLbl) kodeLbl.classList.toggle('hidden', !isOjol);
+    if (!isOjol && kodeInput) kodeInput.value = '';
+    if (mejaInput) {
+        mejaInput.classList.toggle('hidden', !showMeja);
+        mejaInput.style.display = showMeja ? '' : 'none';
+        mejaInput.disabled = !showMeja;
+        if (!showMeja) mejaInput.value = '';
+    }
+    if (!showMeja) {
+        window.posActiveTable = '';
+        if (mejaWrap) mejaWrap.classList.add('hidden');
+        if (mejaLbl) mejaLbl.innerText = 'Meja -';
+    }
+
+    if (namaReq) namaReq.classList.toggle('hidden', !isSuguhan);
+    if (namaInput) {
+        namaInput.required = isSuguhan;
+        namaInput.setAttribute('aria-required', isSuguhan ? 'true' : 'false');
+        namaInput.placeholder = isSuguhan
+            ? 'Nama Tamu / Penerima Suguhan (WAJIB)...'
+            : (isOjol ? 'Nama Pelanggan / Driver' : 'Nama Pelanggan (Kosong = Hamba Allah)');
+        namaInput.classList.toggle('border-rose-400', isSuguhan);
+        namaInput.classList.toggle('bg-indigo-50/40', isSuguhan);
+        namaInput.classList.toggle('border-gray-200', !isSuguhan);
+        if (!isSuguhan) namaInput.classList.remove('ring-2', 'ring-rose-500');
+    }
+
+    if (catReq) catReq.classList.toggle('hidden', !isSuguhan);
+    if (catLbl) catLbl.innerText = isSuguhan ? 'Catatan / Alasan Suguhan (WAJIB)' : 'Catatan Pesanan (Opsional)';
+    if (catWrap) {
+        catWrap.classList.toggle('bg-indigo-50/70', isSuguhan);
+        catWrap.classList.toggle('border-rose-300', isSuguhan);
+        catWrap.classList.toggle('bg-slate-50', !isSuguhan);
+        catWrap.classList.toggle('border-slate-200', !isSuguhan);
+        if (!isSuguhan) catWrap.classList.remove('ring-2', 'ring-rose-500');
+    }
+    if (catInput) {
+        catInput.required = isSuguhan;
+        catInput.setAttribute('aria-required', isSuguhan ? 'true' : 'false');
+        catInput.placeholder = isSuguhan
+            ? 'Wajib isi keperluan suguhan (mis: Jamuan tamu owner, tester menu, relasi)...'
+            : 'Tulis catatan pesanan di sini (mis: Es dipisah, less sugar, tanpa sedotan)...';
+    }
+
+    if (!opts.skipRenderCart && typeof window.renderKeranjangPOS === 'function' && document.getElementById('pos-keranjang-list')) {
+        window.renderKeranjangPOS();
+    }
+};
+
+window.bukaModalKelolaSumberPesanan = () => {
+    document.getElementById('modal-kelola-sumber-pesanan')?.remove();
+    const esc = (v) => dialogService.escapeHtml(v);
+    const palette = ['#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#ef4444', '#14b8a6', '#334155'];
+    const customList = window.getCustomOrderSources();
+    const discMap = window.getPlatformManualDiscounts();
+
+    const modal = document.createElement('div');
+    modal.id = 'modal-kelola-sumber-pesanan';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.className = 'fixed inset-0 z-[100025] bg-slate-950/75 flex items-center justify-center p-3 sm:p-4 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] touch-manipulation';
+
+    const renderCustomRows = () => {
+        const list = window.getCustomOrderSources();
+        if (list.length === 0) {
+            return '<p class="text-[11px] text-slate-400 italic text-center py-3 bg-slate-50 rounded-xl border border-dashed border-slate-200">Belum ada tipe sumber pesanan kustom.</p>';
+        }
+        return list.map(cs => {
+            const safeColor = /^#[0-9a-f]{6}$/i.test(String(cs.color || '')) ? cs.color : '#334155';
+            const txtC = window.getReadableTextOnHex(safeColor);
+            const discLabel = cs.discountVal > 0 ? (cs.discountType === 'persen' ? `Disc ${cs.discountVal}%` : `Disc Rp ${Number(cs.discountVal).toLocaleString('id-ID')}`) : 'Tanpa diskon';
+            const modeLabel = cs.calcType === 'markup' ? `Mark up +${cs.markupPct}%` : 'Bayar normal';
+            return `
+                <div class="flex items-center justify-between gap-2 p-2.5 bg-white border border-slate-200 rounded-xl">
+                    <div class="min-w-0 flex items-center gap-2">
+                        <span style="background-color:${safeColor};color:${txtC};" class="px-2 py-1 rounded-lg text-[10px] font-black uppercase shrink-0">${esc(cs.code)}</span>
+                        <div class="min-w-0">
+                            <p class="text-xs font-black text-slate-800 truncate">${esc(cs.name)}${cs.isOjol ? ' <span class="text-[9px] text-orange-600 font-bold">(Ojol)</span>' : ''}</p>
+                            <p class="text-[10px] text-slate-500 font-semibold truncate">${esc(modeLabel)} • ${esc(discLabel)}</p>
+                        </div>
+                    </div>
+                    <button type="button" data-del-src="${esc(cs.id)}" class="w-8 h-8 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 cursor-pointer transition active:scale-95" title="Hapus">
+                        <i class="fa-solid fa-trash-can text-xs"></i>
+                    </button>
+                </div>
+            `;
+        }).join('');
+    };
+
+    const ojolDiscRow = (key, label, dotHex) => {
+        const d = discMap[key] || { type: 'nominal', value: 0 };
+        return `
+            <div class="grid grid-cols-[minmax(0,1fr)_84px_100px] items-center gap-1.5">
+                <span class="text-[11px] font-black text-slate-700 flex items-center gap-1.5 truncate">
+                    <span style="background-color:${dotHex};" class="w-2.5 h-2.5 rounded-full shrink-0"></span>${esc(label)}
+                </span>
+                <select id="pmd-type-${key}" class="bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-700 outline-none focus:border-indigo-500">
+                    <option value="nominal"${d.type === 'nominal' ? ' selected' : ''}>Rp</option>
+                    <option value="persen"${d.type === 'persen' ? ' selected' : ''}>%</option>
+                </select>
+                <input type="number" id="pmd-val-${key}" min="0" value="${Number(d.value || 0)}" placeholder="0" class="bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-[11px] font-black text-right text-slate-900 outline-none focus:border-indigo-500 tabular-nums">
+            </div>
+        `;
+    };
+
+    modal.innerHTML = `
+        <div data-src-card class="bg-white w-full max-w-md rounded-3xl shadow-2xl border border-slate-200 flex flex-col max-h-[90vh] overflow-hidden opacity-0 scale-[0.94] translate-y-3 sm:scale-[0.96] sm:translate-y-0 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[transform,opacity]">
+            <div class="bg-slate-900 px-4 py-3.5 flex items-center justify-between gap-2 text-white shrink-0">
+                <div class="min-w-0">
+                    <h3 class="text-sm font-black truncate">Sumber Pesanan &amp; Diskon Platform</h3>
+                    <p class="text-[10px] text-slate-400 truncate">Tambah tipe sumber kustom &amp; atur diskon manual merchant</p>
+                </div>
+                <button type="button" data-src-close class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0 cursor-pointer transition active:scale-95">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+
+            <div class="p-4 overflow-y-auto space-y-4">
+                <!-- FORM TAMBAH TIPE BARU -->
+                <div class="p-3.5 bg-indigo-50/60 border border-indigo-200 rounded-2xl space-y-2.5">
+                    <h4 class="text-[11px] font-black uppercase text-indigo-900 flex items-center gap-1.5">
+                        <i class="fa-solid fa-circle-plus text-indigo-600"></i> Tambah Tipe Sumber Pesanan
+                    </h4>
+                    <div class="grid grid-cols-[minmax(0,1fr)_84px] gap-2">
+                        <input type="text" id="new-src-name" placeholder="Nama (Cth: TikTok Food / Event)" class="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-indigo-500">
+                        <input type="text" id="new-src-code" maxlength="3" placeholder="Kode" class="bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs font-black text-center uppercase text-slate-900 outline-none focus:border-indigo-500">
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[9px] font-black uppercase text-slate-500 mb-1">Tipe Perhitungan</label>
+                            <select id="new-src-calc" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
+                                <option value="bayar">Bayar (Normal)</option>
+                                <option value="markup">Mark up (%)</option>
+                            </select>
+                        </div>
+                        <div id="new-src-markup-wrap" class="hidden">
+                            <label class="block text-[9px] font-black uppercase text-slate-500 mb-1">Persen Mark up (%)</label>
+                            <input type="number" id="new-src-markup" min="0" max="150" value="20" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-black text-slate-900 outline-none focus:border-indigo-500 tabular-nums">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-[84px_minmax(0,1fr)] gap-2 items-end">
+                        <div>
+                            <label class="block text-[9px] font-black uppercase text-slate-500 mb-1">Diskon</label>
+                            <select id="new-src-disc-type" class="w-full bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
+                                <option value="nominal">Rp</option>
+                                <option value="persen">%</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[9px] font-black uppercase text-slate-500 mb-1">Diskon Manual Platform</label>
+                            <input type="number" id="new-src-disc-val" min="0" value="0" placeholder="0" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-900 outline-none focus:border-indigo-500 tabular-nums">
+                        </div>
+                    </div>
+
+                    <label class="flex items-center gap-2 text-[11px] font-bold text-slate-700 cursor-pointer">
+                        <input type="checkbox" id="new-src-is-ojol" class="w-4 h-4 rounded text-orange-500">
+                        <span>Kategori Ojol (munculkan kolom Kode Pesanan)</span>
+                    </label>
+
+                    <div class="space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[9px] font-black uppercase text-slate-500">Warna Ciri Khas di Tampilan Staff</span>
+                            <span id="new-src-color-preview" style="background-color:#0ea5e9;color:#ffffff;" class="px-2 py-0.5 rounded text-[9px] font-black uppercase">PREVIEW</span>
+                        </div>
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            ${palette.map(hex => `<button type="button" data-pick-color="${hex}" style="background-color:${hex};" class="w-7 h-7 rounded-full border-2 ${hex === '#0ea5e9' ? 'border-slate-900 scale-110' : 'border-white shadow-sm'} cursor-pointer transition"></button>`).join('')}
+                            <input type="color" id="new-src-color-input" value="#0ea5e9" class="w-7 h-7 rounded-full border border-slate-300 cursor-pointer p-0 overflow-hidden" title="Warna Kustom">
+                        </div>
+                    </div>
+
+                    <button type="button" id="btn-save-new-src" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-1.5 shadow-sm">
+                        <i class="fa-solid fa-plus"></i> Tambah Tipe Sumber Pesanan
+                    </button>
+                </div>
+
+                <!-- DAFTAR SUMBER KUSTOM -->
+                <div class="space-y-2">
+                    <h4 class="text-[11px] font-black uppercase text-slate-600">Daftar Tipe Kustom (<span id="custom-src-count">${customList.length}</span>)</h4>
+                    <div id="custom-src-list" class="space-y-1.5">${renderCustomRows()}</div>
+                </div>
+
+                <!-- DISKON MANUAL PLATFORM MERCHANT OJOL -->
+                <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
+                    <h4 class="text-[11px] font-black uppercase text-slate-700 flex items-center gap-1.5">
+                        <i class="fa-solid fa-tags text-rose-500"></i> Diskon Manual Platform Merchant Ojol
+                    </h4>
+                    ${ojolDiscRow('grabfood', 'GrabFood (GRB)', '#064e3b')}
+                    ${ojolDiscRow('gofood', 'GoFood (GFD)', '#22c55e')}
+                    ${ojolDiscRow('shopeefood', 'ShopeeFood (SHP)', '#f97316')}
+                    <button type="button" id="btn-save-pmd" class="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white text-xs font-black transition cursor-pointer">
+                        Simpan Diskon Platform Ojol
+                    </button>
+                </div>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(modal);
+    const cardEl = modal.querySelector('[data-src-card]');
+    dialogService.animateIn(modal, cardEl);
+
+    let closing = false;
+    const close = () => {
+        if (closing) return;
+        closing = true;
+        document.removeEventListener('keydown', onKey);
+        dialogService.animateOut(modal, cardEl);
+    };
+    const onKey = (ev) => { if (ev.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+    modal.querySelector('[data-src-close]')?.addEventListener('click', close);
+
+    const calcSel = modal.querySelector('#new-src-calc');
+    const markupWrap = modal.querySelector('#new-src-markup-wrap');
+    const isOjolChk = modal.querySelector('#new-src-is-ojol');
+    const colorInp = modal.querySelector('#new-src-color-input');
+    const previewEl = modal.querySelector('#new-src-color-preview');
+    const nameInp = modal.querySelector('#new-src-name');
+    const codeInp = modal.querySelector('#new-src-code');
+
+    const updatePreview = () => {
+        const hex = colorInp?.value || '#0ea5e9';
+        const txt = window.getReadableTextOnHex(hex);
+        if (previewEl) {
+            previewEl.style.backgroundColor = hex;
+            previewEl.style.color = txt;
+            previewEl.innerText = (nameInp?.value || 'PREVIEW').trim().toUpperCase().slice(0, 14);
+        }
+    };
+
+    calcSel?.addEventListener('change', () => {
+        const isMarkup = calcSel.value === 'markup';
+        markupWrap?.classList.toggle('hidden', !isMarkup);
+        if (isOjolChk && isMarkup) isOjolChk.checked = true;
+    });
+    nameInp?.addEventListener('input', updatePreview);
+    colorInp?.addEventListener('input', () => {
+        modal.querySelectorAll('[data-pick-color]').forEach(b => b.classList.remove('border-slate-900', 'scale-110'));
+        updatePreview();
+    });
+    modal.querySelectorAll('[data-pick-color]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const hex = btn.getAttribute('data-pick-color') || '#0ea5e9';
+            if (colorInp) colorInp.value = hex;
+            modal.querySelectorAll('[data-pick-color]').forEach(b => {
+                const active = b === btn;
+                b.classList.toggle('border-slate-900', active);
+                b.classList.toggle('scale-110', active);
+                b.classList.toggle('border-white', !active);
+            });
+            updatePreview();
+        });
+    });
+
+    const bindDeleteBtns = () => {
+        modal.querySelectorAll('[data-del-src]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const idDel = btn.getAttribute('data-del-src');
+                const nextList = window.getCustomOrderSources().filter(x => x.id !== idDel);
+                await window.saveCustomOrderSources(nextList);
+                const listEl = modal.querySelector('#custom-src-list');
+                if (listEl) listEl.innerHTML = renderCustomRows();
+                const cntEl = modal.querySelector('#custom-src-count');
+                if (cntEl) cntEl.innerText = String(nextList.length);
+                bindDeleteBtns();
+                window.tampilkanNotifikasi?.('Tipe sumber pesanan dihapus.', 'info');
+            });
+        });
+    };
+    bindDeleteBtns();
+
+    modal.querySelector('#btn-save-new-src')?.addEventListener('click', async () => {
+        const nm = String(nameInp?.value || '').trim();
+        if (nm.length < 2) {
+            window.tampilkanNotifikasi?.('Nama tipe sumber pesanan wajib diisi.', 'warning');
+            nameInp?.focus();
+            return;
+        }
+        const rawCode = String(codeInp?.value || nm.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3)).toUpperCase().slice(0, 3) || 'SRC';
+        const slug = nm.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24) || `src_${Date.now()}`;
+        const existing = window.getCustomOrderSources();
+        const calcType = calcSel?.value === 'markup' ? 'markup' : 'bayar';
+        const newSrc = {
+            id: existing.some(x => x.id === slug) ? `${slug}_${String(Date.now()).slice(-4)}` : slug,
+            name: nm,
+            code: rawCode,
+            calcType,
+            markupPct: calcType === 'markup' ? Math.max(0, Math.min(150, Number(modal.querySelector('#new-src-markup')?.value || 0))) : 0,
+            discountType: modal.querySelector('#new-src-disc-type')?.value === 'persen' ? 'persen' : 'nominal',
+            discountVal: Math.max(0, Number(modal.querySelector('#new-src-disc-val')?.value || 0)),
+            color: /^#[0-9a-f]{6}$/i.test(String(colorInp?.value || '')) ? colorInp.value : '#0ea5e9',
+            isOjol: Boolean(isOjolChk?.checked)
+        };
+        const updatedList = [...existing, newSrc];
+        await window.saveCustomOrderSources(updatedList);
+        const listEl = modal.querySelector('#custom-src-list');
+        if (listEl) listEl.innerHTML = renderCustomRows();
+        const cntEl = modal.querySelector('#custom-src-count');
+        if (cntEl) cntEl.innerText = String(updatedList.length);
+        bindDeleteBtns();
+        if (nameInp) nameInp.value = '';
+        if (codeInp) codeInp.value = '';
+        const dVal = modal.querySelector('#new-src-disc-val');
+        if (dVal) dVal.value = '0';
+        updatePreview();
+        window.tampilkanNotifikasi?.(`Tipe sumber "${nm}" ditambahkan!`, 'success');
+    });
+
+    modal.querySelector('#btn-save-pmd')?.addEventListener('click', async () => {
+        const nextDisc = {
+            grabfood: { type: modal.querySelector('#pmd-type-grabfood')?.value || 'nominal', value: Number(modal.querySelector('#pmd-val-grabfood')?.value || 0) },
+            gofood: { type: modal.querySelector('#pmd-type-gofood')?.value || 'nominal', value: Number(modal.querySelector('#pmd-val-gofood')?.value || 0) },
+            shopeefood: { type: modal.querySelector('#pmd-type-shopeefood')?.value || 'nominal', value: Number(modal.querySelector('#pmd-val-shopeefood')?.value || 0) }
+        };
+        await window.savePlatformManualDiscounts(nextDisc);
+        if (typeof window.renderKeranjangPOS === 'function') window.renderKeranjangPOS();
+        window.tampilkanNotifikasi?.('Diskon manual platform Ojol tersimpan.', 'success');
+    });
+};
+
+window._openOrderSourceManagerModal = window.bukaModalKelolaSumberPesanan;
+window._orderSourceManagerReady = true;
+document.getElementById('modal-kelola-sumber-pesanan-loading')?.remove();
+if (window._pendingOpenOrderSourceModal) {
+    window._pendingOpenOrderSourceModal = false;
+    setTimeout(() => {
+        if (typeof window.bukaModalKelolaSumberPesanan === 'function') {
+            window.bukaModalKelolaSumberPesanan();
+        }
+    }, 30);
+}
+
+window.applyOjolMarkupToPosUI = () => {
+    window.refreshPosOrderSourceSelect();
     if (typeof window.renderKeranjangPOS === 'function' && document.getElementById('pos-keranjang-list')) {
         window.renderKeranjangPOS();
     }
@@ -28199,21 +29095,24 @@ window.isQrMejaFeatureEnabled = () => {
 
 window.applyQrMejaVisibility = () => {
     const isEnabled = window.isQrMejaFeatureEnabled();
+    const curSrc = String(document.getElementById('pos-tipe-pesanan')?.value || 'biasa').toLowerCase().trim();
+    const showMeja = isEnabled && curSrc === 'biasa';
     const gridEl = document.getElementById('pos-nama-meja-grid');
     const inputEl = document.getElementById('pos-meja-input');
     const wrapEl = document.getElementById('pos-active-table-wrap');
     const lblEl = document.getElementById('pos-active-table-label');
 
     if (inputEl) {
-        inputEl.classList.toggle('hidden', !isEnabled);
-        inputEl.style.display = isEnabled ? '' : 'none';
-        if (!isEnabled) inputEl.value = '';
+        inputEl.classList.toggle('hidden', !showMeja);
+        inputEl.style.display = showMeja ? '' : 'none';
+        inputEl.disabled = !showMeja;
+        if (!showMeja) inputEl.value = '';
     }
     if (gridEl) {
         gridEl.classList.remove('grid', 'grid-cols-[minmax(0,1fr)_88px]', 'grid-cols-1');
         gridEl.classList.add('flex', 'items-center', 'gap-2');
     }
-    if (!isEnabled) {
+    if (!showMeja) {
         window.posActiveTable = '';
         if (wrapEl) wrapEl.classList.add('hidden');
         if (lblEl) lblEl.innerText = 'Meja -';
@@ -48317,9 +49216,10 @@ window.updateFormPromoPreview = () => {
 window.updateMenuHppPreview = () => {
     const priceVal = Number(document.getElementById('fm-price')?.value || 0);
     const hppVal = Number(document.getElementById('fm-hpp')?.value || 0);
-    const ojolPct = Math.max(0, Number(document.getElementById('fm-ojol-pct')?.value ?? 20));
-    const qrisPct = Math.max(0, Number(document.getElementById('fm-qris-pct')?.value ?? 0.7));
-    const wastePct = Math.max(0, Number(document.getElementById('fm-waste-pct')?.value ?? 3));
+    const fcDef = typeof window.getFinanceConfig === 'function' ? window.getFinanceConfig() : {};
+    const ojolPct = Math.max(0, Number(fcDef.defaultOjolCommPct ?? 20));
+    const qrisPct = Math.max(0, Number(fcDef.defaultQrisAdminPct ?? 0.7));
+    const wastePct = Math.max(0, Number(fcDef.defaultWastePct ?? 3));
     const isPromo = document.getElementById('fm-promo')?.checked;
     const promoType = document.getElementById('fm-promo-type')?.value || 'nominal';
     const promoRaw = Number(document.getElementById('fm-promo-val')?.value || 0);
@@ -48584,9 +49484,10 @@ window.simpanMenuBaru = async () => {
         }
     }
 
-    const ojolFeePct = Math.max(0, Number(document.getElementById('fm-ojol-pct')?.value ?? 20));
-    const qrisFeePct = Math.max(0, Number(document.getElementById('fm-qris-pct')?.value ?? 0.7));
-    const wastePct = Math.max(0, Number(document.getElementById('fm-waste-pct')?.value ?? 3));
+    const fcDefSave = typeof window.getFinanceConfig === 'function' ? window.getFinanceConfig() : {};
+    const ojolFeePct = Math.max(0, Number(fcDefSave.defaultOjolCommPct ?? 20));
+    const qrisFeePct = Math.max(0, Number(fcDefSave.defaultQrisAdminPct ?? 0.7));
+    const wastePct = Math.max(0, Number(fcDefSave.defaultWastePct ?? 3));
     const effSellForMargin = isPromo ? promoPrice : basePrice;
     const netMarginRp = effSellForMargin - hppCost - Math.round(effSellForMargin * (((ojolFeePct + qrisFeePct) / 2) / 100)) - Math.round(effSellForMargin * (wastePct / 100));
     const netMarginPct = effSellForMargin > 0 ? Number(((netMarginRp / effSellForMargin) * 100).toFixed(1)) : 0;
@@ -51160,12 +52061,26 @@ window.renderKeranjangPOS = () => {
     }
 
     let subtotalMurni = 0;
-    const markupPct = typeof window.getOjolMarkupPercentForChannel === 'function'
-        ? Number(window.getOjolMarkupPercentForChannel(tipePesanan) || 0)
-        : (tipePesanan !== 'biasa' && tipePesanan !== 'lainnya' ? 20 : 0);
+    const sourceMeta = typeof window.getOrderSourceMeta === 'function'
+        ? window.getOrderSourceMeta(tipePesanan)
+        : { id: tipePesanan, calcType: 'bayar', markupPct: 0, isOjol: false, discountType: 'nominal', discountVal: 0 };
+    const isSuguhanMode = sourceMeta.id === 'suguhan';
+    const markupPct = isSuguhanMode
+        ? 0
+        : (sourceMeta.calcType === 'markup'
+            ? Number(sourceMeta.markupPct || 0)
+            : (typeof window.getOjolMarkupPercentForChannel === 'function' ? Number(window.getOjolMarkupPercentForChannel(tipePesanan) || 0) : 0));
+    const badgeDiscount = document.getElementById('pos-badge-discount');
     let pengaliHarga = 1 + (markupPct / 100);
-    if (markupPct > 0) {
-        if (infoMarkup) infoMarkup.innerText = `Harga otomatis dinaikkan ${markupPct}% sesuai pengaturan Mark-Up Ojol di Katalog Menu.`;
+    if (isSuguhanMode) {
+        if (infoMarkup) infoMarkup.innerText = 'Mode Suguhan (Rp 0) — Nama, Catatan & PIN Owner wajib.';
+        if (badgeMarkup) {
+            badgeMarkup.innerText = 'Suguhan • PIN Owner';
+            badgeMarkup.classList.remove('hidden');
+        }
+        if (badgeDiscount) badgeDiscount.classList.add('hidden');
+    } else if (markupPct > 0) {
+        if (infoMarkup) infoMarkup.innerText = `Harga otomatis dinaikkan ${markupPct}% (${sourceMeta.name}).`;
         if (badgeMarkup) {
             badgeMarkup.innerText = `Markup Aktif (+${markupPct}%)`;
             badgeMarkup.classList.remove('hidden');
@@ -51173,6 +52088,16 @@ window.renderKeranjangPOS = () => {
     } else {
         if (infoMarkup) infoMarkup.innerText = "Harga normal tanpa penyesuaian.";
         if (badgeMarkup) badgeMarkup.classList.add('hidden');
+    }
+    if (!isSuguhanMode && badgeDiscount) {
+        if (Number(sourceMeta.discountVal || 0) > 0) {
+            badgeDiscount.innerText = sourceMeta.discountType === 'persen'
+                ? `Disc Platform ${sourceMeta.discountVal}%`
+                : `Disc Platform Rp ${Number(sourceMeta.discountVal).toLocaleString('id-ID')}`;
+            badgeDiscount.classList.remove('hidden');
+        } else {
+            badgeDiscount.classList.add('hidden');
+        }
     }
 
     const verifyBanner = document.getElementById('pos-discount-verify-banner');
@@ -51244,7 +52169,7 @@ window.renderKeranjangPOS = () => {
                         ${varianDisplay ? `<p class="text-[10px] text-blue-600 font-bold mt-0.5 break-words">${varianDisplay}</p>` : ''}
                         <div class="flex items-center gap-1.5 flex-wrap mt-0.5 tabular-nums">
                             ${hasItemDiscount ? `<span class="text-[10px] text-slate-400 line-through">Rp ${hargaAsliFinalItem.toLocaleString('id-ID')}</span>` : ''}
-                            <p class="text-[10px] ${hasItemDiscount ? 'text-emerald-700 font-black' : 'text-slate-500'}">Rp ${hargaFinalItem.toLocaleString('id-ID')} / porsi ${tipePesanan !== 'biasa' ? '<span class="text-[9px] text-blue-500 font-bold">(Ojol)</span>' : ''}</p>
+                            <p class="text-[10px] ${hasItemDiscount ? 'text-emerald-700 font-black' : 'text-slate-500'}">Rp ${hargaFinalItem.toLocaleString('id-ID')} / porsi ${isSuguhanMode ? '<span class="text-[9px] text-indigo-600 font-bold">(Suguhan)</span>' : (sourceMeta.isOjol ? '<span class="text-[9px] text-blue-500 font-bold">(Ojol)</span>' : (markupPct > 0 ? `<span class="text-[9px] text-blue-500 font-bold">(+${markupPct}%)</span>` : ''))}</p>
                         </div>
                         ${hasItemDiscount ? `<p class="text-[9.5px] font-black text-emerald-700 mt-0.5 tabular-nums">Verifikasi Hemat: -Rp ${itemSavings.toLocaleString('id-ID')}</p>` : ''}
                     </div>
@@ -51316,18 +52241,29 @@ window.renderKeranjangPOS = () => {
     }
     wadah.innerHTML = cartRows.join('');
 
-    posTotalTagihan = Math.max(0, subtotalMurni - diskonVoucher);
+    let diskonPlatformManual = 0;
+    if (!isSuguhanMode && Number(sourceMeta.discountVal || 0) > 0 && subtotalMurni > 0) {
+        diskonPlatformManual = sourceMeta.discountType === 'persen'
+            ? Math.round(subtotalMurni * Math.min(100, Number(sourceMeta.discountVal)) / 100)
+            : Number(sourceMeta.discountVal);
+        diskonPlatformManual = Math.min(Math.max(0, subtotalMurni - diskonVoucher), diskonPlatformManual);
+    }
+
+    posTotalTagihan = isSuguhanMode ? 0 : Math.max(0, subtotalMurni - diskonVoucher - diskonPlatformManual);
 
     // Tampilkan banner verifikasi diskon di atas list keranjang POS
-    const totalPotonganSemua = totalProductDiscount + diskonVoucher;
+    const totalPotonganSemua = totalProductDiscount + diskonVoucher + diskonPlatformManual;
     if (verifyBanner) {
-        if (totalPotonganSemua > 0) {
+        if (totalPotonganSemua > 0 && !isSuguhanMode) {
             const parts = [];
             if (totalProductDiscount > 0) {
                 parts.push(`${discountedItemCount} porsi harga promo (-Rp ${totalProductDiscount.toLocaleString('id-ID')})`);
             }
             if (diskonVoucher > 0) {
                 parts.push(`Voucher (-Rp ${diskonVoucher.toLocaleString('id-ID')})`);
+            }
+            if (diskonPlatformManual > 0) {
+                parts.push(`Diskon ${sourceMeta.name} (-Rp ${diskonPlatformManual.toLocaleString('id-ID')})`);
             }
             if (verifyText) {
                 verifyText.innerHTML = `Verifikasi Potongan: ${parts.join(' + ')} • <strong>Total Hemat Rp ${totalPotonganSemua.toLocaleString('id-ID')}</strong>`;
@@ -51343,16 +52279,23 @@ window.renderKeranjangPOS = () => {
     const posDiscLbl = document.getElementById('pos-discount-label');
     const posDiscVal = document.getElementById('pos-discount-val');
     if (posDiscWrap) {
-        if (totalPotonganSemua > 0) {
+        if (isSuguhanMode) {
+            if (posSubEl) posSubEl.innerText = "Rp " + subtotalMurni.toLocaleString('id-ID');
+            if (posDiscLbl) posDiscLbl.innerHTML = `<i class="fa-solid fa-mug-hot text-[10px]"></i> Suguhan Owner:`;
+            if (posDiscVal) posDiscVal.innerText = `-Rp ${subtotalMurni.toLocaleString('id-ID')}`;
+            posDiscWrap.classList.remove('hidden');
+        } else if (totalPotonganSemua > 0) {
             if (posSubEl) posSubEl.innerText = "Rp " + subtotalOriginalMurni.toLocaleString('id-ID');
             if (posDiscLbl) {
                 const vNamePos = window.posAppliedVoucher ? (window.posAppliedVoucher.kode || window.posAppliedVoucher.code || 'Voucher') : '';
-                if (totalProductDiscount > 0 && diskonVoucher > 0) {
-                    posDiscLbl.innerHTML = `<i class="fa-solid fa-tag text-[10px]"></i> Diskon Menu + ${vNamePos}:`;
+                if (diskonPlatformManual > 0 && diskonVoucher === 0 && totalProductDiscount === 0) {
+                    posDiscLbl.innerHTML = `<i class="fa-solid fa-tag text-[10px]"></i> Diskon ${dialogService.escapeHtml(sourceMeta.name)}:`;
+                } else if (totalProductDiscount > 0 && (diskonVoucher > 0 || diskonPlatformManual > 0)) {
+                    posDiscLbl.innerHTML = `<i class="fa-solid fa-tag text-[10px]"></i> Diskon Gabungan:`;
                 } else if (totalProductDiscount > 0) {
                     posDiscLbl.innerHTML = `<i class="fa-solid fa-tag text-[10px]"></i> Potongan Diskon Menu:`;
                 } else {
-                    posDiscLbl.innerHTML = `<i class="fa-solid fa-tag text-[10px]"></i> Diskon (${vNamePos}):`;
+                    posDiscLbl.innerHTML = `<i class="fa-solid fa-tag text-[10px]"></i> Diskon (${dialogService.escapeHtml(vNamePos)}):`;
                 }
             }
             if (posDiscVal) posDiscVal.innerText = `-Rp ${totalPotonganSemua.toLocaleString('id-ID')}`;
@@ -51427,6 +52370,7 @@ window.bukaPanelKasirManual = () => {
         try {
             if (typeof window.applyQrMejaVisibility === 'function') window.applyQrMejaVisibility();
             if (typeof window.applyOjolMarkupToPosUI === 'function') window.applyOjolMarkupToPosUI();
+            if (typeof window.onChangePosOrderSource === 'function') window.onChangePosOrderSource({ skipRenderCart: true });
         } catch(e) {}
         try {
             if (typeof renderKeranjangPOS === 'function') renderKeranjangPOS();
@@ -51643,6 +52587,141 @@ window.prosesOrderanPOS = async () => {
         }
     }
     
+    const tipePesananElEarly = document.getElementById('pos-tipe-pesanan');
+    const tipePesananEarly = tipePesananElEarly ? tipePesananElEarly.value : 'biasa';
+    const sourceMetaOrder = typeof window.getOrderSourceMeta === 'function'
+        ? window.getOrderSourceMeta(tipePesananEarly)
+        : { id: tipePesananEarly, name: tipePesananEarly, isOjol: false, color: '#2563eb' };
+    const isSuguhanOrder = !isPosPreOrder && sourceMetaOrder.id === 'suguhan';
+    const posCatatanValEarly = String(document.getElementById('pos-catatan-pesanan')?.value || '').trim();
+    const inputNamaEarly = String(document.getElementById('pos-nama')?.value || '').trim();
+
+    if (isSuguhanOrder) {
+        const namaEl = document.getElementById('pos-nama');
+        const catEl = document.getElementById('pos-catatan-pesanan');
+        const catWrapEl = document.getElementById('pos-catatan-wrap');
+        if (!inputNamaEarly || inputNamaEarly.length < 2 || inputNamaEarly.toLowerCase() === 'hamba allah') {
+            if (namaEl) {
+                namaEl.classList.add('ring-2', 'ring-rose-500');
+                namaEl.focus();
+                namaEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setTimeout(() => namaEl.classList.remove('ring-2', 'ring-rose-500'), 2200);
+            }
+            window.tampilkanNotifikasi?.('Suguhan WAJIB mengisi Nama tamu / penerima!', 'warning');
+            return;
+        }
+        if (!posCatatanValEarly || posCatatanValEarly.length < 2) {
+            if (catWrapEl) {
+                catWrapEl.classList.add('ring-2', 'ring-rose-500');
+                setTimeout(() => catWrapEl.classList.remove('ring-2', 'ring-rose-500'), 2200);
+            }
+            if (catEl) {
+                catEl.focus();
+                catEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            window.tampilkanNotifikasi?.('Suguhan WAJIB mengisi Catatan / alasan suguhan!', 'warning');
+            return;
+        }
+        let totalCupsPreview = 0;
+        (posKeranjang || []).forEach(it => { totalCupsPreview += Math.max(1, Number(it.qty || 1)); });
+
+        // WAJIB verifikasi PIN Owner sebelum mencatat orderan Suguhan
+        const enteredOwnerPin = (typeof dialogService !== 'undefined' && typeof dialogService.promptPin === 'function')
+            ? await dialogService.promptPin(
+                'Otorisasi PIN Owner',
+                `Masukkan PIN Owner untuk mencatat Suguhan a.n. ${inputNamaEarly} (${totalCupsPreview} cup).`
+            )
+            : null;
+        if (enteredOwnerPin === null) return;
+        const cleanPinSuguhan = String(enteredOwnerPin || '').trim();
+        if (!cleanPinSuguhan) {
+            window.tampilkanNotifikasi?.('PIN Owner wajib diisi untuk orderan Suguhan!', 'warning');
+            return;
+        }
+        const pinCheck = typeof window.verifyOwnerPinFast === 'function'
+            ? await window.verifyOwnerPinFast(cleanPinSuguhan)
+            : { valid: cleanPinSuguhan === String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : '888888') || cleanPinSuguhan === '888888', ownerName: 'Owner' };
+        if (!pinCheck || !pinCheck.valid) {
+            window.tampilkanNotifikasi?.('PIN Owner salah! Orderan Suguhan dibatalkan.', 'error');
+            return;
+        }
+
+        const nowMs = Date.now();
+        const isoDate = typeof window.getWibDateIso === 'function' ? window.getWibDateIso(nowMs) : new Date(nowMs).toISOString().slice(0, 10);
+        const timeWib = typeof window.getWibTimeStr === 'function' ? window.getWibTimeStr(nowMs) : new Date(nowMs).toTimeString().slice(0, 5);
+        const petugasSuguhan = String(localStorage.getItem('mainstay_staff_name') || 'Owner').replace(/\s*\(\s*master\s*\)/i, '').trim() || 'Owner';
+        const logRef = push(ref(db, 'complimentary_logs'));
+        const logId = logRef.key || `comp_${nowMs}`;
+        let totalCups = 0;
+        let totalHppRp = 0;
+        let totalRetailRp = 0;
+        const compItems = (posKeranjang || []).map(it => {
+            const qty = Math.max(1, Number(it.qty || 1));
+            const rawKey = it.rawMenuKey || (it.key && String(it.key).includes('_') ? String(it.key).split('_')[0] : it.key) || it.id || '';
+            const menuObj = (typeof globalMenus === 'object' && globalMenus && globalMenus[rawKey]) || {};
+            const unitHpp = Math.max(0, Number(menuObj.hpp || it.hpp || 0));
+            const unitRetail = Math.max(0, Number(it.harga || it.price || 0));
+            totalCups += qty;
+            totalHppRp += unitHpp * qty;
+            totalRetailRp += unitRetail * qty;
+            return {
+                key: rawKey,
+                name: String(it.nama || it.name || 'Menu').trim(),
+                qty,
+                unitHpp,
+                unitRetail,
+                varian: String(it.varian || it.notes || 'Normal').trim()
+            };
+        });
+        const compRecord = {
+            id: logId,
+            status: 'active',
+            category: 'jamuan',
+            guestName: inputNamaEarly,
+            note: posCatatanValEarly,
+            items: compItems,
+            totalCups,
+            totalHppRp,
+            totalRetailValueRp: totalRetailRp,
+            authMethod: 'owner_pin',
+            authorizedBy: pinCheck.ownerName || 'Owner',
+            staffName: petugasSuguhan,
+            branchId: window.ACTIVE_BRANCH_ID || 'pusat',
+            timestamp: nowMs,
+            isoDate,
+            timeWib,
+            omzetRp: 0,
+            cashImpactRp: 0
+        };
+        try {
+            await set(logRef, compRecord);
+        } catch (e) {}
+        window.globalComplimentaryLogs = window.globalComplimentaryLogs || {};
+        window.globalComplimentaryLogs[logId] = compRecord;
+        if (typeof window.catatLogAktivitas === 'function') {
+            window.catatLogAktivitas({
+                category: 'complimentary',
+                actionType: 'Suguhan Owner',
+                targetType: 'complimentary',
+                targetKey: logId,
+                targetName: `Suguhan • ${inputNamaEarly}`,
+                beforeVal: `${totalCups} cup`,
+                afterVal: `HPP ${formatRupiah(totalHppRp)} (Omzet Rp 0)`,
+                summary: `Suguhan a.n. ${inputNamaEarly} (${totalCups} cup) dicatat dari POS Kasir oleh ${petugasSuguhan}. Catatan: ${posCatatanValEarly}`
+            });
+        }
+        posKeranjang = [];
+        try { sessionStorage.removeItem('mainstay_pos_keranjang'); } catch (e) {}
+        if (document.getElementById('pos-nama')) document.getElementById('pos-nama').value = '';
+        if (document.getElementById('pos-catatan-pesanan')) document.getElementById('pos-catatan-pesanan').value = '';
+        if (document.getElementById('pos-wa')) document.getElementById('pos-wa').value = '';
+        if (document.getElementById('pos-kode-ojol')) document.getElementById('pos-kode-ojol').value = '';
+        if (typeof renderKeranjangPOS === 'function') renderKeranjangPOS();
+        if (typeof window.tutupPanelKasirManual === 'function') window.tutupPanelKasirManual();
+        window.tampilkanNotifikasi?.(`Suguhan a.n. ${inputNamaEarly} (${totalCups} cup) berhasil dicatat! Omzet & kas tidak terpengaruh.`, 'success', 4200);
+        return;
+    }
+
     if (nominalUang < finalTotal) {
         alert("Nominal uang yang diterima masih kurang dari total tagihan! Pre-order wajib lunas 100%.");
         return;
@@ -51651,8 +52730,11 @@ window.prosesOrderanPOS = async () => {
     const kembalian = Math.max(0, nominalUang - finalTotal);
     const tipePesananEl = document.getElementById('pos-tipe-pesanan');
     const tipePesanan = tipePesananEl ? tipePesananEl.value : 'biasa';
+    const kodePesananOjol = sourceMetaOrder.isOjol
+        ? String(document.getElementById('pos-kode-ojol')?.value || '').trim().toUpperCase()
+        : '';
     
-    // Format kode pesanan sesuai tipe: KSR, GRB, GFD, SHP, OTH (dan CSH untuk self-order)
+    // Format kode pesanan sesuai tipe: KSR, GRB, GFD, SHP, SGH, atau kode kustom (dan CSH untuk self-order)
     // 4 digit pertama DDMM, 3 digit terakhir nomor urutan masuk global harian
     const idTransaksi = typeof window.generateDailyOrderId === 'function' 
         ? window.generateDailyOrderId(isPosPreOrder ? 'preorder' : tipePesanan) 
@@ -51712,11 +52794,12 @@ window.prosesOrderanPOS = async () => {
     const nowTimestamp = Date.now();
 
     const subtotalPosKotor = formattedItems.reduce((acc, it) => acc + (it.harga * it.qty), 0);
-    const diskonPosNominal = window.posAppliedVoucher ? Math.max(0, subtotalPosKotor - finalTotal) : 0;
+    const diskonPosNominal = (window.posAppliedVoucher || Number(sourceMetaOrder.discountVal || 0) > 0) ? Math.max(0, subtotalPosKotor - finalTotal) : 0;
 
     const isPosPreConfirmed = Boolean(document.getElementById('pos-preorder-confirmed')?.checked);
     const isMejaOn = typeof window.isQrMejaFeatureEnabled === 'function' ? window.isQrMejaFeatureEnabled() : true;
-    const posMejaVal = isMejaOn ? String(window.posActiveTable || document.getElementById('pos-meja-input')?.value || '').trim().toUpperCase() : '';
+    const isKasirBiasaOrder = String(tipePesanan || 'biasa').toLowerCase().trim() === 'biasa';
+    const posMejaVal = (isMejaOn && isKasirBiasaOrder) ? String(window.posActiveTable || document.getElementById('pos-meja-input')?.value || '').trim().toUpperCase() : '';
     const posCatatanVal = String(document.getElementById('pos-catatan-pesanan')?.value || '').trim();
 
     const transaksiBaru = {
@@ -51731,6 +52814,7 @@ window.prosesOrderanPOS = async () => {
         nomorWa: inputWa || '-',
         customerPhone: inputWa || '-',
         ...(posMejaVal ? { nomorMeja: posMejaVal, table: posMejaVal } : {}),
+        ...(kodePesananOjol ? { kodePesananOjol, externalOrderId: kodePesananOjol, pickupCode: kodePesananOjol } : {}),
         ...(posCatatanVal ? { catatan: posCatatanVal, notes: posCatatanVal, note: posCatatanVal } : {}),
         isMember: isMemberCheck,
         voucher: window.posAppliedVoucher ? (window.posAppliedVoucher.kode || window.posAppliedVoucher.code) : null,
@@ -51745,6 +52829,8 @@ window.prosesOrderanPOS = async () => {
         paymentMethod: isPosPreOrder ? `PreOrder (${posPreSubPay})` : metodeBayarTerpilih,
         tipePesanan: isPosPreOrder ? 'preorder' : tipePesanan,
         channel: isPosPreOrder ? 'preorder' : tipePesanan,
+        sourceLabel: sourceMetaOrder.name,
+        sourceColor: sourceMetaOrder.color,
         kasir: petugasAktif,
         status: isPosPreOrder ? "preorder" : "pending",
         isPreOrder: isPosPreOrder,
@@ -51811,6 +52897,7 @@ window.prosesOrderanPOS = async () => {
     if (document.getElementById('pos-nama')) document.getElementById('pos-nama').value = '';
     if (document.getElementById('pos-wa')) document.getElementById('pos-wa').value = '';
     if (document.getElementById('pos-catatan-pesanan')) document.getElementById('pos-catatan-pesanan').value = '';
+    if (document.getElementById('pos-kode-ojol')) document.getElementById('pos-kode-ojol').value = '';
     if (typeof window.setPosActiveTable === 'function') window.setPosActiveTable('');
     if (document.getElementById('pos-preorder-confirmed')) document.getElementById('pos-preorder-confirmed').checked = false;
 
@@ -52983,14 +54070,16 @@ window.posActiveTable = '';
 
 window.setPosActiveTable = (tableVal, fromInput = false) => {
     const isEnabled = typeof window.isQrMejaFeatureEnabled === 'function' ? window.isQrMejaFeatureEnabled() : true;
-    const clean = isEnabled ? String(tableVal || '').trim().toUpperCase() : '';
+    const isKasirBiasa = String(document.getElementById('pos-tipe-pesanan')?.value || 'biasa').toLowerCase().trim() === 'biasa';
+    const allowMeja = isEnabled && isKasirBiasa;
+    const clean = allowMeja ? String(tableVal || '').trim().toUpperCase() : '';
     window.posActiveTable = clean;
     const inputEl = document.getElementById('pos-meja-input');
     const wrapEl = document.getElementById('pos-active-table-wrap');
     const lblEl = document.getElementById('pos-active-table-label');
-    if (inputEl && (!fromInput || !isEnabled)) inputEl.value = clean;
+    if (inputEl && (!fromInput || !allowMeja)) inputEl.value = clean;
     if (wrapEl && lblEl) {
-        if (clean && isEnabled) {
+        if (clean && allowMeja) {
             lblEl.innerText = /tanpa|kasir|tembok/i.test(clean) ? clean : `Meja ${clean}`;
             wrapEl.classList.remove('hidden');
         } else {
@@ -53341,10 +54430,18 @@ window.prosesHasilScanPOS = async (rawText) => {
             }
         } else {
             const qrMejaOnPos = typeof window.isQrMejaFeatureEnabled === 'function' ? window.isQrMejaFeatureEnabled() : true;
+            const curPosSource = String(document.getElementById('pos-tipe-pesanan')?.value || 'biasa').toLowerCase().trim();
             if (!qrMejaOnPos) {
                 if (typeof window.setPosActiveTable === 'function') window.setPosActiveTable('');
                 if (typeof window.tampilkanNotifikasi === 'function') {
                     window.tampilkanNotifikasi('Fitur No. Meja sedang dinonaktifkan di Pengaturan.', 'info');
+                }
+                return;
+            }
+            if (curPosSource !== 'biasa') {
+                if (typeof window.setPosActiveTable === 'function') window.setPosActiveTable('');
+                if (typeof window.tampilkanNotifikasi === 'function') {
+                    window.tampilkanNotifikasi('No. Meja hanya aktif untuk Sumber Pesanan Kasir / Pelanggan Biasa (KSR).', 'warning');
                 }
                 return;
             }

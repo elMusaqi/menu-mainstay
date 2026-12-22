@@ -1148,11 +1148,18 @@ window.updateOjolCommPreview = (chKey) => {
 window.bukaModalKomisiOjol = () => {
     document.getElementById('modal-ojol-komisi')?.remove();
     const comms = window.getOjolCommissions();
+    const customSources = typeof window.getCustomOrderSources === 'function' ? window.getCustomOrderSources() : [];
     const channelRows = [
         { key: 'grabfood', name: 'GrabFood', icon: 'fa-motorcycle', textCls: 'text-emerald-700', iconCls: 'text-emerald-600' },
         { key: 'gofood', name: 'GoFood', icon: 'fa-bag-shopping', textCls: 'text-rose-700', iconCls: 'text-rose-600' },
         { key: 'shopeefood', name: 'ShopeeFood', icon: 'fa-bowl-food', textCls: 'text-orange-700', iconCls: 'text-orange-600' },
-        { key: 'lainnya', name: 'Pesanan Lainnya (OTH)', icon: 'fa-boxes-packing', textCls: 'text-purple-700', iconCls: 'text-purple-600' },
+        ...customSources.filter(cs => cs && cs.id).map(cs => ({
+            key: String(cs.id),
+            name: `${String(cs.name || cs.id)} (${String(cs.code || 'KST').toUpperCase()})`,
+            icon: cs.isOjol ? 'fa-motorcycle' : 'fa-tag',
+            textCls: 'text-slate-700',
+            iconCls: 'text-slate-600'
+        })),
         { key: 'biasa', name: 'Kasir & Self-Order', icon: 'fa-cash-register', textCls: 'text-blue-700', iconCls: 'text-blue-600' }
     ];
 
@@ -1164,7 +1171,7 @@ window.bukaModalKomisiOjol = () => {
                 <div class="flex items-center justify-between gap-2">
                     <span class="font-black text-slate-800 text-xs flex items-center gap-1.5">
                         <i class="fa-solid ${ch.icon} ${ch.iconCls}"></i>
-                        <span>${ch.name}</span>
+                        <span>${ch.name.replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]))}</span>
                     </span>
                     <span id="label-comm-${ch.key}" class="${ch.textCls} font-black text-[11px] bg-white px-2 py-0.5 rounded-lg border border-slate-200 tabular-nums">${label}</span>
                 </div>
@@ -1237,13 +1244,18 @@ window.simpanKomisiOjolDariModal = () => {
         return window.normalizeOjolCommissionRule({ mode, percent, nominal }, defaultPct);
     };
 
+    const customSources = typeof window.getCustomOrderSources === 'function' ? window.getCustomOrderSources() : [];
     const updated = {
         grabfood: readRule('grabfood', 20),
         gofood: readRule('gofood', 20),
         shopeefood: readRule('shopeefood', 20),
-        lainnya: readRule('lainnya', 0),
         biasa: readRule('biasa', 0)
     };
+    customSources.forEach(cs => {
+        if (cs && cs.id) {
+            updated[String(cs.id)] = readRule(String(cs.id), 0);
+        }
+    });
 
     localStorage.setItem('mainstay_ojol_commissions', JSON.stringify(updated));
     document.getElementById('modal-ojol-komisi')?.remove();
