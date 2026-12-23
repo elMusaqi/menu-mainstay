@@ -906,10 +906,16 @@
         var catReq = document.getElementById('pos-catatan-req-badge');
         var mejaInput = document.getElementById('pos-meja-input');
         var mejaWrap = document.getElementById('pos-active-table-wrap');
+        var payBody = document.getElementById('pos-payment-body');
+        var paySugNote = document.getElementById('pos-suguhan-payment-note');
+        var submitTxt = document.getElementById('pos-submit-btn-text');
         if (kodeWrap) kodeWrap.classList.toggle('hidden', !isOjol);
         if (kodeLbl) kodeLbl.classList.toggle('hidden', !isOjol);
         if (namaReq) namaReq.classList.toggle('hidden', !isSuguhan);
         if (catReq) catReq.classList.toggle('hidden', !isSuguhan);
+        if (payBody) payBody.classList.toggle('hidden', isSuguhan);
+        if (paySugNote) paySugNote.classList.toggle('hidden', !isSuguhan);
+        if (submitTxt) submitTxt.innerText = isSuguhan ? 'Catat Suguhan (PIN Owner)' : 'Proses Orderan Sekarang';
         if (mejaInput) {
             mejaInput.classList.toggle('hidden', !showMeja);
             mejaInput.style.display = showMeja ? '' : 'none';
@@ -1545,6 +1551,53 @@
         }
         .cart-badge-pulse {
             animation: cartBadgePulse 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+
+        /* Animasi Denyut (Pulse) & Transisi Halus pada Badge Antrean Pesanan Baru Kasir */
+        @keyframes queueBadgePulse {
+            0% {
+                transform: scale(1);
+                box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.72);
+            }
+            55% {
+                transform: scale(1.08);
+                box-shadow: 0 0 0 8px rgba(220, 38, 38, 0);
+            }
+            100% {
+                transform: scale(1);
+                box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+            }
+        }
+        @keyframes queueBadgePop {
+            0% {
+                transform: scale(0.72);
+                box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.85);
+            }
+            45% {
+                transform: scale(1.38);
+                box-shadow: 0 0 0 11px rgba(220, 38, 38, 0);
+            }
+            75% {
+                transform: scale(0.96);
+            }
+            100% {
+                transform: scale(1);
+                box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+            }
+        }
+        .queue-badge-transition {
+            transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, background-color 0.22s ease, box-shadow 0.28s ease;
+            transform-origin: center center;
+            will-change: transform, box-shadow;
+        }
+        .queue-badge-pulse {
+            animation: queueBadgePulse 1.7s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        .queue-badge-pop {
+            animation: queueBadgePop 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .queue-badge-pop.queue-badge-pulse {
+            animation: queueBadgePop 0.56s cubic-bezier(0.22, 1, 0.36, 1) 1, queueBadgePulse 1.7s cubic-bezier(0.4, 0, 0.6, 1) 0.56s infinite;
         }
 
         /* Animasi Memantul (Bounce) pada Tombol Keranjang Self-Order yang Siap Dicek */
@@ -2433,7 +2486,9 @@
             .po-status-pulse-soon,
             .po-status-pulse-overdue,
             .po-progress-fill-soon,
-            .po-progress-fill-overdue {
+            .po-progress-fill-overdue,
+            .queue-badge-pulse,
+            .queue-badge-pop {
                 animation: none !important;
             }
             img.smooth-img {
@@ -3803,15 +3858,15 @@
                 <div class="grid grid-cols-3 bg-slate-200/75 p-1 rounded-xl gap-1.5">
                     <button onclick="window.switchKasirTab('tab-pending')" id="btn-tab-pending" class="kasir-action-btn w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-black rounded-lg text-white bg-amber-500 shadow text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
                         <span>Masuk</span>
-                        <span id="badge-pending" class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-red-600 text-white rounded-full text-[9px] font-black border border-white/60 tabular-nums hidden">0</span>
+                        <span id="badge-pending" class="queue-badge-transition inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-red-600 text-white rounded-full text-[9px] font-black border border-white/60 tabular-nums hidden">0</span>
                     </button>
                     <button onclick="window.switchKasirTab('tab-proses')" id="btn-tab-proses" class="kasir-action-btn w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-bold rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
                         <span>Dapur</span>
-                        <span id="badge-dapur" class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-blue-600 text-white rounded-full text-[9px] font-black border border-white/60 tabular-nums hidden">0</span>
+                        <span id="badge-dapur" class="queue-badge-transition inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-blue-600 text-white rounded-full text-[9px] font-black border border-white/60 tabular-nums hidden">0</span>
                     </button>
                     <button onclick="window.switchKasirTab('tab-selesai')" id="btn-tab-selesai" class="kasir-action-btn w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-bold rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
                         <span>Selesai</span>
-                        <span id="badge-selesai" class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 bg-slate-300 text-slate-800 rounded-full text-[9px] font-black tabular-nums">0</span>
+                        <span id="badge-selesai" class="queue-badge-transition inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 bg-slate-300 text-slate-800 rounded-full text-[9px] font-black tabular-nums">0</span>
                     </button>
                 </div>
 
@@ -5432,7 +5487,7 @@
         <!-- Tombol: Daftar Pesanan Pre-Order Tersimpan -->
         <button id="btn-fab-preorder" onclick="window.bukaModalDaftarPreOrder()" title="Lihat Daftar Pesanan Pre-Order Terjadwal" class="w-11 h-11 sm:w-12 sm:h-12 shrink-0 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 active:scale-95 text-slate-950 rounded-full shadow-2xl flex items-center justify-center transition-all border-2 border-white cursor-pointer relative hover:shadow-amber-500/50">
             <i class="fa-solid fa-clock-rotate-left text-lg sm:text-xl"></i>
-            <span id="badge-preorder-count" class="absolute -top-1.5 -right-1.5 hidden px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-black border border-white shadow-xs tabular-nums">0</span>
+            <span id="badge-preorder-count" class="queue-badge-transition absolute -top-1.5 -right-1.5 hidden px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-black border border-white shadow-xs tabular-nums">0</span>
         </button>
         <!-- Tombol: Input Orderan Manual POS Kasir -->
         <button onclick="window.bukaPanelKasirManual ? window.bukaPanelKasirManual() : bukaPanelKasirManual()" title="Buka POS Kasir Manual" class="relative min-h-[44px] px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white rounded-full shadow-2xl inline-flex items-center gap-2 transition-all transform hover:scale-105 active:scale-95 border border-white/20 whitespace-nowrap">
@@ -5625,10 +5680,10 @@
                                 <div id="pos-active-voucher-banner" class="hidden p-2 bg-emerald-50 border border-emerald-300 rounded-lg flex items-center justify-between gap-2 text-xs mt-1.5"></div>
                             </div>
 
-                            <!-- Quick Access Kasir: Cek Points & Hadiah -->
+                            <!-- Quick Access Kasir: Daftar Member (otomatis tampilkan hadiah yang memenuhi klaim) -->
                             <div class="grid grid-cols-1 gap-2 pt-0.5">
-                                <button type="button" onclick="window.bukaModalKatalogLoyalty('check')" class="w-full min-h-[42px] py-2 px-2.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-xl text-[11px] font-black transition flex items-center justify-center gap-1.5 shadow-2xs active:scale-95 whitespace-nowrap">
-                                    <i class="fa-solid fa-crown text-amber-600"></i> <span>Cek Points &amp; Hadiah</span>
+                                <button type="button" onclick="window.bukaPanelMemberPOS('list')" class="w-full min-h-[42px] py-2 px-2.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300/70 rounded-xl text-[11px] font-black transition flex items-center justify-center gap-1.5 shadow-2xs active:scale-95 whitespace-nowrap cursor-pointer">
+                                    <i class="fa-solid fa-users text-amber-600"></i> <span>Daftar Member</span>
                                 </button>
                             </div>
                         </div>
@@ -5697,11 +5752,23 @@
                     </div>
                     
                     <!-- 4. Pembayaran & Hitung Cepat -->
-                    <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
+                    <div id="pos-payment-card" class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
                         <h3 class="text-xs sm:text-sm font-black text-slate-800 uppercase tracking-wide mb-3 flex items-center gap-2">
                             <i class="fa-solid fa-wallet text-blue-600"></i> Pembayaran (Hitung Cepat)
                         </h3>
 
+                        <!-- Catatan Khusus Mode Suguhan (Tanpa Pilih Metode Bayar) -->
+                        <div id="pos-suguhan-payment-note" class="hidden p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-900 flex items-start gap-2.5">
+                            <span class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-sm shrink-0">
+                                <i class="fa-solid fa-mug-hot"></i>
+                            </span>
+                            <div class="min-w-0 space-y-0.5">
+                                <p class="text-xs font-black">Mode Suguhan (Rp 0) — Tanpa Pembayaran</p>
+                                <p class="text-[11px] text-indigo-700 font-semibold leading-snug">Tidak perlu memilih metode bayar. Verifikasi <b>PIN Owner</b> diminta saat mencatat, dan orderan langsung masuk ke tab <b>Selesai</b>.</p>
+                            </div>
+                        </div>
+
+                        <div id="pos-payment-body">
                         <!-- Pilihan Metode Pembayaran -->
                         <div class="mb-3">
                             <label class="text-xs font-bold text-slate-700 block mb-2">Metode Bayar &amp; Tipe</label>
@@ -5831,6 +5898,7 @@
                             <p class="text-slate-400 text-[10px] sm:text-xs font-bold uppercase tracking-wider mb-1">KEMBALIAN PELANGGAN</p>
                             <h1 id="pos-teks-kembalian" class="text-2xl sm:text-3xl font-black text-emerald-400">Rp 0</h1>
                         </div>
+                        </div>
                     </div>
                 </div>
 
@@ -5842,7 +5910,7 @@
             <div class="max-w-7xl mx-auto w-full">
                 <button onclick="prosesOrderanPOS()" class="w-full min-h-[48px] bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-black py-3.5 px-4 rounded-xl shadow-lg shadow-blue-500/25 transition-all active:scale-95 flex items-center justify-center gap-2 text-sm">
                     <i class="fa-solid fa-circle-check"></i>
-                    <span>Proses Orderan Sekarang</span>
+                    <span id="pos-submit-btn-text">Proses Orderan Sekarang</span>
                 </button>
             </div>
         </div>

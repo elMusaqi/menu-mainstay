@@ -108,16 +108,32 @@ function getChannelMeta(channel) {
 
 function formatDateIdParts(ts) {
   const dt = new Date(ts);
-  const dd = String(dt.getDate()).padStart(2, '0');
-  const mm = String(dt.getMonth() + 1).padStart(2, '0');
-  const yyyy = dt.getFullYear();
-  const hh = String(dt.getHours()).padStart(2, '0');
-  const min = String(dt.getMinutes()).padStart(2, '0');
-  return {
-    ddmm: `${dd}${mm}`,
-    tanggal: `${dd}/${mm}/${yyyy}`,
-    waktu: `${hh}:${min}`
-  };
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).formatToParts(dt);
+    const map = {};
+    for (const p of parts) map[p.type] = p.value;
+    const dd = map.day || '01';
+    const mm = map.month || '01';
+    const yyyy = map.year || String(dt.getFullYear());
+    const hh = map.hour === '24' ? '00' : (map.hour || '00');
+    const min = map.minute || '00';
+    return { ddmm: `${dd}${mm}`, tanggal: `${dd}/${mm}/${yyyy}`, waktu: `${hh}:${min}` };
+  } catch (_) {
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const yyyy = dt.getFullYear();
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const min = String(dt.getMinutes()).padStart(2, '0');
+    return { ddmm: `${dd}${mm}`, tanggal: `${dd}/${mm}/${yyyy}`, waktu: `${hh}:${min}` };
+  }
 }
 
 function buildOrderCode(prefix, externalId, ts) {
@@ -155,7 +171,10 @@ function normalizeWebhookOrder(rawPayload, forcedChannel = '', options = {}) {
   const rawItems = Array.isArray(root.items) ? root.items
     : (Array.isArray(root.order_items) ? root.order_items
       : (Array.isArray(root.line_items) ? root.line_items
-        : (Array.isArray(root.menu) ? root.menu : [])));
+        : (Array.isArray(root.lineItems) ? root.lineItems
+          : (Array.isArray(root.products) ? root.products
+            : (Array.isArray(root.cart) ? root.cart
+              : (Array.isArray(root.menu) ? root.menu : []))))));
 
   if (rawItems.length === 0) {
     throw new Error('Pesanan webhook wajib memiliki minimal 1 item menu.');
@@ -191,8 +210,9 @@ function normalizeWebhookOrder(rawPayload, forcedChannel = '', options = {}) {
   const driverName = sanitizeText(root.driverName || root.driver?.name || root.courier?.name || '', 80);
   const driverPhone = sanitizeText(root.driverPhone || root.driver?.phone || root.courier?.phone || '', 32);
   const pinCode = sanitizeText(root.pin || root.pickupCode || root.shortOrderNumber || root.short_id || '', 24);
+  const cleanExtShort = externalOrderId.replace(/[^a-zA-Z0-9]/g, '').slice(-6) || externalOrderId.slice(-4);
   const customerName = sanitizeText(
-    root.customerName || root.customer_name || root.customer?.name || root.buyer?.name || `${meta.label} #${pinCode || externalOrderId.slice(-4)}`,
+    root.customerName || root.customer_name || root.customer?.name || root.buyer?.name || `${meta.label} #${pinCode || cleanExtShort}`,
     80
   );
   const customerPhone = sanitizeText(root.customerPhone || root.customer?.phone || root.buyer?.phone || '', 32);
@@ -362,11 +382,12 @@ async function handleWebhookRequest(req, res) {
     return true;
   }
 
-  // 1. Endpoint status konfigurasi (tanpa membocorkan secret)
-  if (pathname === '/api/webhooks/status' && req.method === 'GET') {
+  // 1. Endpoint status / health konfigurasi (tanpa membocorkan secret)
+  if ((pathname === '/api/webhooks/status' || pathname === '/api/webhooks/health') && req.method === 'GET') {
     const configured = Boolean(String(process.env.MERCHANT_WEBHOOK_SECRET || '').trim());
     sendJson(res, 200, {
       ok: true,
+      status: 'ok',
       hasSecretConfigured: configured,
       hasRtdbAuthConfigured: Boolean(String(process.env.FIREBASE_DATABASE_AUTH_TOKEN || '').trim()),
       channels: ['grab', 'gofood', 'shopee'],
@@ -413,6 +434,15 @@ async function handleWebhookRequest(req, res) {
   //    POST /api/webhooks/merchant-orders
   //    POST /api/webhooks/merchant-orders/:channel (grab | gofood | shopee)
   const matchMain = pathname.match(/^\/api\/webhooks\/merchant-orders(?:\/(grab|grabfood|gofood|gojek|shopee|shopeefood))?\/?$/i);
+  if (matchMain && req.method === 'GET') {
+    sendJson(res, 200, {
+      ok: true,
+      message: 'Endpoint webhook aktif. Kirim request HTTP POST dengan body JSON dan header X-Webhook-Secret atau X-Webhook-Signature.',
+      channel: matchMain[1] || 'auto',
+      expectedFields: ['channel', 'externalOrderId', 'items[{name, qty, price}]']
+    });
+    return true;
+  }
   if (matchMain && req.method === 'POST') {
     if (!checkRateLimit(req)) {
       sendJson(res, 429, { ok: false, error: 'Terlalu banyak permintaan webhook.' });

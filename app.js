@@ -300,7 +300,9 @@ import {
     GoogleAuthProvider,
     signInWithPopup,
     onAuthStateChanged,
-    signOut
+    signOut,
+    setPersistence,
+    browserLocalPersistence
 } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
 import { 
     getDatabase, 
@@ -998,6 +1000,9 @@ const oauthApp = oauthFirebaseConfig?.projectId
     ? initializeApp(oauthFirebaseConfig, 'mainstay-google-workspace')
     : null;
 const oauthAuth = oauthApp ? getAuth(oauthApp) : null;
+if (oauthAuth && typeof setPersistence === 'function' && browserLocalPersistence) {
+    setPersistence(oauthAuth, browserLocalPersistence).catch(() => {});
+}
 
 // CRITICAL: Always pass explicit firestoreDatabaseId (never rely on '(default)')
 if (oauthApp && oauthFirebaseConfig?.firestoreDatabaseId) {
@@ -1021,58 +1026,125 @@ if (oauthApp && oauthFirebaseConfig?.firestoreDatabaseId) {
     }
 }
 
+const GOOGLE_ACTIVE_PROFILE_KEY = 'mainstay_google_account_profile';
+const GOOGLE_RECENT_ACCOUNTS_KEY = 'mainstay_google_recent_accounts';
+
+const _readJsonStorage = (key, fallback) => {
+    try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+        return fallback;
+    }
+};
+const _writeJsonStorage = (key, value) => {
+    try {
+        if (value === null || value === undefined) localStorage.removeItem(key);
+        else localStorage.setItem(key, JSON.stringify(value));
+    } catch (_) {}
+};
+const _saveGoogleRecentAccount = (profile) => {
+    if (!profile || !profile.email) return;
+    const emailLow = String(profile.email).toLowerCase().trim();
+    const list = _readJsonStorage(GOOGLE_RECENT_ACCOUNTS_KEY, []);
+    const next = [
+        {
+            email: profile.email,
+            displayName: profile.displayName || profile.email,
+            photoURL: profile.photoURL || '',
+            lastUsedAt: Date.now()
+        },
+        ...(Array.isArray(list) ? list : []).filter(a => a && String(a.email || '').toLowerCase().trim() !== emailLow)
+    ].slice(0, 6);
+    _writeJsonStorage(GOOGLE_RECENT_ACCOUNTS_KEY, next);
+};
+
 let _driveAccessToken = null;
-let _driveUser = null;
+let _driveTokenExpiresAt = 0;
+let _driveUser = _readJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, null);
 let _driveFolderId = null;
 let _driveBackupsCache = [];
 let _driveLoadingState = false;
 let _driveSyncInProgress = false;
 let _driveLastError = '';
+let _manualGoogleLogout = false;
+let _activeScopeMode = 'full';
+
+window._renderAllGoogleWorkspaceSections = () => {
+    if (document.getElementById('db-google-unified-auth-card') && typeof window.renderUnifiedGoogleAuthCard === 'function') {
+        window.renderUnifiedGoogleAuthCard();
+    }
+    if (document.getElementById('db-drive-status-card') && typeof window.renderGoogleDriveBackupSection === 'function') {
+        window.renderGoogleDriveBackupSection();
+    }
+    if (document.getElementById('db-sheets-status-card') && typeof window.renderGoogleSheetsSection === 'function') {
+        window.renderGoogleSheetsSection();
+    }
+    if (document.getElementById('db-picker-status-card') && typeof window.renderGooglePickerSection === 'function') {
+        window.renderGooglePickerSection();
+    }
+    if (document.getElementById('db-docs-status-card') && typeof window.renderGoogleDocsSection === 'function') {
+        window.renderGoogleDocsSection();
+    }
+    if (document.getElementById('db-chat-status-card') && typeof window.renderGoogleChatSection === 'function') {
+        window.renderGoogleChatSection();
+    }
+    if (document.getElementById('db-calendar-status-card') && typeof window.renderGoogleCalendarSection === 'function') {
+        window.renderGoogleCalendarSection();
+    }
+    if (document.getElementById('db-gmail-status-card') && typeof window.renderGmailSection === 'function') {
+        window.renderGmailSection();
+    }
+    if (document.getElementById('db-firestore-status-card') && typeof window.renderFirestoreArchiveSection === 'function') {
+        window.renderFirestoreArchiveSection();
+    }
+    if (typeof window._refreshBackupJobsDashboard === 'function') {
+        window._refreshBackupJobsDashboard();
+    }
+};
 
 if (oauthAuth) {
     onAuthStateChanged(oauthAuth, (user) => {
         if (!user) {
             _driveAccessToken = null;
-            _driveUser = null;
-            _driveFolderId = null;
-            _driveBackupsCache = [];
+            _driveTokenExpiresAt = 0;
+            if (_manualGoogleLogout) {
+                _driveUser = null;
+                _driveFolderId = null;
+                _driveBackupsCache = [];
+                _writeJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, null);
+                _manualGoogleLogout = false;
+            } else {
+                // Pertahankan profil tersimpan sampai pengguna benar-benar menekan Logout
+                const savedProfile = _readJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, null);
+                _driveUser = savedProfile || null;
+            }
         } else {
+            _manualGoogleLogout = false;
             _driveUser = {
                 uid: user.uid,
                 email: user.email || '',
                 displayName: user.displayName || 'Akun Google',
                 photoURL: user.photoURL || ''
             };
+            _writeJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, _driveUser);
+            _saveGoogleRecentAccount(_driveUser);
         }
-        if (document.getElementById('db-drive-status-card') && typeof window.renderGoogleDriveBackupSection === 'function') {
-            window.renderGoogleDriveBackupSection();
-        }
-        if (document.getElementById('db-sheets-status-card') && typeof window.renderGoogleSheetsSection === 'function') {
-            window.renderGoogleSheetsSection();
-        }
-        if (document.getElementById('db-picker-status-card') && typeof window.renderGooglePickerSection === 'function') {
-            window.renderGooglePickerSection();
-        }
-        if (document.getElementById('db-docs-status-card') && typeof window.renderGoogleDocsSection === 'function') {
-            window.renderGoogleDocsSection();
-        }
-        if (document.getElementById('db-chat-status-card') && typeof window.renderGoogleChatSection === 'function') {
-            window.renderGoogleChatSection();
-        }
-        if (document.getElementById('db-calendar-status-card') && typeof window.renderGoogleCalendarSection === 'function') {
-            window.renderGoogleCalendarSection();
-        }
-        if (document.getElementById('db-gmail-status-card') && typeof window.renderGmailSection === 'function') {
-            window.renderGmailSection();
-        }
-        if (document.getElementById('db-firestore-status-card') && typeof window.renderFirestoreArchiveSection === 'function') {
-            window.renderFirestoreArchiveSection();
-        }
-        if (typeof window._refreshBackupJobsDashboard === 'function') {
-            window._refreshBackupJobsDashboard();
-        }
+        window._renderAllGoogleWorkspaceSections();
     });
 }
+
+const GOOGLE_CORE_SCOPES = [
+    'openid',
+    'email',
+    'profile',
+    'https://www.googleapis.com/auth/drive.file',
+    'https://www.googleapis.com/auth/drive.metadata.readonly',
+    'https://www.googleapis.com/auth/spreadsheets',
+    'https://www.googleapis.com/auth/documents',
+    'https://www.googleapis.com/auth/calendar.events',
+    'https://www.googleapis.com/auth/gmail.send'
+];
 
 const GOOGLE_WORKSPACE_SCOPES = [
     'https://www.googleapis.com/auth/drive',
@@ -1122,38 +1194,87 @@ const GOOGLE_WORKSPACE_SCOPES = [
 
 window.googleDriveAuth = {
     SCOPES: GOOGLE_WORKSPACE_SCOPES,
+    CORE_SCOPES: GOOGLE_CORE_SCOPES,
     isConfigured() {
         return Boolean(oauthAuth && oauthFirebaseConfig?.projectId);
     },
+    isSignedIn() {
+        return Boolean(_driveUser || oauthAuth?.currentUser);
+    },
+    hasValidToken() {
+        if (!_driveAccessToken) return false;
+        if (_driveTokenExpiresAt && Date.now() >= _driveTokenExpiresAt) return false;
+        return true;
+    },
     isConnected() {
-        return Boolean(_driveUser && _driveAccessToken);
+        return Boolean(this.isSignedIn() && this.hasValidToken());
+    },
+    getScopeMode() {
+        return _activeScopeMode;
     },
     getUser() {
-        return _driveUser;
+        if (_driveUser) return _driveUser;
+        if (oauthAuth?.currentUser) {
+            return {
+                uid: oauthAuth.currentUser.uid,
+                email: oauthAuth.currentUser.email || '',
+                displayName: oauthAuth.currentUser.displayName || 'Akun Google',
+                photoURL: oauthAuth.currentUser.photoURL || ''
+            };
+        }
+        return _readJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, null);
+    },
+    getRecentAccounts() {
+        const list = _readJsonStorage(GOOGLE_RECENT_ACCOUNTS_KEY, []);
+        return Array.isArray(list) ? list : [];
+    },
+    removeRecentAccount(email) {
+        const target = String(email || '').toLowerCase().trim();
+        const next = this.getRecentAccounts().filter(a => String(a?.email || '').toLowerCase().trim() !== target);
+        _writeJsonStorage(GOOGLE_RECENT_ACCOUNTS_KEY, next);
+        window._renderAllGoogleWorkspaceSections();
     },
     getAccessToken() {
+        if (!this.hasValidToken()) return null;
         return _driveAccessToken;
     },
     clearToken() {
         _driveAccessToken = null;
+        _driveTokenExpiresAt = 0;
     },
-    async connect() {
+    async _popupWithScopes(scopes, { forceAccountPicker = true, loginHint = '' } = {}) {
+        const provider = new GoogleAuthProvider();
+        scopes.forEach(scope => provider.addScope(scope));
+        const customParams = {};
+        if (forceAccountPicker) customParams.prompt = 'select_account';
+        if (loginHint) customParams.login_hint = loginHint;
+        if (Object.keys(customParams).length > 0) provider.setCustomParameters(customParams);
+        return await signInWithPopup(oauthAuth, provider);
+    },
+    async connect(options = {}) {
         if (!oauthAuth) {
             throw new Error('Konfigurasi Google OAuth belum tersedia.');
         }
-        const provider = new GoogleAuthProvider();
-        GOOGLE_WORKSPACE_SCOPES.forEach(scope => provider.addScope(scope));
-        provider.setCustomParameters({ prompt: 'select_account' });
+        const {
+            forceAccountPicker = true,
+            loginHint = '',
+            useCoreScopesOnly = false
+        } = options || {};
+
         let result;
+        let usedMode = useCoreScopesOnly ? 'core' : 'full';
+        const scopesToTry = useCoreScopesOnly ? GOOGLE_CORE_SCOPES : GOOGLE_WORKSPACE_SCOPES;
+
         try {
-            result = await signInWithPopup(oauthAuth, provider);
+            result = await this._popupWithScopes(scopesToTry, { forceAccountPicker, loginHint });
         } catch (err) {
             const code = String(err?.code || '');
+            const msgLow = String(err?.message || '').toLowerCase();
             if (code === 'auth/popup-blocked') {
                 throw new Error('Jendela login Google diblokir browser. Izinkan pop-up untuk situs ini lalu coba lagi.');
             }
             if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-                throw new Error('Login Google Drive dibatalkan sebelum selesai.');
+                throw new Error('Login Google dibatalkan sebelum selesai.');
             }
             if (code === 'auth/unauthorized-domain') {
                 const host = window.location.hostname || '(domain saat ini)';
@@ -1163,17 +1284,40 @@ window.googleDriveAuth = {
             if (code === 'auth/account-exists-with-different-credential') {
                 throw new Error('Email ini sudah terdaftar dengan metode login lain. Gunakan akun Google lain atau hubungi admin proyek.');
             }
-            if (String(err?.message || '').toLowerCase().includes('access_denied')) {
-                throw new Error('Akses akun Google ini ditolak oleh OAuth Consent Screen. Jika aplikasi masih mode Testing, tambahkan email ini ke daftar Test Users di Google Cloud Console.');
+            // Fallback otomatis ke scope inti agar akun Gmail pribadi / beragam akun tetap bisa login
+            const isScopeRejection = !useCoreScopesOnly && (
+                msgLow.includes('access_denied') ||
+                msgLow.includes('scope') ||
+                msgLow.includes('restricted') ||
+                code === 'auth/internal-error'
+            );
+            if (isScopeRejection) {
+                try {
+                    result = await this._popupWithScopes(GOOGLE_CORE_SCOPES, { forceAccountPicker, loginHint });
+                    usedMode = 'core';
+                } catch (coreErr) {
+                    if (String(coreErr?.message || '').toLowerCase().includes('access_denied')) {
+                        throw new Error('Akses akun Google ini ditolak oleh OAuth Consent Screen. Jika masih mode Testing di Google Cloud Console, tambahkan email ini ke Test Users atau ubah status ke In Production.');
+                    }
+                    throw coreErr;
+                }
+            } else {
+                if (msgLow.includes('access_denied')) {
+                    throw new Error('Akses akun Google ini ditolak oleh OAuth Consent Screen. Jika masih mode Testing di Google Cloud Console, tambahkan email ini ke Test Users atau ubah status ke In Production.');
+                }
+                throw err;
             }
-            throw err;
         }
+
         const credential = GoogleAuthProvider.credentialFromResult(result);
         const token = credential?.accessToken || null;
         if (!token) {
-            throw new Error('Access token Google Drive tidak diterima. Silakan coba masuk ulang.');
+            throw new Error('Access token Google tidak diterima. Silakan coba masuk ulang.');
         }
+        _manualGoogleLogout = false;
         _driveAccessToken = token;
+        _driveTokenExpiresAt = Date.now() + (55 * 60 * 1000);
+        _activeScopeMode = usedMode;
         _driveLastError = '';
         if (result?.user) {
             _driveUser = {
@@ -1182,99 +1326,66 @@ window.googleDriveAuth = {
                 displayName: result.user.displayName || 'Akun Google',
                 photoURL: result.user.photoURL || ''
             };
+            _writeJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, _driveUser);
+            _saveGoogleRecentAccount(_driveUser);
         }
         window.mainstayBackupEngine?.clearDriveFailure?.();
         if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi(`Google Drive terhubung (${_driveUser?.email || 'Akun Google'})`, 'success');
+            const scopeNote = usedMode === 'core' ? ' (mode kompatibilitas semua akun)' : '';
+            window.tampilkanNotifikasi(`Akun Google terhubung (${_driveUser?.email || 'Akun Google'})${scopeNote}. Tetap login sampai Anda Logout.`, 'success');
         }
         await window.mainstayDriveBackup.listBackups({ force: true }).catch(() => {});
-        if (typeof window.renderGoogleDriveBackupSection === 'function') {
-            window.renderGoogleDriveBackupSection();
-        }
-        if (typeof window.renderGoogleSheetsSection === 'function') {
-            window.renderGoogleSheetsSection();
-        }
-        if (typeof window.renderGooglePickerSection === 'function') {
-            window.renderGooglePickerSection();
-        }
-        if (typeof window.renderGoogleDocsSection === 'function') {
-            window.renderGoogleDocsSection();
-        }
-        if (typeof window.renderGoogleChatSection === 'function') {
-            window.renderGoogleChatSection();
-        }
-        if (typeof window.renderGoogleCalendarSection === 'function') {
-            window.renderGoogleCalendarSection();
-        }
-        if (typeof window.renderGmailSection === 'function') {
-            window.renderGmailSection();
-        }
-        if (typeof window.renderFirestoreArchiveSection === 'function') {
-            window.renderFirestoreArchiveSection();
-        }
-        if (typeof window._refreshBackupJobsDashboard === 'function') {
-            window._refreshBackupJobsDashboard();
-        }
+        window._renderAllGoogleWorkspaceSections();
         return _driveUser;
     },
+    async refreshSession({ interactive = true } = {}) {
+        const curUser = this.getUser();
+        if (!interactive) return this.getAccessToken();
+        if (curUser?.email) {
+            return await this.connect({ forceAccountPicker: false, loginHint: curUser.email });
+        }
+        return await this.connect({ forceAccountPicker: true });
+    },
     async ensureValidToken({ interactive = false } = {}) {
-        if (_driveAccessToken) return _driveAccessToken;
+        if (this.hasValidToken()) return _driveAccessToken;
         if (interactive) {
-            await this.connect();
-            return _driveAccessToken;
+            const curUser = this.getUser();
+            await this.connect({
+                forceAccountPicker: !curUser?.email,
+                loginHint: curUser?.email || ''
+            });
+            return this.hasValidToken() ? _driveAccessToken : null;
         }
         return null;
     },
     async disconnect() {
+        _manualGoogleLogout = true;
         _driveAccessToken = null;
+        _driveTokenExpiresAt = 0;
         _driveUser = null;
         _driveFolderId = null;
         _driveBackupsCache = [];
         _driveLastError = '';
-        if (oauthAuth) {
-            await signOut(oauthAuth);
-        }
-        if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi('Koneksi Google Drive telah diputuskan.', 'info');
-        }
-        if (typeof window.renderGoogleDriveBackupSection === 'function') {
-            window.renderGoogleDriveBackupSection();
-        }
-        if (typeof window.renderGoogleSheetsSection === 'function') {
-            window.renderGoogleSheetsSection();
-        }
-        if (typeof window.renderGooglePickerSection === 'function') {
-            window.renderGooglePickerSection();
-        }
-        if (typeof window.renderGoogleDocsSection === 'function') {
-            window.renderGoogleDocsSection();
-        }
-        if (typeof window.renderGoogleChatSection === 'function') {
-            window.renderGoogleChatSection();
-        }
-        if (typeof window.renderGoogleCalendarSection === 'function') {
-            window.renderGoogleCalendarSection();
-        }
-        if (typeof window.renderGmailSection === 'function') {
-            window.renderGmailSection();
-        }
-        if (typeof window.renderFirestoreArchiveSection === 'function') {
-            window.renderFirestoreArchiveSection();
-        }
-        if (typeof window._refreshBackupJobsDashboard === 'function') {
-            window._refreshBackupJobsDashboard();
-        }
-    },
-    async switchAccount() {
-        _driveAccessToken = null;
-        _driveUser = null;
-        _driveFolderId = null;
-        _driveBackupsCache = [];
-        _driveLastError = '';
+        _writeJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, null);
         if (oauthAuth) {
             try { await signOut(oauthAuth); } catch (_) {}
         }
-        return await this.connect();
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Anda telah Logout dari akun Google.', 'info');
+        }
+        window._renderAllGoogleWorkspaceSections();
+    },
+    async switchAccount(targetEmail = '') {
+        _driveAccessToken = null;
+        _driveTokenExpiresAt = 0;
+        _driveFolderId = null;
+        _driveBackupsCache = [];
+        _driveLastError = '';
+        const cleanEmail = String(targetEmail || '').trim();
+        return await this.connect({
+            forceAccountPicker: !cleanEmail,
+            loginHint: cleanEmail
+        });
     }
 };
 
@@ -3624,6 +3735,10 @@ window.hitungDataKeuanganHariIni = () => {
         if (!order) return;
         const st = (order.status || '').toLowerCase().trim();
         if (st === 'batal' || st === 'dibatalkan' || st === 'cancelled' || order.isRefunded === true || order.isPreOrderCancelled === true) {
+            return;
+        }
+        const ordChLow = String(order.channel || order.tipePesanan || order.source || '').toLowerCase().trim();
+        if (order.isSuguhan === true || order.isComplimentary === true || ordChLow === 'suguhan') {
             return;
         }
 
@@ -12370,15 +12485,22 @@ window.renderCustomerOrderHub = () => {
                     <span class="font-bold text-slate-800 whitespace-nowrap shrink-0 tabular-nums">${esc(etaText)}</span>
                 </div>
 
-                ${isReady ? `
-                    <a href="https://g.page/mainstay-drink-shop/review?ad" target="_blank" rel="noopener noreferrer" class="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200/90 flex items-center justify-between gap-2 text-[11px] transition active:scale-[0.98]">
-                        <span class="flex items-center gap-1.5 font-bold text-amber-950 min-w-0">
-                            <i class="fa-solid fa-star text-amber-500 shrink-0"></i>
-                            <span class="truncate">Beri Penilaian Pesanan Anda</span>
-                        </span>
-                        <span class="px-2 py-0.5 rounded-lg bg-amber-500 text-white text-[10px] font-black whitespace-nowrap shrink-0">Nilai</span>
-                    </a>
-                ` : ''}
+                ${(() => {
+                    if (!isReady) return '';
+                    const reviewHref = typeof window.getStoreReviewUrl === 'function'
+                        ? window.getStoreReviewUrl()
+                        : 'https://g.page/mainstay-drink-shop/review?ad';
+                    if (!reviewHref) return '';
+                    return `
+                        <a href="${esc(reviewHref)}" target="_blank" rel="noopener noreferrer" class="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200/90 flex items-center justify-between gap-2 text-[11px] transition active:scale-[0.98]">
+                            <span class="flex items-center gap-1.5 font-bold text-amber-950 min-w-0">
+                                <i class="fa-solid fa-star text-amber-500 shrink-0"></i>
+                                <span class="truncate">Beri Penilaian Pesanan Anda</span>
+                            </span>
+                            <span class="px-2 py-0.5 rounded-lg bg-amber-500 text-white text-[10px] font-black whitespace-nowrap shrink-0">Nilai</span>
+                        </a>
+                    `;
+                })()}
 
                 ${ord.isQueuedOffline ? `
                     <div class="text-[11px] text-amber-800 font-medium bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
@@ -13856,20 +13978,52 @@ window.renderKasirOrders = () => {
         }
     });
 
-    // Perbarui badge angka pada 3 tab
+    // Perbarui badge angka pada 3 tab dengan animasi denyut (pulse) & pop halus
+    const triggerQueueBadgePop = (el) => {
+        if (!el) return;
+        el.classList.remove('queue-badge-pop');
+        void el.offsetWidth;
+        el.classList.add('queue-badge-pop');
+        if (el._popTimer) clearTimeout(el._popTimer);
+        el._popTimer = setTimeout(() => {
+            el.classList.remove('queue-badge-pop');
+        }, 620);
+    };
+
+    const prevPending = Number(window._prevKasirPendingCount || 0);
+    const prevDapur = Number(window._prevKasirDapurCount || 0);
+    const prevPreorder = Number(window._prevKasirPreorderCount || 0);
+
     const badgePending = document.getElementById('badge-pending');
     if (badgePending) {
         badgePending.innerText = pendingCount;
-        if (pendingCount > 0) badgePending.classList.remove('hidden');
-        else badgePending.classList.add('hidden');
+        if (pendingCount > 0) {
+            badgePending.classList.remove('hidden');
+            badgePending.classList.add('queue-badge-pulse');
+            if (pendingCount > prevPending) {
+                triggerQueueBadgePop(badgePending);
+            }
+        } else {
+            badgePending.classList.add('hidden');
+            badgePending.classList.remove('queue-badge-pulse', 'queue-badge-pop');
+        }
     }
+    window._prevKasirPendingCount = pendingCount;
 
     const badgeDapur = document.getElementById('badge-dapur');
     if (badgeDapur) {
         badgeDapur.innerText = dapurCount;
-        if (dapurCount > 0) badgeDapur.classList.remove('hidden');
-        else badgeDapur.classList.add('hidden');
+        if (dapurCount > 0) {
+            badgeDapur.classList.remove('hidden');
+            if (dapurCount > prevDapur) {
+                triggerQueueBadgePop(badgeDapur);
+            }
+        } else {
+            badgeDapur.classList.add('hidden');
+            badgeDapur.classList.remove('queue-badge-pop');
+        }
     }
+    window._prevKasirDapurCount = dapurCount;
 
     const badgeSelesai = document.getElementById('badge-selesai');
     if (badgeSelesai) {
@@ -13895,9 +14049,17 @@ window.renderKasirOrders = () => {
     const badgePreorder = document.getElementById('badge-preorder-count');
     if (badgePreorder) {
         badgePreorder.innerText = activePreOrderCount;
-        if (activePreOrderCount > 0) badgePreorder.classList.remove('hidden');
-        else badgePreorder.classList.add('hidden');
+        if (activePreOrderCount > 0) {
+            badgePreorder.classList.remove('hidden');
+            if (activePreOrderCount > prevPreorder) {
+                triggerQueueBadgePop(badgePreorder);
+            }
+        } else {
+            badgePreorder.classList.add('hidden');
+            badgePreorder.classList.remove('queue-badge-pop');
+        }
     }
+    window._prevKasirPreorderCount = activePreOrderCount;
 
     let renderedTodaySelesaiHeader = false;
     let renderedPastSelesaiHeader = false;
@@ -15820,11 +15982,16 @@ window.playShopeeFoodSound = (force = false) => {
 
 window.playMerchantOrderSound = (channel, force = false) => {
     const st = window.storeSettings || {};
-    if (!force && st.webhook_merchant_sound_enabled === false) {
-        if (typeof window.playOrderNotificationSound === 'function') window.playOrderNotificationSound();
-        return;
-    }
     const ch = String(channel || '').toLowerCase().trim();
+    if (!force) {
+        if ((ch === 'grab' || ch === 'grabfood' || ch === 'grb') && st.webhook_grab_enabled === false) return;
+        if ((ch === 'gofood' || ch === 'go-food' || ch === 'gojek' || ch === 'gfd') && st.webhook_gofood_enabled === false) return;
+        if ((ch === 'shopee' || ch === 'shopeefood' || ch === 'shp') && st.webhook_shopee_enabled === false) return;
+        if (st.webhook_merchant_sound_enabled === false) {
+            if (typeof window.playOrderNotificationSound === 'function') window.playOrderNotificationSound();
+            return;
+        }
+    }
     if (ch === 'grab' || ch === 'grabfood' || ch === 'grb') {
         window.playGrabFoodSound(force);
     } else if (ch === 'gofood' || ch === 'go-food' || ch === 'gojek' || ch === 'gfd') {
@@ -27359,8 +27526,25 @@ window.renderVoucherList = () => {
             const v = dataVoucher[id];
             const kode = v.kode || v.code || id;
             const namaVoucher = v.nama || v.name || (`Voucher ${kode}`);
-            const isAktif = v.status === 'aktif' || v.isActive === true;
-            const bgStatus = isAktif ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-rose-100 text-rose-800 border-rose-300';
+            const isAktifFlag = v.status === 'aktif' || v.isActive === true;
+
+            const rawExp = v.berlakuHingga || v.validUntil || '';
+            let tgl = new Date(NaN);
+            if (rawExp) {
+                if (typeof rawExp === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawExp.trim())) {
+                    const [yy, mm, dd] = rawExp.trim().split('-').map(Number);
+                    tgl = new Date(yy, mm - 1, dd, 23, 59, 59, 999);
+                } else {
+                    tgl = new Date(rawExp);
+                }
+            }
+            const hasValidExp = !isNaN(tgl.getTime());
+            const isExpired = hasValidExp && tgl.getTime() < Date.now();
+            const isAktif = isAktifFlag && !isExpired;
+            const bgStatus = isExpired
+                ? 'bg-rose-600 text-white border-rose-700'
+                : (isAktifFlag ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-slate-100 text-slate-600 border-slate-300');
+            const statusLabel = isExpired ? 'EXPIRED' : (isAktifFlag ? 'AKTIF' : 'NONAKTIF');
             
             // Badge Target Audiens
             let targetBadge = '';
@@ -27382,26 +27566,25 @@ window.renderVoucherList = () => {
             const isPersen = v.tipe === 'persen' || v.discountType === 'percentage';
             const diskonTeks = isPersen ? `${nilaiVoucher}%` : `Rp ${nilaiVoucher.toLocaleString('id-ID')}`;
             
-            const tgl = new Date(v.berlakuHingga || v.validUntil || Date.now());
-            const formatTgl = isNaN(tgl.getTime()) ? '-' : `${tgl.getDate()} ${tgl.toLocaleString('id-ID', {month:'short'})} ${tgl.getFullYear()}`;
+            const formatTgl = !hasValidExp ? '-' : `${tgl.getDate()} ${tgl.toLocaleString('id-ID', {month:'short'})} ${tgl.getFullYear()}`;
             const minBeli = Number(v.minPembelian ?? v.minPurchase ?? 0);
             const appBaseUrl = typeof window.getAppBaseUrl === 'function' ? window.getAppBaseUrl() : (window.location.origin + '/');
             const rawUrl = v.urlLink || v.qrData || `${appBaseUrl}?voucher=${encodeURIComponent(kode)}`;
             const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(rawUrl)}`;
 
             voucherCards.push(`
-                <div class="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm relative overflow-hidden space-y-3 transition hover:shadow-md">
-                    <div class="absolute left-0 top-0 bottom-0 w-1.5 ${isAktif ? 'bg-emerald-500' : 'bg-rose-400'}"></div>
+                <div class="${isExpired ? 'bg-slate-50/90 border-rose-200/90 opacity-85' : 'bg-white border-slate-200/90'} border rounded-2xl p-4 shadow-sm relative overflow-hidden space-y-3 transition hover:shadow-md">
+                    <div class="absolute left-0 top-0 bottom-0 w-1.5 ${isExpired ? 'bg-rose-500' : (isAktif ? 'bg-emerald-500' : 'bg-slate-400')}"></div>
                     
                     <div class="flex justify-between items-start gap-3 pl-1.5">
                         <div class="flex-1 min-w-0">
                             <div class="flex items-center gap-2 mb-1 flex-wrap">
-                                <span class="font-mono font-black text-indigo-900 text-lg tracking-wider">${kode}</span>
-                                <span class="text-[9px] px-2 py-0.5 rounded-full font-black border ${bgStatus}">${isAktif ? 'AKTIF' : 'NONAKTIF'}</span>
+                                <span class="font-mono font-black ${isExpired ? 'text-slate-500 line-through' : 'text-indigo-900'} text-lg tracking-wider">${kode}</span>
+                                <span class="text-[9px] px-2 py-0.5 rounded-full font-black border ${bgStatus} inline-flex items-center gap-1">${isExpired ? '<i class="fa-solid fa-clock-rotate-left"></i> ' : ''}${statusLabel}</span>
                                 ${targetBadge}
                             </div>
-                            <p class="text-xs font-bold text-slate-700">Potongan: <span class="text-emerald-600 font-black">${diskonTeks}</span></p>
-                            <p class="text-[10px] text-slate-500 mt-0.5">Min. Order: Rp ${minBeli.toLocaleString('id-ID')} • Berlaku s/d: ${formatTgl}</p>
+                            <p class="text-xs font-bold text-slate-700">Potongan: <span class="${isExpired ? 'text-slate-500' : 'text-emerald-600'} font-black">${diskonTeks}</span></p>
+                            <p class="text-[10px] ${isExpired ? 'text-rose-600 font-black' : 'text-slate-500'} mt-0.5">Min. Order: Rp ${minBeli.toLocaleString('id-ID')} • Berlaku s/d: ${formatTgl}${isExpired ? ' (Kedaluwarsa)' : ''}</p>
                             <p class="text-[10px] text-slate-400 font-medium italic mt-0.5">${targetKet}</p>
                         </div>
 
@@ -28323,7 +28506,7 @@ window.resolveEffectiveBranchSettings = (rawSettings) => {
             'store_hours', 'jam_buka', 'jam_tutup', 'hari_operasional', 'zona_waktu',
             'footer_address', 'receipt_address', 'receipt_footer', 'receipt_social_handles', 'receipt_holiday_greeting',
             'receipt_margin_top', 'receipt_margin_bottom', 'receipt_margin_left', 'receipt_margin_right',
-            'footer_maps_input', 'footer_maps_iframe', 'footer_maps_embed', 'footer_maps_url',
+            'footer_maps_input', 'footer_maps_iframe', 'footer_maps_embed', 'footer_maps_url', 'store_review_url',
             'social_wa', 'social_ig', 'social_tiktok', 'footer_copyright'
         ];
         footerKeys.forEach((k) => {
@@ -28741,6 +28924,13 @@ window.onChangePosOrderSource = (opts = {}) => {
             ? 'Wajib isi keperluan suguhan (mis: Jamuan tamu owner, tester menu, relasi)...'
             : 'Tulis catatan pesanan di sini (mis: Es dipisah, less sugar, tanpa sedotan)...';
     }
+
+    const payBody = document.getElementById('pos-payment-body');
+    const paySugNote = document.getElementById('pos-suguhan-payment-note');
+    const submitTxt = document.getElementById('pos-submit-btn-text');
+    if (payBody) payBody.classList.toggle('hidden', isSuguhan);
+    if (paySugNote) paySugNote.classList.toggle('hidden', !isSuguhan);
+    if (submitTxt) submitTxt.innerText = isSuguhan ? 'Catat Suguhan (PIN Owner)' : 'Proses Orderan Sekarang';
 
     if (!opts.skipRenderCart && typeof window.renderKeranjangPOS === 'function' && document.getElementById('pos-keranjang-list')) {
         window.renderKeranjangPOS();
@@ -29564,6 +29754,7 @@ window.renderPanelSettings = () => {
     const bannerLocationText = s.banner_location_text !== undefined ? s.banner_location_text : (((window.globalBranches || {})[window.ACTIVE_BRANCH_ID || '']?.location) || (window.ACTIVE_BRANCH_ID && window.ACTIVE_BRANCH_ID !== 'pusat' ? '' : (s.footer_address || '')));
     const footerAddress = s.footer_address !== undefined ? s.footer_address : 'Jl. Menoreh Utara IX No.14, Sampangan, Kec. Gajahmungkur, Kota Semarang, Jawa Tengah 50232';
     const footerMapsUrl = s.footer_maps_url || 'https://maps.app.goo.gl/3QW7bBw7yN2x7w2A6';
+    const storeReviewUrl = s.store_review_url !== undefined ? String(s.store_review_url) : 'https://g.page/mainstay-drink-shop/review?ad';
     const footerMapsIframe = s.footer_maps_iframe || 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3960.0526970420993!2d110.39050517587635!3d-7.003080468593452!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x2e708b53cfeb86c7%3A0xebe7847c23a7fa48!2sMainstay%20drink!5e0!3m2!1sid!2sid!4v1741634580000!5m2!1sid!2sid';
     const footerMapsInput = s.footer_maps_input || s.footer_maps_iframe || s.footer_maps_url || 'https://maps.google.com/maps?q=-6.9412973,110.5089463&t=&z=18&ie=UTF8&iwloc=&output=embed';
     const embedPreviewUrl = window.convertAnyMapsUrlToEmbed(footerMapsInput);
@@ -30031,6 +30222,20 @@ window.renderPanelSettings = () => {
                             </div>
                         </div>
 
+                        <!-- Link Rate / Penilaian Pelanggan (Google Review) -->
+                        <div class="pt-2 border-t border-indigo-200/70 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <label for="fset-store-review-url" class="text-[10px] font-black uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                                    <i class="fa-solid fa-star text-amber-500"></i> Link Rate / Penilaian Pelanggan (Google Review)
+                                </label>
+                                <a id="btn-test-review-ext" href="${/^https?:\/\//i.test(storeReviewUrl) ? storeReviewUrl.replace(/"/g, '&quot;') : '#'}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-[10px] font-black flex items-center gap-1 transition active:scale-95 ${/^https?:\/\//i.test(storeReviewUrl) ? '' : 'opacity-40 pointer-events-none'}">
+                                    <i class="fa-solid fa-arrow-up-right-from-square"></i> Tes Buka
+                                </a>
+                            </div>
+                            <input type="url" id="fset-store-review-url" value="${storeReviewUrl.replace(/"/g, '&quot;')}" placeholder="https://g.page/.../review atau link penilaian lainnya" oninput="window.previewSettingReviewUrlLive?.(this.value)" class="w-full bg-white border border-amber-200 p-2.5 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-300 transition">
+                            <p class="text-[9.5px] text-slate-500 font-medium">Ditampilkan pada tombol <strong>Beri Penilaian Pesanan Anda</strong> saat pesanan pelanggan siap diambil/selesai. Kosongkan jika ingin menyembunyikan tombol.</p>
+                        </div>
+
                         <!-- Input cadangan untuk kompatibilitas -->
                         <input type="hidden" id="fset-maps-url" value="${footerMapsUrl}">
                         <input type="hidden" id="fset-maps-iframe" value="${footerMapsIframe}">
@@ -30488,19 +30693,49 @@ window.renderPanelSettings = () => {
                     </div>
 
                     <details class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[10px]">
-                        <summary class="font-black text-slate-700 cursor-pointer select-none">Lihat contoh format JSON Universal (Hubster / Deliverect / n8n / Custom)</summary>
-                        <pre class="mt-2 p-2.5 bg-slate-900 text-emerald-300 rounded-lg overflow-x-auto text-[9.5px] leading-relaxed font-mono">{
-  "channel": "grab",
-  "externalOrderId": "GF-882910",
-  "pickupCode": "A12",
-  "branchId": "pusat",
-  "customerName": "Budi",
-  "driverName": "Rizal",
-  "items": [{ "name": "Es Kopi Susu", "qty": 2, "price": 22000 }],
-  "total": 44000,
-  "notes": "Less ice"
-}</pre>
+                        <summary class="font-black text-slate-700 cursor-pointer select-none">Uji Paste Payload JSON (Gratis, Langsung Masuk Antrean)</summary>
+                        <div class="mt-2 space-y-2">
+                            <textarea id="webhook-paste-json-input" rows="6" class="w-full bg-slate-900 text-emerald-300 border border-slate-700 rounded-lg p-2.5 text-[10px] leading-relaxed font-mono outline-none focus:border-emerald-400" placeholder='{"channel":"grab","externalOrderId":"GF-882910","pickupCode":"A12","customerName":"Budi","items":[{"name":"Es Kopi Susu","qty":2,"price":22000}],"total":44000,"notes":"Less ice"}'></textarea>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" onclick="window.ujiPasteWebhookJson(false)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[10px] font-black cursor-pointer transition active:scale-95">
+                                    Validasi Format
+                                </button>
+                                <button type="button" onclick="window.ujiPasteWebhookJson(true)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black cursor-pointer transition active:scale-95">
+                                    Validasi &amp; Kirim ke Kasir
+                                </button>
+                            </div>
+                            <div id="webhook-paste-json-result" class="hidden text-[10px] rounded-lg px-2.5 py-2 border"></div>
+                        </div>
                     </details>
+
+                    <details class="bg-emerald-50/70 border border-emerald-200 rounded-xl px-3 py-2 text-[10px]">
+                        <summary class="font-black text-emerald-900 cursor-pointer select-none">Bridge Webhook Gratis (Google Apps Script — untuk GitHub Pages / elmusaqi.github.io)</summary>
+                        <div class="mt-2 space-y-2 text-emerald-900/90 leading-snug">
+                            <p>Karena GitHub Pages bersifat statis (tidak bisa menjalankan endpoint <code>/api/webhooks/*</code>), Anda dapat memakai <strong>Google Apps Script Web App</strong> (<strong>gratis selamanya</strong>) sebagai penerima webhook lalu meneruskannya otomatis ke antrean Firebase POS.</p>
+                            <button type="button" onclick="window.salinGasWebhookScript()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-black cursor-pointer transition active:scale-95">
+                                <i class="fa-solid fa-copy"></i> Salin Script Code.gs (Gratis)
+                            </button>
+                            <ol class="list-decimal list-inside space-y-0.5 text-[9.5px] text-emerald-900/80">
+                                <li>Buka <strong>script.google.com</strong> → Project Baru → tempel kode hasil salinan.</li>
+                                <li>Ganti <code>WEBHOOK_SECRET</code> dengan kode rahasia pilihan Anda.</li>
+                                <li>Klik <strong>Deploy → New deployment → Web app</strong> (Execute as: <em>Me</em>, Access: <em>Anyone</em>).</li>
+                                <li>Tempel URL <code>/exec</code> ke platform/aggregator/n8n/Make/Zapier gratis Anda.</li>
+                            </ol>
+                        </div>
+                    </details>
+
+                    <div class="bg-white border border-slate-200 rounded-xl p-2.5 space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[10px] font-black uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                                <i class="fa-solid fa-clock-rotate-left text-emerald-600"></i>
+                                Riwayat Order Webhook Terbaru
+                            </span>
+                            <button type="button" onclick="window.renderRecentWebhookLogs()" class="text-[9.5px] font-black text-emerald-700 hover:underline cursor-pointer">Muat Ulang</button>
+                        </div>
+                        <div id="webhook-recent-logs-list" class="space-y-1 text-[10px] text-slate-500">
+                            Memuat riwayat dari memori...
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Tombol Simpan Utama -->
@@ -30529,6 +30764,9 @@ window.renderPanelSettings = () => {
         if (typeof window.refreshWebhookServerStatus === 'function') {
             window.refreshWebhookServerStatus();
         }
+        if (typeof window.renderRecentWebhookLogs === 'function') {
+            window.renderRecentWebhookLogs();
+        }
         if (window.mainstayPushNotif && typeof window.mainstayPushNotif.syncUI === 'function') {
             window.mainstayPushNotif.syncUI();
         }
@@ -30539,14 +30777,131 @@ window.renderPanelSettings = () => {
 };
 
 // ==========================================
-// FUNGSI INTEGRASI WEBHOOK UNIVERSAL MERCHANT
+// FUNGSI INTEGRASI WEBHOOK UNIVERSAL MERCHANT (SERVER + CLIENT GRATIS)
 // ==========================================
+window.normalizeWebhookOrderClient = (rawPayload, forcedChannel = '', options = {}) => {
+    if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+        throw new Error('Payload webhook harus berupa objek JSON.');
+    }
+    const cleanText = (v, maxLen = 120) => String(v ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+    const root = (rawPayload.order && typeof rawPayload.order === 'object' && !Array.isArray(rawPayload.order))
+        ? rawPayload.order
+        : ((rawPayload.data && typeof rawPayload.data === 'object' && !Array.isArray(rawPayload.data)) ? rawPayload.data : rawPayload);
+
+    const candidates = [forcedChannel, rawPayload.channel, rawPayload.platform, rawPayload.merchantChannel, rawPayload.provider, rawPayload.source, root.channel, root.platform];
+    let channel = '';
+    for (const c of candidates) {
+        const low = String(c || '').toLowerCase().trim();
+        if (!low) continue;
+        if (/(grab|grabfood|grb)/.test(low)) { channel = 'grab'; break; }
+        if (/(gofood|go-food|gojek|gobiz|gfd)/.test(low)) { channel = 'gofood'; break; }
+        if (/(shopee|shopeefood|shp)/.test(low)) { channel = 'shopee'; break; }
+    }
+    if (!channel) {
+        throw new Error('Kanal merchant tidak dikenali. Gunakan "grab", "gofood", atau "shopee".');
+    }
+
+    const meta = channel === 'grab'
+        ? { codePrefix: 'GRB', label: 'GrabFood', payMethod: 'GrabFood (Online)' }
+        : (channel === 'gofood'
+            ? { codePrefix: 'GFD', label: 'GoFood', payMethod: 'GoFood (Online)' }
+            : { codePrefix: 'SHP', label: 'ShopeeFood', payMethod: 'ShopeeFood (Online)' });
+
+    const now = Date.now();
+    const dt = new Date(now);
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const yyyy = dt.getFullYear();
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const min = String(dt.getMinutes()).padStart(2, '0');
+
+    const rawItems = Array.isArray(root.items) ? root.items
+        : (Array.isArray(root.order_items) ? root.order_items
+            : (Array.isArray(root.line_items) ? root.line_items
+                : (Array.isArray(root.lineItems) ? root.lineItems
+                    : (Array.isArray(root.products) ? root.products
+                        : (Array.isArray(root.cart) ? root.cart
+                            : (Array.isArray(root.menu) ? root.menu : []))))));
+    if (rawItems.length === 0) {
+        throw new Error('Pesanan webhook wajib memiliki minimal 1 item menu.');
+    }
+
+    const items = rawItems.slice(0, 100).map((it) => {
+        const qty = Math.max(1, Math.min(999, Math.round(Number(it?.qty ?? it?.quantity ?? it?.count ?? 1) || 1)));
+        const price = Math.max(0, Math.min(100000000, Math.round(Number(it?.price ?? it?.harga ?? it?.unitPrice ?? it?.unit_price ?? 0) || 0)));
+        const rawMods = Array.isArray(it?.modifiers) ? it.modifiers : (Array.isArray(it?.variants) ? it.variants : (Array.isArray(it?.toppings) ? it.toppings : []));
+        return {
+            name: cleanText(it?.name || it?.nama || it?.item_name || it?.title || 'Item Online', 100),
+            qty,
+            price,
+            subtotal: qty * price,
+            varian: cleanText(it?.varian || it?.variant || '', 60),
+            toppings: rawMods.slice(0, 15).map((m) => cleanText(typeof m === 'object' ? (m?.name || m?.label || '') : m, 60)).filter(Boolean),
+            catatan: cleanText(it?.note || it?.notes || it?.catatan || '', 160)
+        };
+    });
+
+    const computedSub = items.reduce((s, it) => s + (it.price * it.qty), 0);
+    const subtotal = Math.max(0, Math.round(Number(root.subtotal ?? root.sub_total ?? computedSub) || computedSub));
+    const discount = Math.max(0, Math.round(Number(root.discount ?? root.diskon ?? root.promoDiscount ?? 0) || 0));
+    const total = Math.max(0, Math.round(Number(root.total ?? root.totalAmount ?? root.grand_total ?? (subtotal - discount)) || Math.max(0, subtotal - discount)));
+    const externalOrderId = cleanText(root.externalOrderId || root.orderId || root.order_id || root.order_sn || rawPayload.externalOrderId || `EXT-${now}`, 64);
+    const pinCode = cleanText(root.pin || root.pickupCode || root.shortOrderNumber || '', 24);
+    const shortExt = externalOrderId.replace(/[^a-zA-Z0-9]/g, '').slice(-6) || externalOrderId.slice(-4);
+    const customerName = cleanText(root.customerName || root.customer_name || root.customer?.name || `${meta.label} #${pinCode || shortExt}`, 80);
+    const isSimulated = Boolean(options.isSimulated);
+    const suffix = Math.random().toString(16).slice(2, 6).toUpperCase();
+    const orderCode = `${meta.codePrefix}-${dd}${mm}${suffix}`;
+    const branchId = cleanText(root.branchId || rawPayload.branchId || options.branchId || window.ACTIVE_BRANCH_ID || 'pusat', 48);
+
+    return {
+        id: orderCode,
+        orderId: orderCode,
+        externalOrderId,
+        pickupCode: pinCode,
+        branchId: /^[a-zA-Z0-9_-]{1,48}$/.test(branchId) ? branchId : 'pusat',
+        channel,
+        merchantChannel: channel,
+        tipePesanan: meta.label,
+        source: isSimulated ? 'webhook_test' : 'webhook',
+        sumber: isSimulated ? `Simulasi Webhook ${meta.label}` : `Webhook ${meta.label}`,
+        aggregator: cleanText(rawPayload.aggregator || rawPayload.provider || 'universal', 40),
+        isWebhookOrder: true,
+        isSimulated,
+        status: 'pending',
+        paymentStatus: 'lunas',
+        isPaid: true,
+        paymentMethod: meta.payMethod,
+        metode: meta.label,
+        customerName: isSimulated ? `[TEST] ${customerName}` : customerName,
+        customerPhone: cleanText(root.customerPhone || root.customer?.phone || '', 32),
+        driverName: cleanText(root.driverName || root.driver?.name || '', 80),
+        driverPhone: cleanText(root.driverPhone || root.driver?.phone || '', 32),
+        kasir: meta.label,
+        inputBy: `Webhook ${meta.label}`,
+        items,
+        subtotal,
+        diskonNominal: discount,
+        discount,
+        total,
+        totalAmount: total,
+        merchantCommission: Math.max(0, Math.round(Number(root.commission ?? root.komisi ?? 0) || 0)),
+        catatan: cleanText(root.notes || root.note || root.catatan || '', 240),
+        notes: cleanText(root.notes || root.note || root.catatan || '', 240),
+        tanggal: `${dd}/${mm}/${yyyy}`,
+        waktu: `${hh}:${min}`,
+        timestamp: now,
+        updatedAt: now
+    };
+};
+
 window.refreshWebhookServerStatus = async () => {
     const badge = document.getElementById('webhook-server-status-badge');
     if (!badge) return;
     try {
         const res = await fetch('/api/webhooks/status', { headers: { 'X-Requested-With': 'MainstayPOS' } });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const ct = String(res.headers.get('content-type') || '');
+        if (!res.ok || !ct.includes('application/json')) throw new Error('Static host');
         const data = await res.json();
         if (data?.hasSecretConfigured) {
             badge.className = 'px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 shrink-0 whitespace-nowrap';
@@ -30556,9 +30911,49 @@ window.refreshWebhookServerStatus = async () => {
             badge.innerText = 'Perlu Secret Server';
         }
     } catch (_) {
-        badge.className = 'px-2.5 py-1 rounded-full text-[10px] font-black bg-slate-100 text-slate-600 border border-slate-300 shrink-0 whitespace-nowrap';
-        badge.innerText = 'Mode Pratinjau';
+        badge.className = 'px-2.5 py-1 rounded-full text-[10px] font-black bg-sky-100 text-sky-900 border border-sky-300 shrink-0 whitespace-nowrap';
+        badge.innerText = 'Mode Gratis (Apps Script)';
     }
+};
+
+window.renderRecentWebhookLogs = () => {
+    const box = document.getElementById('webhook-recent-logs-list');
+    if (!box) return;
+    const esc = (v) => (window.dialogService && typeof window.dialogService.escapeHtml === 'function')
+        ? window.dialogService.escapeHtml(String(v ?? ''))
+        : String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    const ordersObj = window.globalOrders || (typeof globalOrders === 'object' ? globalOrders : {}) || {};
+    const list = Object.values(ordersObj)
+        .filter((o) => o && (o.isWebhookOrder === true || String(o.source || '').startsWith('webhook')))
+        .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0))
+        .slice(0, 6);
+
+    if (list.length === 0) {
+        box.innerHTML = '<p class="text-[10px] text-slate-400 italic py-1">Belum ada order webhook di memori. Klik <strong>Simulasi Order</strong> untuk uji coba gratis.</p>';
+        return;
+    }
+
+    box.innerHTML = list.map((o) => {
+        const ch = String(o.channel || o.merchantChannel || '').toLowerCase();
+        const badgeCls = ch === 'grab' ? 'bg-emerald-900 text-white' : (ch === 'gofood' ? 'bg-green-600 text-white' : 'bg-orange-500 text-white');
+        const label = esc(o.tipePesanan || o.channel || 'Webhook');
+        const oid = esc(o.orderId || o.id || '-');
+        const cust = esc(o.customerName || 'Pelanggan Online');
+        const waktu = esc(o.waktu || '');
+        const total = typeof formatRupiah === 'function' ? formatRupiah(Number(o.total || o.totalAmount || 0)) : `Rp ${Number(o.total || 0)}`;
+        const simTag = o.isSimulated ? '<span class="px-1 rounded bg-slate-200 text-slate-600 text-[8.5px] font-black">SIM</span>' : '';
+        return `
+            <div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="px-1.5 py-0.5 rounded text-[8.5px] font-black shrink-0 ${badgeCls}">${label}</span>
+                    ${simTag}
+                    <span class="font-bold text-slate-800 truncate">${oid} &bull; ${cust}</span>
+                </div>
+                <span class="font-mono font-bold text-slate-600 shrink-0 whitespace-nowrap">${total}${waktu ? ` (${waktu})` : ''}</span>
+            </div>
+        `;
+    }).join('');
 };
 
 window.salinUrlWebhookMerchant = async () => {
@@ -30570,6 +30965,157 @@ window.salinUrlWebhookMerchant = async () => {
     } catch (_) {
         if (input) { input.select(); document.execCommand('copy'); }
         if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi('URL webhook disalin.', 'success');
+    }
+};
+
+window.salinGasWebhookScript = async () => {
+    const branchId = String(window.ACTIVE_BRANCH_ID || 'pusat');
+    const branchPath = branchId !== 'pusat' ? `/branch_data/${branchId}` : '';
+    const scriptCode = `// Google Apps Script Webhook Relay GRATIS (Mainstay Drink POS)
+// Deploy: Web app -> Execute as: Me -> Who has access: Anyone
+var WEBHOOK_SECRET = 'GANTI_DENGAN_SECRET_RAHASIA_ANDA';
+var FIREBASE_RTDB_URL = 'https://mainstay-pos-default-rtdb.asia-southeast1.firebasedatabase.app${branchPath}/orders.json';
+// Opsional jika rules RTDB butuh auth token:
+var FIREBASE_AUTH_TOKEN = '';
+
+function doPost(e) {
+  try {
+    var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var secretParam = (e && e.parameter && (e.parameter.secret || e.parameter.token)) || payload.webhookSecret || '';
+    if (WEBHOOK_SECRET && secretParam !== WEBHOOK_SECRET) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Secret tidak valid' })).setMimeType(ContentService.MimeType.JSON);
+    }
+    var chRaw = String((e && e.parameter && e.parameter.channel) || payload.channel || payload.platform || 'grab').toLowerCase();
+    var ch = chRaw.indexOf('go') > -1 ? 'gofood' : (chRaw.indexOf('shopee') > -1 || chRaw.indexOf('shp') > -1 ? 'shopee' : 'grab');
+    var meta = ch === 'grab' ? { p: 'GRB', l: 'GrabFood' } : (ch === 'gofood' ? { p: 'GFD', l: 'GoFood' } : { p: 'SHP', l: 'ShopeeFood' });
+    var items = payload.items || payload.order_items || payload.line_items || [];
+    if (!items.length) throw new Error('items kosong');
+    var now = new Date();
+    var tz = 'Asia/Jakarta';
+    var ddmm = Utilities.formatDate(now, tz, 'ddMM');
+    var orderCode = meta.p + '-' + ddmm + Math.floor(1000 + Math.random() * 9000);
+    var normItems = items.map(function(it) {
+      var q = Math.max(1, Number(it.qty || it.quantity || 1));
+      var pr = Math.max(0, Number(it.price || it.harga || it.unit_price || 0));
+      return { name: String(it.name || it.nama || 'Item Online'), qty: q, price: pr, subtotal: q * pr, varian: String(it.varian || ''), toppings: it.toppings || [], catatan: String(it.note || it.notes || it.catatan || '') };
+    });
+    var sub = normItems.reduce(function(s, x) { return s + x.subtotal; }, 0);
+    var disc = Math.max(0, Number(payload.discount || payload.diskon || 0));
+    var total = Math.max(0, Number(payload.total || payload.totalAmount || (sub - disc)));
+    var orderObj = {
+      id: orderCode, orderId: orderCode, externalOrderId: String(payload.externalOrderId || payload.orderId || orderCode),
+      pickupCode: String(payload.pickupCode || payload.pin || ''), branchId: '${branchId}',
+      channel: ch, merchantChannel: ch, tipePesanan: meta.l, source: 'webhook', sumber: 'Webhook ' + meta.l,
+      isWebhookOrder: true, isSimulated: false, status: 'pending', paymentStatus: 'lunas', isPaid: true,
+      paymentMethod: meta.l + ' (Online)', metode: meta.l,
+      customerName: String(payload.customerName || (meta.l + ' #' + orderCode.slice(-4))),
+      customerPhone: String(payload.customerPhone || ''), driverName: String(payload.driverName || ''),
+      kasir: meta.l, inputBy: 'Webhook ' + meta.l, items: normItems,
+      subtotal: sub, discount: disc, diskonNominal: disc, total: total, totalAmount: total,
+      catatan: String(payload.notes || payload.catatan || ''), notes: String(payload.notes || payload.catatan || ''),
+      tanggal: Utilities.formatDate(now, tz, 'dd/MM/yyyy'), waktu: Utilities.formatDate(now, tz, 'HH:mm'),
+      timestamp: now.getTime(), updatedAt: now.getTime()
+    };
+    var url = FIREBASE_RTDB_URL + (FIREBASE_AUTH_TOKEN ? ('?auth=' + encodeURIComponent(FIREBASE_AUTH_TOKEN)) : '');
+    var res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(orderObj), muteHttpExceptions: true });
+    return ContentService.createTextOutput(JSON.stringify({ ok: res.getResponseCode() < 300, orderId: orderCode, status: res.getResponseCode() })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(err && err.message || err) })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function doGet() {
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, status: 'Mainstay Webhook Relay Gratis Aktif' })).setMimeType(ContentService.MimeType.JSON);
+}`;
+    try {
+        await navigator.clipboard.writeText(scriptCode);
+        if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi('Script Google Apps Script (gratis) berhasil disalin!', 'success');
+    } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = scriptCode;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi('Script Google Apps Script disalin!', 'success');
+    }
+};
+
+window.ujiPasteWebhookJson = async (sendToQueue = false) => {
+    const input = document.getElementById('webhook-paste-json-input');
+    const resultEl = document.getElementById('webhook-paste-json-result');
+    const esc = (v) => (window.dialogService && typeof window.dialogService.escapeHtml === 'function')
+        ? window.dialogService.escapeHtml(String(v ?? ''))
+        : String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    const showRes = (ok, html) => {
+        if (!resultEl) return;
+        resultEl.classList.remove('hidden');
+        resultEl.className = ok
+            ? 'text-[10px] rounded-lg px-2.5 py-2 border bg-emerald-50 border-emerald-200 text-emerald-900 font-bold'
+            : 'text-[10px] rounded-lg px-2.5 py-2 border bg-rose-50 border-rose-200 text-rose-800 font-bold';
+        resultEl.innerHTML = html;
+    };
+
+    let parsed;
+    try {
+        const rawStr = String(input?.value || '').trim();
+        if (!rawStr) throw new Error('Tempelkan payload JSON terlebih dahulu.');
+        parsed = JSON.parse(rawStr);
+    } catch (e) {
+        showRes(false, `Format JSON tidak valid: ${esc(e.message || e)}`);
+        return;
+    }
+
+    let normalizedOrder = null;
+    try {
+        const resp = await fetch('/api/webhooks/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'MainstayPOS' },
+            body: JSON.stringify(parsed)
+        });
+        const ct = String(resp.headers.get('content-type') || '');
+        if (resp.ok && ct.includes('application/json')) {
+            const data = await resp.json();
+            if (data?.ok && data?.order) normalizedOrder = data.order;
+            else if (data?.error) throw new Error(data.error);
+        }
+    } catch (err) {
+        if (err && /tidak dikenali|minimal 1 item|Payload webhook/i.test(String(err.message || ''))) {
+            showRes(false, esc(err.message));
+            return;
+        }
+    }
+
+    if (!normalizedOrder) {
+        try {
+            normalizedOrder = window.normalizeWebhookOrderClient(parsed, parsed.channel || '', {
+                branchId: parsed.branchId || window.ACTIVE_BRANCH_ID || 'pusat',
+                isSimulated: true
+            });
+        } catch (err) {
+            showRes(false, esc(err.message || 'Payload tidak valid.'));
+            return;
+        }
+    }
+
+    if (sendToQueue) {
+        try {
+            const payloadToSave = window.sanitizeOrderForCloud ? window.sanitizeOrderForCloud(normalizedOrder) : normalizedOrder;
+            await push(ref(db, 'orders'), payloadToSave);
+            if (typeof window.tampilkanToastPesananBaru === 'function') {
+                window.tampilkanToastPesananBaru(normalizedOrder, true);
+            } else if (typeof window.playMerchantOrderSound === 'function') {
+                window.playMerchantOrderSound(normalizedOrder.channel, true);
+            }
+            if (typeof window.renderRecentWebhookLogs === 'function') setTimeout(window.renderRecentWebhookLogs, 250);
+            showRes(true, `Berhasil dikirim ke antrean Kasir! Kode: <strong>${esc(normalizedOrder.orderId)}</strong> (${esc(normalizedOrder.tipePesanan)}, ${normalizedOrder.items.length} item, ${esc(formatRupiah(normalizedOrder.total))}).`);
+            if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi(`Order ${normalizedOrder.orderId} masuk ke antrean Kasir!`, 'success');
+        } catch (err) {
+            showRes(false, `Format valid, tetapi gagal mengirim ke antrean: ${esc(err.message || err)}`);
+        }
+    } else {
+        showRes(true, `Format VALID! Kanal: <strong>${esc(normalizedOrder.tipePesanan)}</strong> &bull; Kode: <strong>${esc(normalizedOrder.orderId)}</strong> &bull; ${normalizedOrder.items.length} item &bull; Total: <strong>${esc(formatRupiah(normalizedOrder.total))}</strong>.`);
     }
 };
 
@@ -30593,26 +31139,41 @@ window.simulasiWebhookMerchant = async (channel = 'grab') => {
     };
 
     try {
-        const resp = await fetch('/api/webhooks/test', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'MainstayPOS'
-            },
-            body: JSON.stringify(samplePayload)
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok || !data?.ok || !data?.order) {
-            throw new Error(data?.error || 'Gagal memproses simulasi webhook.');
+        let normalizedOrder = null;
+        try {
+            const resp = await fetch('/api/webhooks/test', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'MainstayPOS'
+                },
+                body: JSON.stringify(samplePayload)
+            });
+            const ct = String(resp.headers.get('content-type') || '');
+            if (resp.ok && ct.includes('application/json')) {
+                const data = await resp.json().catch(() => ({}));
+                if (data?.ok && data?.order) normalizedOrder = data.order;
+            }
+        } catch (_) {
+            // Static host (mis. GitHub Pages) — otomatis gunakan normalizer client-side gratis
         }
 
-        const normalizedOrder = data.order;
+        if (!normalizedOrder) {
+            normalizedOrder = window.normalizeWebhookOrderClient(samplePayload, ch, {
+                branchId: samplePayload.branchId,
+                isSimulated: true
+            });
+        }
+
         await push(ref(db, 'orders'), window.sanitizeOrderForCloud ? window.sanitizeOrderForCloud(normalizedOrder) : normalizedOrder);
 
         if (typeof window.tampilkanToastPesananBaru === 'function') {
             window.tampilkanToastPesananBaru(normalizedOrder, true);
         } else if (typeof window.playMerchantOrderSound === 'function') {
             window.playMerchantOrderSound(ch, true);
+        }
+        if (typeof window.renderRecentWebhookLogs === 'function') {
+            setTimeout(window.renderRecentWebhookLogs, 250);
         }
         if (typeof window.tampilkanNotifikasi === 'function') {
             window.tampilkanNotifikasi(`Simulasi order ${metaNames[ch]} (#${normalizedOrder.orderId}) masuk ke antrean Kasir!`, 'success');
@@ -31224,6 +31785,9 @@ window.simpanSemuaPengaturanToko = async () => {
     payload.footer_maps_embed = computedEmbed;
     payload.footer_maps_url = computedExtUrl;
 
+    const rawReviewInput = (document.getElementById('fset-store-review-url')?.value || '').trim();
+    payload.store_review_url = /^https?:\/\//i.test(rawReviewInput) ? rawReviewInput : '';
+
     const pinVal = document.getElementById('fset-pin')?.value.trim();
     if (pinVal) {
         payload.emergency_pin = pinVal;
@@ -31256,6 +31820,7 @@ window.simpanSemuaPengaturanToko = async () => {
         const footerChanged = (
             payload.footer_address !== baseFooterAddr ||
             rawMapsInput !== baseMapsInput ||
+            payload.store_review_url !== String(baseS.store_review_url !== undefined ? baseS.store_review_url : 'https://g.page/mainstay-drink-shop/review?ad') ||
             payload.social_wa !== baseWa ||
             payload.social_ig !== baseIg ||
             payload.social_tiktok !== baseTiktok ||
@@ -37797,6 +38362,128 @@ setInterval(() => {
     }
 }, 60 * 1000);
 
+window.renderUnifiedGoogleAuthCard = () => {
+    const cardEl = document.getElementById('db-google-unified-auth-card');
+    if (!cardEl) return;
+
+    const esc = (v) => (typeof _escapeHtmlSafe === 'function' ? _escapeHtmlSafe(String(v ?? '')) : String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+    const escJs = (v) => esc(String(v ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+    const isSignedIn = Boolean(window.googleDriveAuth?.isSignedIn?.());
+    const hasToken = Boolean(window.googleDriveAuth?.hasValidToken?.());
+    const user = window.googleDriveAuth?.getUser?.();
+    const recentAccounts = (window.googleDriveAuth?.getRecentAccounts?.() || []).filter(a => a && a.email);
+    const otherAccounts = recentAccounts.filter(a => String(a.email).toLowerCase() !== String(user?.email || '').toLowerCase());
+    const scopeMode = window.googleDriveAuth?.getScopeMode?.() || 'full';
+
+    const avatarHtml = (profile, sizeClass = 'w-10 h-10') => {
+        const photo = String(profile?.photoURL || '');
+        if (/^https:\/\//i.test(photo)) {
+            return `<img src="${esc(photo)}" alt="${esc(profile?.displayName || 'Google')}" class="${sizeClass} rounded-xl object-cover border border-slate-200 shrink-0" referrerpolicy="no-referrer">`;
+        }
+        const initial = esc(String(profile?.displayName || profile?.email || 'G').trim().charAt(0).toUpperCase() || 'G');
+        return `<span class="${sizeClass} rounded-xl bg-blue-600 text-white font-black text-sm flex items-center justify-center shrink-0">${initial}</span>`;
+    };
+
+    const servicesPills = ['Drive', 'Sheets', 'Picker', 'Docs', 'Chat', 'Calendar', 'Gmail', 'Firestore']
+        .map(s => `<span class="px-1.5 py-0.5 rounded-md text-[9px] font-black ${hasToken ? 'bg-emerald-100 text-emerald-800' : (isSignedIn ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500')}">${s}</span>`)
+        .join('');
+
+    const recentAccountsHtml = otherAccounts.length > 0 ? `
+        <div class="pt-2.5 border-t border-slate-200/80 space-y-1.5">
+            <p class="text-[9.5px] font-black uppercase tracking-wider text-slate-500">Beralih Cepat ke Akun Google Lain:</p>
+            <div class="flex flex-wrap gap-1.5">
+                ${otherAccounts.slice(0, 4).map(acc => `
+                    <div class="inline-flex items-center rounded-xl bg-white border border-slate-200 shadow-2xs overflow-hidden max-w-full">
+                        <button type="button" onclick="window.googleDriveAuth.switchAccount('${escJs(acc.email)}').catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal beralih akun', 'error'))" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 hover:bg-blue-50 text-[10px] font-bold text-slate-700 transition cursor-pointer max-w-[200px]">
+                            ${avatarHtml(acc, 'w-5 h-5')}
+                            <span class="truncate">${esc(acc.email)}</span>
+                        </button>
+                        <button type="button" onclick="window.googleDriveAuth.removeRecentAccount('${escJs(acc.email)}')" class="px-1.5 py-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer text-[9px]" title="Hapus dari daftar cepat">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                `).join('')}
+            </div>
+        </div>
+    ` : '';
+
+    if (!isSignedIn) {
+        cardEl.innerHTML = `
+            <div class="space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="space-y-1 min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center text-base shadow-xs shrink-0">
+                                <i class="fa-brands fa-google"></i>
+                            </span>
+                            <div class="min-w-0">
+                                <h3 class="text-xs sm:text-sm font-black text-slate-900">Akun Google Terpadu (Satu Jalur)</h3>
+                                <p class="text-[10px] font-bold text-slate-500">Login 1 kali untuk semua layanan &bull; Mendukung beragam akun Google &bull; Tetap login sampai Logout</p>
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap gap-1 pt-1">${servicesPills}</div>
+                    </div>
+                    <button type="button" onclick="window.googleDriveAuth.connect({ forceAccountPicker: true }).catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal login Google', 'error'))" class="gsi-material-button shrink-0" aria-label="Sign in with Google">
+                        <div class="gsi-material-button-state"></div>
+                        <div class="gsi-material-button-content-wrapper">
+                            <div class="gsi-material-button-icon">
+                                <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" style="display: block;">
+                                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
+                                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
+                                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
+                                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
+                                </svg>
+                            </div>
+                            <span class="gsi-material-button-contents">Sign in with Google</span>
+                        </div>
+                    </button>
+                </div>
+                ${recentAccountsHtml}
+            </div>
+        `;
+        return;
+    }
+
+    cardEl.innerHTML = `
+        <div class="space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    ${avatarHtml(user, 'w-10 h-10')}
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <h3 class="text-xs sm:text-sm font-black text-slate-900 truncate">${esc(user?.displayName || 'Akun Google')}</h3>
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black border ${hasToken ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-amber-100 text-amber-900 border-amber-300'}">
+                                <span class="w-1.5 h-1.5 rounded-full ${hasToken ? 'bg-emerald-600' : 'bg-amber-500'}"></span>
+                                ${hasToken ? 'Aktif (Semua Layanan)' : 'Tetap Login • Token Perlu Disegarkan'}
+                            </span>
+                            ${scopeMode === 'core' ? `<span class="px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-800 text-[8.5px] font-black">Mode Multi-Akun</span>` : ''}
+                        </div>
+                        <p class="text-[10.5px] font-bold text-slate-600 truncate">${esc(user?.email || '')} &bull; Tidak keluar otomatis sampai Anda menekan Logout</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                    ${!hasToken ? `
+                        <button type="button" onclick="window.googleDriveAuth.refreshSession({ interactive: true }).catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal menyegarkan token', 'error'))" class="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-slate-950 rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
+                            <i class="fa-solid fa-arrows-rotate"></i> Segarkan Token
+                        </button>
+                    ` : ''}
+                    <button type="button" onclick="window.googleDriveAuth.switchAccount().catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal ganti akun', 'error'))" class="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
+                        <i class="fa-solid fa-user-group"></i> Ganti / Tambah Akun
+                    </button>
+                    <button type="button" onclick="window.googleDriveAuth.disconnect()" class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
+                        <i class="fa-solid fa-right-from-bracket"></i> Logout
+                    </button>
+                </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1">
+                <span class="text-[9px] font-black text-slate-500 mr-1">Terhubung 1 jalur:</span>
+                ${servicesPills}
+            </div>
+            ${recentAccountsHtml}
+        </div>
+    `;
+};
+
 window.renderGoogleDriveBackupSection = () => {
     const cardEl = document.getElementById('db-drive-status-card');
     if (!cardEl) return;
@@ -37830,12 +38517,12 @@ window.renderGoogleDriveBackupSection = () => {
                     </div>
                     <p class="text-[10px] text-slate-500 font-medium leading-snug">
                         ${hasPrevUser
-                            ? `Sesi token Google (${user.email}) perlu disegarkan agar aplikasi dapat mengunggah backup ke Google Drive.`
-                            : 'Masuk dengan akun Google Anda untuk menyimpan & mengunduh file backup JSON langsung di Google Drive.'}
+                            ? `Akun tetap login (${_escapeHtmlSafe(user.email || 'Akun Google')}). Klik tombol di kanan untuk menyegarkan token akses Drive.`
+                            : 'Masuk 1 kali lewat panel Akun Google Terpadu di atas untuk mengaktifkan Backup Drive.'}
                     </p>
-                    ${_driveLastError ? `<p class="text-[10px] font-bold text-rose-600">${_driveLastError}</p>` : ''}
+                    ${_driveLastError ? `<p class="text-[10px] font-bold text-rose-600">${_escapeHtmlSafe(_driveLastError)}</p>` : ''}
                 </div>
-                <button type="button" onclick="window.googleDriveAuth.connect().catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal login Google Drive', 'error'))" class="gsi-material-button shrink-0" aria-label="Sign in with Google">
+                <button type="button" onclick="${hasPrevUser ? "window.googleDriveAuth.refreshSession({ interactive: true })" : "window.googleDriveAuth.connect()"}.catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal login Google Drive', 'error'))" class="gsi-material-button shrink-0" aria-label="${hasPrevUser ? 'Segarkan Token Google' : 'Sign in with Google'}">
                     <div class="gsi-material-button-state"></div>
                     <div class="gsi-material-button-content-wrapper">
                         <div class="gsi-material-button-icon">
@@ -37846,7 +38533,7 @@ window.renderGoogleDriveBackupSection = () => {
                                 <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
                             </svg>
                         </div>
-                        <span class="gsi-material-button-contents">Sign in with Google</span>
+                        <span class="gsi-material-button-contents">${hasPrevUser ? 'Segarkan Token' : 'Sign in with Google'}</span>
                     </div>
                 </button>
             </div>
@@ -38072,6 +38759,9 @@ window.renderPanelDatabase = async () => {
                 <!-- Otomasi Tutup Shift & Keamanan PIN -->
                 <div id="db-shift-automation-card" class="bg-white p-4 rounded-2xl border border-amber-200/80 shadow-xs"></div>
 
+                <!-- Panel Login Google Terpadu (Satu Jalur untuk Semua Layanan Google) -->
+                <div id="db-google-unified-auth-card" class="bg-gradient-to-br from-blue-50 via-white to-indigo-50 p-4 rounded-2xl border-2 border-blue-200/90 shadow-xs"></div>
+
                 <!-- Integrasi Google Drive -->
                 <div id="db-drive-status-card" class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs"></div>
 
@@ -38172,6 +38862,9 @@ window.renderPanelDatabase = async () => {
     window.renderOwnerBackupFailureNotification();
     window._refreshBackupJobsDashboard();
     window.renderDriveSyncLogTable();
+    if (typeof window.renderUnifiedGoogleAuthCard === 'function') {
+        window.renderUnifiedGoogleAuthCard();
+    }
     window.renderGoogleDriveBackupSection();
     if (typeof window.renderShiftSyncControlCard === 'function') {
         window.renderShiftSyncControlCard();
@@ -38439,8 +39132,9 @@ window.mainstayFirestore = {
 window.renderFirestoreArchiveSection = () => {
     const cardEl = document.getElementById('db-firestore-status-card');
     if (!cardEl) return;
-    const isSignedIn = Boolean(oauthAuth?.currentUser?.uid && firestoreDb);
-    const userEmail = oauthAuth?.currentUser?.email || '';
+    const activeUser = oauthAuth?.currentUser || window.googleDriveAuth?.getUser?.();
+    const isSignedIn = Boolean(activeUser?.uid && firestoreDb);
+    const userEmail = activeUser?.email || '';
 
     if (!isSignedIn) {
         cardEl.innerHTML = `
@@ -43812,6 +44506,8 @@ window.kumpulkanDataLaporanHarian = () => {
         const oIso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
         if (oIso !== tglIsoHariIni) return;
 
+        if (order.isSuguhan || order.isComplimentary || String(order.tipePesanan || order.channel || '').toLowerCase() === 'suguhan') return;
+
         const amt = Number(order.totalAmount || order.total || 0);
         totalOmzet += amt;
         totalTrx++;
@@ -44430,6 +45126,66 @@ window.simpanLaporanTutupShift = async () => {
     }
     const d = window._shiftDataMemori;
     if (!d) return alert("Peringatan: Data kalkulasi shift belum siap.");
+
+    // GUARDRAIL TUTUP SHIFT TERAKHIR: tidak bisa tutup shift jika staf lain belum absen pulang hari ini
+    const nowGuard = new Date();
+    const tglGuard = `${nowGuard.getFullYear()}-${String(nowGuard.getMonth() + 1).padStart(2, '0')}-${String(nowGuard.getDate()).padStart(2, '0')}`;
+    const closingCashierLow = String(d.kasir || (window.activeStaff && window.activeStaff.name) || localStorage.getItem('mainstay_staff_name') || '')
+        .replace(/\s*\(\s*master\s*\)/i, '').trim().toLowerCase();
+
+    let attLogsToday = Array.isArray(window.todayAttendanceCache) ? [...window.todayAttendanceCache] : [];
+    try {
+        const withTimeout = typeof window._pinFetchWithTimeout === 'function'
+            ? window._pinFetchWithTimeout
+            : (p, ms = 1500) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+        const snapAtt = await withTimeout(get(ref(db, `attendance/${tglGuard}`)), 1500);
+        if (snapAtt && snapAtt.exists()) {
+            attLogsToday = Object.values(snapAtt.val() || {}).filter(x => x && typeof x === 'object');
+            window.todayAttendanceCache = attLogsToday;
+        }
+    } catch (e) {}
+    if (attLogsToday.length === 0) {
+        try {
+            const localLogs = JSON.parse(localStorage.getItem('mainstay_attendance_local_logs') || '[]');
+            if (Array.isArray(localLogs)) {
+                attLogsToday = localLogs.filter(l => l && l.tanggal === tglGuard);
+            }
+        } catch (e) {}
+    }
+
+    const latestByStaff = new Map();
+    attLogsToday.forEach(log => {
+        if (!log) return;
+        const nm = String(log.nama || log.name || '').trim();
+        const keyLow = nm.toLowerCase();
+        if (!keyLow || keyLow === 'owner') return;
+        const ts = Number(log.timestamp || 0);
+        const prev = latestByStaff.get(keyLow);
+        if (!prev || ts >= prev.ts) {
+            latestByStaff.set(keyLow, { name: nm, tipe: String(log.tipe || '').trim(), ts });
+        }
+    });
+
+    const otherStillOnDuty = [];
+    latestByStaff.forEach((info, keyLow) => {
+        if (info.tipe === 'Masuk' && keyLow !== closingCashierLow) {
+            otherStillOnDuty.push(info.name);
+        }
+    });
+
+    if (otherStillOnDuty.length > 0) {
+        const listStr = otherStillOnDuty.join(', ');
+        if (typeof dialogService !== 'undefined' && typeof dialogService.alert === 'function') {
+            dialogService.alert({
+                title: 'Belum Bisa Tutup Shift',
+                message: `Tutup shift harus dilakukan paling terakhir. Staf berikut masih aktif dan belum absen pulang hari ini:\n\n• ${otherStillOnDuty.join('\n• ')}`,
+                type: 'warning'
+            });
+        } else {
+            window.tampilkanNotifikasi?.(`Belum bisa tutup shift! Staf belum absen pulang: ${listStr}`, 'warning', 5000);
+        }
+        return;
+    }
 
     const actualInput = document.getElementById('shift-actual-cash');
     const catatanInput = document.getElementById('shift-catatan');
@@ -52698,6 +53454,76 @@ window.prosesOrderanPOS = async () => {
         } catch (e) {}
         window.globalComplimentaryLogs = window.globalComplimentaryLogs || {};
         window.globalComplimentaryLogs[logId] = compRecord;
+
+        // Simpan juga ke daftar orderan dengan status SELESAI agar jejak Suguhan terlihat di tab Selesai Kasir (Rp 0)
+        const sghOrderId = typeof window.generateDailyOrderId === 'function'
+            ? window.generateDailyOrderId('suguhan')
+            : (`SGH-${String(nowMs).slice(-6)}`);
+        const nowObjSgh = new Date(nowMs);
+        const sghOrderRecord = {
+            id: sghOrderId,
+            orderId: sghOrderId,
+            waktu: nowObjSgh.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).replace(/:/g, '.'),
+            tanggal: nowObjSgh.toLocaleDateString('id-ID'),
+            originalTimestamp: nowMs,
+            timestamp: nowMs,
+            completedAt: nowMs,
+            namaPelanggan: inputNamaEarly,
+            customerName: inputNamaEarly,
+            nomorWa: '-',
+            customerPhone: '-',
+            catatan: posCatatanValEarly,
+            notes: posCatatanValEarly,
+            note: posCatatanValEarly,
+            items: compItems.map(ci => ({
+                id: ci.key,
+                key: ci.key,
+                nama: ci.name,
+                name: ci.name,
+                harga: 0,
+                price: 0,
+                qty: ci.qty,
+                varian: ci.varian,
+                notes: ci.varian
+            })),
+            subtotal: 0,
+            total: 0,
+            totalAmount: 0,
+            bayar: 0,
+            kembalian: 0,
+            metode: 'Suguhan',
+            paymentMethod: 'Suguhan',
+            tipePesanan: 'suguhan',
+            channel: 'suguhan',
+            sourceLabel: 'Suguhan',
+            sourceColor: '#4f46e5',
+            kasir: petugasSuguhan,
+            authorizedBy: pinCheck.ownerName || 'Owner',
+            isSuguhan: true,
+            isComplimentary: true,
+            complimentaryLogId: logId,
+            omzetImpactRp: 0,
+            status: 'selesai',
+            isPaid: true,
+            paymentStatus: 'suguhan',
+            stockDeducted: false
+        };
+        if (typeof globalOrders !== 'undefined' && globalOrders) {
+            globalOrders[sghOrderId] = sghOrderRecord;
+            window._latestOrdersSnapshot = globalOrders;
+        }
+        if (typeof window.globalOrders === 'object' && window.globalOrders) {
+            window.globalOrders[sghOrderId] = sghOrderRecord;
+        }
+        try {
+            let savedOrders = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            if (!Array.isArray(savedOrders)) savedOrders = [];
+            savedOrders = savedOrders.filter(o => (o.orderId || o.id) !== sghOrderId);
+            savedOrders.unshift(sghOrderRecord);
+            localStorage.setItem('mainstay_offline_orders', JSON.stringify(savedOrders));
+        } catch (e) {}
+        set(ref(db, `orders/${sghOrderId}`), sghOrderRecord).catch(() => {});
+
         if (typeof window.catatLogAktivitas === 'function') {
             window.catatLogAktivitas({
                 category: 'complimentary',
@@ -52717,8 +53543,9 @@ window.prosesOrderanPOS = async () => {
         if (document.getElementById('pos-wa')) document.getElementById('pos-wa').value = '';
         if (document.getElementById('pos-kode-ojol')) document.getElementById('pos-kode-ojol').value = '';
         if (typeof renderKeranjangPOS === 'function') renderKeranjangPOS();
+        if (typeof window.renderKasirOrders === 'function') window.renderKasirOrders();
         if (typeof window.tutupPanelKasirManual === 'function') window.tutupPanelKasirManual();
-        window.tampilkanNotifikasi?.(`Suguhan a.n. ${inputNamaEarly} (${totalCups} cup) berhasil dicatat! Omzet & kas tidak terpengaruh.`, 'success', 4200);
+        window.tampilkanNotifikasi?.(`Suguhan #${sghOrderId} a.n. ${inputNamaEarly} (${totalCups} cup) tersimpan & masuk tab Selesai!`, 'success', 4200);
         return;
     }
 
@@ -54635,6 +55462,14 @@ window.cekMemberPOS = (phoneInput) => {
         }
     }
 
+    const escHtml = (val) => {
+        if (window.dialogService && typeof window.dialogService.escapeHtml === 'function') {
+            return window.dialogService.escapeHtml(String(val ?? ''));
+        }
+        return String(val ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    };
+    const escAttrJs = (val) => escHtml(String(val ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+
     if (!member) {
         window.posScannedMember = null;
         const nonMembers = window.cachedNonMembers || {};
@@ -54651,7 +55486,7 @@ window.cekMemberPOS = (phoneInput) => {
                         <i class="fa-solid fa-user"></i>
                     </div>
                     <div class="min-w-0">
-                        <p class="text-xs font-black text-slate-800 truncate">${nm.name || 'Non-Member'}</p>
+                        <p class="text-xs font-black text-slate-800 truncate">${escHtml(nm.name || 'Non-Member')}</p>
                         <p class="text-[9px] font-bold text-slate-500">Pelanggan Non-Member &bull; ${Number(nm.totalOrders || 0)}x Order</p>
                     </div>
                 </div>
@@ -54667,16 +55502,110 @@ window.cekMemberPOS = (phoneInput) => {
 
     window.posScannedMember = member;
 
+    // Lazy-load katalog hadiah jika belum termuat di memori
+    const cachedRewardsObj = window.cachedLoyaltyRewards || {};
+    if (!window._loyaltyRewardsLoaded && Object.keys(cachedRewardsObj).length === 0 && typeof get === 'function' && typeof ref === 'function' && typeof db !== 'undefined' && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        if (!window._pendingPosRewardsFetch) {
+            window._pendingPosRewardsFetch = true;
+            get(ref(db, 'loyalty_rewards')).then((snap) => {
+                window._pendingPosRewardsFetch = false;
+                window._loyaltyRewardsLoaded = true;
+                if (snap.exists() && snap.val()) {
+                    let deletedRewardKeys = [];
+                    try { deletedRewardKeys = JSON.parse(localStorage.getItem('mainstay_deleted_reward_keys') || '[]'); } catch (e) {}
+                    const data = { ...snap.val() };
+                    deletedRewardKeys.forEach(k => delete data[k]);
+                    window.cachedLoyaltyRewards = data;
+                    if (typeof globalLoyaltyRewards !== 'undefined') globalLoyaltyRewards = data;
+                }
+                const latestVal = document.getElementById('pos-wa')?.value || member.phone || raw;
+                if (window.posScannedMember) window.cekMemberPOS(latestVal);
+            }).catch(() => {
+                window._pendingPosRewardsFetch = false;
+            });
+        }
+    }
+
     // Sinkronkan nama dan centang member jika belum
     const namaEl = document.getElementById('pos-nama');
     if (namaEl && (!namaEl.value || namaEl.value === 'Hamba Allah')) {
-        namaEl.value = member.name || '';
+        namaEl.value = member.name || member.nama || '';
     }
     const memberChk = document.getElementById('pos-member');
     if (memberChk) memberChk.checked = true;
 
+    const memberDisplayPhone = member.phone || member.telepon || member.wa || standardPhone;
+    const memberDisplayName = member.name || member.nama || 'Member Terdaftar';
     const points = typeof window.getMemberPoints === 'function' ? window.getMemberPoints(member) : Number(member.points || member.poin || 0);
-    const memberVouchers = member.vouchers ? Object.values(member.vouchers) : [];
+    const memberVouchers = member.vouchers ? Object.values(member.vouchers).filter(Boolean) : [];
+
+    // Hitung daftar hadiah aktif yang memenuhi syarat poin
+    const catalogRewards = Object.entries(window.cachedLoyaltyRewards || {})
+        .filter(([, rw]) => rw && rw.isActive !== false)
+        .map(([id, rw]) => {
+            const reqPts = Number(rw.pointsRequired || rw.poin || (Number(rw.sesiRequired || 0) * 10) || 5);
+            return {
+                id: rw.id || id,
+                nama: rw.nama || rw.title || 'Hadiah Member',
+                deskripsi: rw.deskripsi || rw.description || '',
+                tipe: rw.tipe || rw.type || 'produk',
+                nominalDiskon: Number(rw.nominalDiskon || rw.discountAmount || 0),
+                reqPts: reqPts > 0 ? reqPts : 5
+            };
+        })
+        .sort((a, b) => a.reqPts - b.reqPts);
+
+    const eligibleRewards = catalogRewards.filter(rw => points >= rw.reqPts);
+    const nextLockedReward = catalogRewards.find(rw => points < rw.reqPts) || null;
+    const hasFallbackEligible = catalogRewards.length === 0 && points >= 5;
+    const totalEligibleCount = eligibleRewards.length + (hasFallbackEligible ? 1 : 0);
+
+    const rewardListHtml = totalEligibleCount > 0 ? `
+        <div class="pt-1.5 border-t border-amber-200/60 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] font-black text-emerald-800 uppercase flex items-center gap-1">
+                    <i class="fa-solid fa-gift text-emerald-600"></i>
+                    Hadiah yang Memenuhi Klaim (${totalEligibleCount})
+                </span>
+                <span class="text-[9px] font-bold text-emerald-700">1-tap masuk keranjang</span>
+            </div>
+            <div class="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                ${eligibleRewards.map(rw => {
+                    const alreadyInCart = Array.isArray(posKeranjang) && posKeranjang.some(it => it && it.isLoyaltyReward && it.rewardId === rw.id);
+                    const subLabel = rw.tipe === 'diskon' && rw.nominalDiskon > 0
+                        ? `Potongan ${formatRupiah(rw.nominalDiskon)}`
+                        : (rw.deskripsi || 'Hadiah Gratis (Rp 0)');
+                    return `
+                        <div class="flex items-center justify-between gap-2 p-2 bg-white/95 rounded-xl border ${alreadyInCart ? 'border-emerald-400 bg-emerald-50/50' : 'border-emerald-200'} shadow-2xs">
+                            <div class="min-w-0 flex-1">
+                                <p class="text-[11px] font-black text-slate-800 leading-tight truncate">${escHtml(rw.nama)}</p>
+                                <p class="text-[9px] font-bold text-slate-500 truncate">${escHtml(subLabel)} &bull; <span class="text-amber-700">${rw.reqPts} Pts</span></p>
+                            </div>
+                            <button type="button" onclick="window.klaimRewardKeKeranjangPOS('${escAttrJs(memberDisplayPhone)}', '${escAttrJs(rw.id)}')" class="shrink-0 min-h-[30px] px-2.5 py-1 ${alreadyInCart ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-xs'} active:scale-95 text-[10px] font-black rounded-lg transition cursor-pointer whitespace-nowrap">
+                                ${alreadyInCart ? '<i class="fa-solid fa-check mr-0.5"></i> Masuk' : 'Klaim'}
+                            </button>
+                        </div>
+                    `;
+                }).join('')}
+                ${hasFallbackEligible ? `
+                    <button type="button" onclick="window.klaimRewardKeKeranjangPOS('${escAttrJs(memberDisplayPhone)}', '')" class="w-full min-h-[38px] py-2 px-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-95 text-white text-xs font-black rounded-xl shadow-md flex items-center justify-center gap-2 transition cursor-pointer">
+                        <i class="fa-solid fa-gift text-sm shrink-0"></i>
+                        <span>Tukar 5 Points Hadiah (Rp 0) ke Keranjang</span>
+                    </button>
+                ` : ''}
+            </div>
+        </div>
+    ` : `
+        <div class="pt-1.5 border-t border-amber-200/60">
+            <div class="p-2 bg-white/80 rounded-xl border border-amber-200 flex items-center justify-between gap-2 text-[10px]">
+                <div class="min-w-0">
+                    <p class="font-black text-slate-700 truncate">${nextLockedReward ? `Hadiah Berikutnya: ${escHtml(nextLockedReward.nama)}` : 'Belum ada hadiah memenuhi syarat'}</p>
+                    <p class="text-[9px] font-bold text-slate-500">${nextLockedReward ? `Butuh ${nextLockedReward.reqPts} Pts (Kurang ${Math.max(1, nextLockedReward.reqPts - points)} Pts lagi)` : 'Kumpulkan points untuk menukar hadiah member'}</p>
+                </div>
+                <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 font-black text-[9px] shrink-0 whitespace-nowrap">${nextLockedReward ? `-${Math.max(1, nextLockedReward.reqPts - points)} Pts` : 'BELUM CUKUP'}</span>
+            </div>
+        </div>
+    `;
 
     cardEl.className = "p-3 bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-300 rounded-2xl shadow-xs space-y-2.5 animate-scale-up min-w-0";
     cardEl.innerHTML = `
@@ -54686,8 +55615,8 @@ window.cekMemberPOS = (phoneInput) => {
                     <i class="fa-solid fa-crown"></i>
                 </div>
                 <div class="min-w-0">
-                    <h4 class="text-xs font-black text-slate-800 leading-tight truncate">${member.name || 'Member Terdaftar'}</h4>
-                    <span class="text-[9px] font-bold text-amber-700 block truncate">📱 ${member.phone}</span>
+                    <h4 class="text-xs font-black text-slate-800 leading-tight truncate">${escHtml(memberDisplayName)}</h4>
+                    <span class="text-[9px] font-bold text-amber-700 block truncate">📱 ${escHtml(memberDisplayPhone)}</span>
                 </div>
             </div>
             <span class="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-200 text-amber-900 border border-amber-300 shrink-0 whitespace-nowrap">
@@ -54695,35 +55624,33 @@ window.cekMemberPOS = (phoneInput) => {
             </span>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-center">
+        <div class="grid grid-cols-2 gap-2 text-center">
             <div class="p-2 bg-white/80 rounded-xl border border-amber-200 shadow-2xs">
                 <span class="text-[9px] font-bold text-slate-500 block uppercase">Saldo Points</span>
                 <span class="text-sm font-black text-amber-600 tabular-nums">⭐ ${points} Pts</span>
             </div>
             <div class="p-2 bg-white/80 rounded-xl border border-amber-200 shadow-2xs">
-                <span class="text-[9px] font-bold text-slate-500 block uppercase">Status Penukaran</span>
-                <span class="text-xs sm:text-sm font-black ${points >= 5 ? 'text-emerald-600 animate-pulse' : 'text-slate-400'}">${points >= 5 ? 'Bisa Tukar Hadiah' : 'Kumpulkan Points'}</span>
+                <span class="text-[9px] font-bold text-slate-500 block uppercase">Status Klaim</span>
+                <span class="text-[11px] sm:text-xs font-black ${totalEligibleCount > 0 ? 'text-emerald-600' : 'text-slate-400'}">${totalEligibleCount > 0 ? `${totalEligibleCount} Hadiah Siap` : 'Kumpulkan Points'}</span>
             </div>
         </div>
 
-        ${points >= 5 ? `
-            <!-- Tombol 1-Click Klaim Hadiah Minuman ke Keranjang Kasir (Tukar 5 Points) -->
-            <button type="button" onclick="window.klaimRewardKeKeranjangPOS('${member.phone}')" class="w-full min-h-[40px] py-2 px-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-95 text-white text-xs font-black rounded-xl shadow-md flex items-center justify-center gap-2 transition">
-                <i class="fa-solid fa-gift text-sm shrink-0"></i>
-                <span>Tukar 5 Points Hadiah (Rp 0) ke Keranjang</span>
-            </button>
-        ` : ''}
+        ${rewardListHtml}
 
         ${memberVouchers.length > 0 ? `
             <div class="pt-1 border-t border-amber-200/50 space-y-1.5">
                 <span class="text-[9px] font-black text-amber-900 block uppercase">Voucher Hadiah Member:</span>
                 <div class="flex flex-wrap gap-1.5">
-                    ${memberVouchers.map(v => `
-                        <button type="button" onclick="window.klaimVoucherPOSManual('${v.kode || v.code}')" class="min-h-[32px] px-2.5 py-1 bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-lg text-[10px] font-black inline-flex items-center gap-1 active:scale-95 transition shadow-2xs">
-                            <i class="fa-solid fa-ticket text-indigo-500"></i>
-                            <span>${v.kode || v.code} (${v.nama || 'Voucher'})</span>
-                        </button>
-                    `).join('')}
+                    ${memberVouchers.map(v => {
+                        const vCode = v.kode || v.code || '';
+                        const vNama = v.nama || 'Voucher';
+                        return `
+                            <button type="button" onclick="window.klaimVoucherPOSManual('${escAttrJs(vCode)}')" class="min-h-[32px] px-2.5 py-1 bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-lg text-[10px] font-black inline-flex items-center gap-1 active:scale-95 transition shadow-2xs cursor-pointer">
+                                <i class="fa-solid fa-ticket text-indigo-500"></i>
+                                <span>${escHtml(vCode)} (${escHtml(vNama)})</span>
+                            </button>
+                        `;
+                    }).join('')}
                 </div>
             </div>
         ` : ''}
@@ -54731,47 +55658,81 @@ window.cekMemberPOS = (phoneInput) => {
     cardEl.classList.remove('hidden');
 };
 
-// 1-Click Klaim Hadiah Minuman Gratis ke Keranjang Kasir (Tukar Points)
-window.klaimRewardKeKeranjangPOS = (memberPhone) => {
-    const member = (window.cachedMembers || {})[memberPhone] || window.posScannedMember;
-    const curPoints = typeof window.getMemberPoints === 'function' ? window.getMemberPoints(member) : Number(member?.points || 0);
-    if (!member || curPoints < 5) {
-        alert("Member ini membutuhkan minimal 5 Points untuk menukarkan hadiah minuman.");
+// 1-Click Klaim Hadiah Member ke Keranjang Kasir (Tukar Points)
+window.klaimRewardKeKeranjangPOS = (memberPhone, rewardId) => {
+    const notify = (msg, type = 'info') => {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi(msg, type);
+        } else if (window.dialogService && typeof window.dialogService.alert === 'function') {
+            window.dialogService.alert(msg, type === 'error' ? 'Tidak Bisa Klaim' : 'Informasi');
+        }
+    };
+
+    const match = typeof window.cariMemberByPhone === 'function' ? window.cariMemberByPhone(memberPhone) : null;
+    const member = (match && match.member) || (window.cachedMembers || {})[memberPhone] || window.posScannedMember;
+    const curPoints = typeof window.getMemberPoints === 'function' ? window.getMemberPoints(member) : Number(member?.points || member?.poin || 0);
+    if (!member) {
+        notify('Data member tidak ditemukan.', 'error');
         return;
     }
 
-    const alreadyClaimed = posKeranjang.some(item => item.isLoyaltyReward);
-    if (alreadyClaimed) {
-        alert("Klaim hadiah minuman sudah dimasukkan ke keranjang pesanan ini!");
+    const rewObj = rewardId ? (window.cachedLoyaltyRewards || {})[rewardId] : null;
+    const costPts = rewObj
+        ? Number(rewObj.pointsRequired || rewObj.poin || (Number(rewObj.sesiRequired || 0) * 10) || 5)
+        : 5;
+
+    const usedPtsInCart = (Array.isArray(posKeranjang) ? posKeranjang : [])
+        .filter(item => item && item.isLoyaltyReward)
+        .reduce((sum, item) => sum + (Number(item.costPoints) || 5), 0);
+
+    if (rewardId && posKeranjang.some(item => item && item.isLoyaltyReward && item.rewardId === rewardId)) {
+        notify('Hadiah ini sudah ada di keranjang pesanan.', 'warning');
+        return;
+    }
+    if (!rewardId && posKeranjang.some(item => item && item.isLoyaltyReward)) {
+        notify('Klaim hadiah sudah dimasukkan ke keranjang pesanan ini.', 'warning');
         return;
     }
 
-    const menuKeys = Object.keys(globalMenus || {});
-    let sampleMenu = menuKeys.length > 0 ? globalMenus[menuKeys[0]] : null;
-    let rewardName = sampleMenu ? (sampleMenu.nama || sampleMenu.name) : 'Minuman Favorit Member';
+    if ((curPoints - usedPtsInCart) < costPts) {
+        notify(`Sisa points member (${Math.max(0, curPoints - usedPtsInCart)} Pts) belum cukup untuk menukar hadiah ini (${costPts} Pts).`, 'error');
+        return;
+    }
 
+    let rewardName = rewObj ? (rewObj.nama || rewObj.title || 'Hadiah Member') : '';
+    if (!rewardName) {
+        const menuKeys = Object.keys(globalMenus || {});
+        const sampleMenu = menuKeys.length > 0 ? globalMenus[menuKeys[0]] : null;
+        rewardName = sampleMenu ? (sampleMenu.nama || sampleMenu.name) : 'Minuman Favorit Member';
+    }
+
+    const itemKey = 'reward_loyalty_' + (rewardId || 'default') + '_' + Date.now();
     posKeranjang.push({
-        key: 'reward_loyalty_' + Date.now(),
-        id: 'reward_loyalty_' + Date.now(),
+        key: itemKey,
+        id: itemKey,
+        rewardId: rewardId || '',
         nama: `🎁 [KLAIM HADIAH] ${rewardName}`,
         name: `🎁 [KLAIM HADIAH] ${rewardName}`,
         harga: 0,
         price: 0,
         qty: 1,
-        varian: 'Normal Ice (Gratis)',
-        notes: 'Hadiah Tukar 5 Points Loyalitas',
+        varian: 'Hadiah Member (Gratis)',
+        notes: `Hadiah Tukar ${costPts} Points Loyalitas`,
         isLoyaltyReward: true,
-        costPoints: 5,
-        costSessions: 1,
+        costPoints: costPts,
+        costSessions: Math.max(1, Math.round(costPts / 10)),
         toppings: []
     });
 
-    window.playScannerBeep('success');
+    if (typeof window.playScannerBeep === 'function') window.playScannerBeep('success');
     renderKeranjangPOS();
     if (typeof window.syncPosCartBadges === 'function') {
         window.syncPosCartBadges(true);
     }
-    alert(`🎉 Hadiah Berhasil Ditambahkan!\n\n1 Porsi Minuman Gratis (Rp 0) telah dimasukkan ke keranjang kasir untuk ${member.name} (Tukar 5 Points).`);
+    if (typeof window.cekMemberPOS === 'function') {
+        window.cekMemberPOS(member.phone || memberPhone);
+    }
+    notify(`Hadiah "${rewardName}" (Tukar ${costPts} Pts) berhasil dimasukkan ke keranjang.`, 'success');
 };
 
 // Klaim Voucher Manual POS
@@ -57872,6 +58833,26 @@ window.convertAnyMapsUrlToEmbed = (raw) => {
 
     // Fallback default aman lokasi Mainstay Drink
     return "https://maps.google.com/maps?q=-6.9412973,110.5089463&t=&z=18&ie=UTF8&iwloc=&output=embed";
+};
+
+window.getStoreReviewUrl = (settingsObj) => {
+    const s = settingsObj || window.storeSettings || window.globalStoreSettings || window.defaultStoreSettings || {};
+    const raw = s.store_review_url !== undefined ? String(s.store_review_url).trim() : 'https://g.page/mainstay-drink-shop/review?ad';
+    if (!raw) return '';
+    return /^https?:\/\//i.test(raw) ? raw : '';
+};
+
+window.previewSettingReviewUrlLive = (val) => {
+    const btnTest = document.getElementById('btn-test-review-ext');
+    if (!btnTest) return;
+    const raw = String(val || '').trim();
+    if (/^https?:\/\//i.test(raw)) {
+        btnTest.href = raw;
+        btnTest.classList.remove('opacity-40', 'pointer-events-none');
+    } else {
+        btnTest.href = '#';
+        btnTest.classList.add('opacity-40', 'pointer-events-none');
+    }
 };
 
 window.previewSettingMapsLive = (val) => {

@@ -1,6 +1,29 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+
+// Lightweight zero-dependency .env loader (does not overwrite existing env vars)
+(function loadEnvFile() {
+  try {
+    const envPath = path.join(__dirname, '.env');
+    if (!fs.existsSync(envPath)) return;
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = line.slice(0, eqIdx).trim();
+      if (!/^[A-Z0-9_]+$/i.test(key) || Object.prototype.hasOwnProperty.call(process.env, key)) continue;
+      let val = line.slice(eqIdx + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      process.env[key] = val;
+    }
+  } catch (_) {}
+})();
+
 const { handleWebhookRequest } = require('./webhookHandler');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
