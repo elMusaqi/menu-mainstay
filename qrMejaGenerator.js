@@ -1,6 +1,6 @@
 // ============================================================================
 // MODUL GENERATOR QR CODE MEJA & SELF-ORDER STANDEE / STIKER AKRILIK MEJA
-// 8 Tema Desain Berbeda • Masing-Masing Tema Bisa Diedit Tipe & Palet Warnanya
+// 12 Tema Desain Berbeda • Masing-Masing Tema Bisa Diedit Tipe & Palet Warnanya
 // Mendukung Preview Live, Cetak Single, Cetak Batch A4, dan Unduh PNG HD
 // ============================================================================
 
@@ -11,6 +11,8 @@ if (typeof window !== 'undefined') {
 }
 
 const QR_MEJA_COLOR_STORAGE_KEY = 'mainstay_qr_meja_theme_colors_v1';
+const QR_MEJA_CUSTOM_PALETTES_KEY = 'mainstay_qr_meja_custom_palettes_v1';
+const QR_MEJA_TEXT_DESIGN_KEY = 'mainstay_qr_meja_text_design_v1';
 
 export const QR_MEJA_TEMPLATES = [
     {
@@ -76,6 +78,38 @@ export const QR_MEJA_TEMPLATES = [
         icon: 'fa-columns',
         badge: 'Landscape 4:3',
         defaultColors: { bg: '#ffffff', primary: '#1e1b4b', accent: '#f97316', ink: '#0f172a', preset: 'default' }
+    },
+    {
+        id: 'editorial_cafe',
+        name: '9. Editorial Menu',
+        shortName: 'Editorial',
+        icon: 'fa-feather-pointed',
+        badge: 'Editorial 3:4',
+        defaultColors: { bg: '#faf6ef', primary: '#292524', accent: '#b45309', ink: '#1c1917', preset: 'default' }
+    },
+    {
+        id: 'nordic_minimal',
+        name: '10. Nordic Minimal',
+        shortName: 'Nordic',
+        icon: 'fa-compass-drafting',
+        badge: 'Minimal 1:1',
+        defaultColors: { bg: '#f8fafc', primary: '#0f172a', accent: '#0d9488', ink: '#0f172a', preset: 'default' }
+    },
+    {
+        id: 'luxury_frame',
+        name: '11. Luxury Frame',
+        shortName: 'Luxury',
+        icon: 'fa-award',
+        badge: 'Prestige 3:4',
+        defaultColors: { bg: '#18181b', primary: '#d4af37', accent: '#f5e6a3', ink: '#fafaf9', preset: 'default' }
+    },
+    {
+        id: 'botanical_arch',
+        name: '12. Botanical Arch',
+        shortName: 'Botanical',
+        icon: 'fa-seedling',
+        badge: 'Soft Cafe 3:4',
+        defaultColors: { bg: '#f3f7f2', primary: '#2d5a43', accent: '#c26d4a', ink: '#1f3b2c', preset: 'default' }
     }
 ];
 
@@ -87,8 +121,42 @@ export const QR_MEJA_COLOR_TYPES = [
     { id: 'crimson_pro', label: 'Merah Marun', bg: '#fff1f2', primary: '#be123c', accent: '#0f172a', ink: '#1e293b' },
     { id: 'midnight_cyan', label: 'Gelap Neon', bg: '#0f172a', primary: '#06b6d4', accent: '#f43f5e', ink: '#f8fafc' },
     { id: 'violet_luxe', label: 'Ungu Luxe', bg: '#faf5ff', primary: '#6d28d9', accent: '#ec4899', ink: '#2e1065' },
-    { id: 'mono_slate', label: 'Monokrom', bg: '#f8fafc', primary: '#0f172a', accent: '#475569', ink: '#0f172a' }
+    { id: 'mono_slate', label: 'Monokrom', bg: '#f8fafc', primary: '#0f172a', accent: '#475569', ink: '#0f172a' },
+    { id: 'terracotta_warm', label: 'Terracotta', bg: '#fdf6f0', primary: '#9a3412', accent: '#d97706', ink: '#431407' },
+    { id: 'espresso_cream', label: 'Espresso', bg: '#f7f1e8', primary: '#3b2416', accent: '#b47b44', ink: '#27170d' },
+    { id: 'ocean_navy', label: 'Navy Gold', bg: '#0b192c', primary: '#1e3a5f', accent: '#fbbf24', ink: '#f8fafc' },
+    { id: 'sunset_coral', label: 'Sunset Coral', bg: '#fff7ed', primary: '#ea580c', accent: '#be185d', ink: '#431407' },
+    { id: 'lavender_mist', label: 'Lavender', bg: '#f5f3ff', primary: '#5b21b6', accent: '#0ea5e9', ink: '#2e1065' },
+    { id: 'mint_fresh', label: 'Mint Segar', bg: '#f0fdfa', primary: '#0f766e', accent: '#f59e0b', ink: '#134e4a' },
+    { id: 'charcoal_amber', label: 'Charcoal', bg: '#18181b', primary: '#f59e0b', accent: '#fde68a', ink: '#fafafa' },
+    { id: 'pastel_rose', label: 'Rose Pastel', bg: '#fdf2f8', primary: '#9d174d', accent: '#db2777', ink: '#500724' }
 ];
+
+export const QR_MEJA_SWATCH_PALETTE = [
+    '#ffffff', '#f8fafc', '#fef3c7', '#fdf6f0', '#ecfdf5',
+    '#e0f7ff', '#f5f3ff', '#fff1f2', '#0f172a', '#18181b',
+    '#3b2416', '#9a3412', '#d97706', '#f59e0b', '#065f46',
+    '#0d9488', '#0284c7', '#4f46e5', '#be123c', '#db2777'
+];
+
+export const QR_MEJA_FONT_OPTIONS = [
+    { id: 'nunito', label: 'Nunito (Bulat Modern)', css: "'Nunito', system-ui, sans-serif", canvas: 'Nunito, sans-serif' },
+    { id: 'serif', label: 'Georgia (Serif Elegan)', css: "Georgia, 'Times New Roman', serif", canvas: 'Georgia, serif' },
+    { id: 'sans', label: 'Trebuchet (Humanis Santai)', css: "'Trebuchet MS', system-ui, sans-serif", canvas: "'Trebuchet MS', sans-serif" },
+    { id: 'display', label: 'Impact / Bold (Tegas)', css: "'Arial Black', 'Segoe UI', system-ui, sans-serif", canvas: "'Arial Black', sans-serif" },
+    { id: 'mono', label: 'Courier (Retro Ketik)', css: "'Courier New', Courier, monospace", canvas: "'Courier New', monospace" }
+];
+
+export const DEFAULT_QR_TEXT_DESIGN = {
+    fontId: 'nunito',
+    headlineScale: 1,
+    headlineCase: 'uppercase',
+    letterSpacing: 'normal',
+    textAlign: 'auto',
+    storeTitleCustom: '',
+    qrCaption: '',
+    tableLabelPrefix: ''
+};
 
 function _loadSavedQrMejaColors() {
     try {
@@ -104,6 +172,46 @@ function _saveQrMejaColors(map) {
     try {
         localStorage.setItem(QR_MEJA_COLOR_STORAGE_KEY, JSON.stringify(map || {}));
     } catch (e) {}
+}
+
+function _loadCustomQrPalettes() {
+    try {
+        const raw = localStorage.getItem(QR_MEJA_CUSTOM_PALETTES_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function _saveCustomQrPalettes(list) {
+    try {
+        localStorage.setItem(QR_MEJA_CUSTOM_PALETTES_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+    } catch (e) {}
+}
+
+function _loadQrTextDesign() {
+    try {
+        const raw = localStorage.getItem(QR_MEJA_TEXT_DESIGN_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return { ...DEFAULT_QR_TEXT_DESIGN, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+    } catch (e) {
+        return { ...DEFAULT_QR_TEXT_DESIGN };
+    }
+}
+
+function _saveQrTextDesign(design) {
+    try {
+        localStorage.setItem(QR_MEJA_TEXT_DESIGN_KEY, JSON.stringify(design || DEFAULT_QR_TEXT_DESIGN));
+    } catch (e) {}
+}
+
+function _getQrFontMeta(fontId) {
+    return QR_MEJA_FONT_OPTIONS.find(f => f.id === fontId) || QR_MEJA_FONT_OPTIONS[0];
+}
+
+function _escQrAttr(v) {
+    return String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function _normalizeHex(hex, fallback = '#0f172a') {
@@ -173,7 +281,10 @@ window.qrMejaState = {
     showWifi: true,
     size: 'sticker_square',
     batchCols: _loadSavedBatchCols(),
-    themeColors: _loadSavedQrMejaColors()
+    themeColors: _loadSavedQrMejaColors(),
+    customPalettes: _loadCustomQrPalettes(),
+    activeColorSlot: 'primary',
+    textDesign: _loadQrTextDesign()
 };
 
 window.setQrBatchGridCols = (cols, triggerPreviewRefresh = true) => {
@@ -294,43 +405,43 @@ window.renderPanelQrMeja = async () => {
         : (s.qr_meja_enabled !== false);
 
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[300] flex flex-col fade-in pb-safe overflow-hidden font-['Nunito',sans-serif]">
+        <div class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[300] flex flex-col fade-in pb-safe overflow-hidden">
             <!-- Header Panel Generator QR Meja -->
-            <div class="bg-slate-950 text-white p-3.5 sm:p-4 flex items-center justify-between shrink-0 shadow-lg border-b border-slate-800">
-                <div class="flex items-center gap-3">
-                    <button onclick="window.closePanel()" class="w-10 h-10 bg-slate-800 hover:bg-slate-700 rounded-xl transition flex items-center justify-center text-white active:scale-95 shadow-sm cursor-pointer" title="Kembali ke Master Owner">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div>
-                        <div class="flex items-center gap-2 flex-wrap">
-                            <h2 class="font-black text-sm sm:text-base leading-tight text-white flex items-center gap-2">
-                                <i class="fa-solid fa-qrcode text-amber-400"></i> Generator QR Meja Self-Order
-                            </h2>
-                            <span class="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-500/20 text-amber-300 border border-amber-400/40 uppercase tracking-wider">
-                                8 Tema &bull; Custom Warna
-                            </span>
+            <header class="bg-slate-950 text-white shrink-0 shadow-lg border-b border-slate-800">
+                <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button onclick="window.closePanel()" aria-label="Kembali" class="w-9 h-9 bg-slate-800 hover:bg-slate-700 rounded-xl transition flex items-center justify-center text-white active:scale-95 shadow-sm cursor-pointer shrink-0" title="Kembali ke Master Owner">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h2 class="font-black text-sm sm:text-base leading-snug text-white flex items-center gap-2 truncate">
+                                    <i class="fa-solid fa-qrcode text-amber-400 shrink-0"></i> <span class="truncate">Generator QR Meja Self-Order</span>
+                                </h2>
+                                <span class="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-500/20 text-amber-300 border border-amber-400/40 uppercase tracking-wider hidden sm:inline-flex shrink-0">
+                                    ${QR_MEJA_TEMPLATES.length} Tema &bull; Custom Warna
+                                </span>
+                            </div>
+                            <p class="text-[11px] text-slate-400 mt-0.5 leading-snug truncate">${QR_MEJA_TEMPLATES.length} desain akrilik &amp; tent card profesional &bull; Tanpa teks terpotong</p>
                         </div>
-                        <p class="text-[10px] text-slate-400 mt-0.5">8 desain akrilik &amp; tent card profesional &bull; Tiap tema bisa diedit tipe &amp; palet warnanya</p>
                     </div>
-                </div>
 
-                <div class="flex items-center gap-2">
-                    <button onclick="window.closePanel()" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-bold transition flex items-center gap-1.5 border border-slate-700 active:scale-95 cursor-pointer">
-                        <i class="fa-solid fa-xmark"></i>
+                    <button onclick="window.closePanel()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs font-bold transition inline-flex items-center gap-1.5 border border-slate-700 active:scale-95 cursor-pointer shrink-0 whitespace-nowrap">
+                        <i class="fa-solid fa-xmark text-[11px]"></i>
                         <span class="hidden sm:inline">Tutup</span>
                     </button>
                 </div>
-            </div>
+            </header>
 
             <!-- Bar Status ON/OFF Ringkas Deteksi Nomor Meja -->
-            <div class="bg-slate-50 border-b border-slate-200 px-3 sm:px-5 py-1.5 shrink-0">
-                <div class="max-w-7xl mx-auto flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2 min-w-0">
-                        <span id="qr-meja-toggle-icon" class="w-6 h-6 rounded-lg flex items-center justify-center text-[11px] shrink-0 ${qrMejaEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'}">
+            <div class="bg-slate-50 border-b border-slate-200 px-4 sm:px-6 py-2 shrink-0">
+                <div class="max-w-7xl mx-auto flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <span id="qr-meja-toggle-icon" class="w-7 h-7 rounded-lg flex items-center justify-center text-[11px] shrink-0 ${qrMejaEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'}">
                             <i class="fa-solid fa-chair"></i>
                         </span>
                         <span class="text-xs font-black text-slate-800 truncate">QR Meja Otomatis</span>
-                        <span id="qr-meja-toggle-status-badge" class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase shrink-0 ${qrMejaEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}">
+                        <span id="qr-meja-toggle-status-badge" class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase shrink-0 ${qrMejaEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}">
                             ${qrMejaEnabled ? 'ON' : 'OFF'}
                         </span>
                     </div>
@@ -342,23 +453,23 @@ window.renderPanelQrMeja = async () => {
             </div>
 
             <!-- Konten Utama: 2 Kolom -->
-            <div class="flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6 bg-slate-100 flex flex-col lg:flex-row gap-5 max-w-7xl mx-auto w-full">
+            <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-5 bg-slate-100 flex flex-col lg:flex-row gap-5 max-w-7xl mx-auto w-full hide-scrollbar">
 
-                <!-- KOLOM KIRI: PREVIEW LIVE & PILIHAN 8 TEMA -->
+                <!-- KOLOM KIRI: PREVIEW LIVE & PILIHAN TEMA -->
                 <div class="w-full lg:w-1/2 flex flex-col items-center">
-                    <!-- Grid Selector 8 Tema Desain -->
-                    <div class="w-full max-w-lg mb-3 bg-white p-2 rounded-2xl shadow-xs border border-slate-200">
-                        <div class="flex items-center justify-between px-1.5 pb-1.5">
-                            <span class="text-[10px] font-black uppercase tracking-wider text-slate-500">Pilih 1 dari 8 Tema Desain:</span>
-                            <span id="qr-active-theme-badge" class="text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">${activeTpl.name}</span>
+                    <!-- Grid Selector Tema Desain -->
+                    <div class="w-full max-w-lg mb-3.5 bg-white p-3.5 rounded-3xl shadow-xs border border-slate-200">
+                        <div class="flex items-center justify-between gap-2 px-1 pb-2.5 flex-wrap">
+                            <span class="text-[10px] font-black uppercase tracking-wider text-slate-500">Pilih 1 dari ${QR_MEJA_TEMPLATES.length} Tema Desain:</span>
+                            <span id="qr-active-theme-badge" class="text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full">${activeTpl.name}</span>
                         </div>
-                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
                             ${QR_MEJA_TEMPLATES.map(tpl => {
                                 const isSel = window.qrMejaState.template === tpl.id;
                                 const tc = window.getQrMejaActiveColors(tpl.id);
                                 return `
                                     <button type="button" onclick="window.switchQrMejaTemplate('${tpl.id}')" id="btn-tpl-${tpl.id}"
-                                        class="py-2 px-2 text-[10px] font-black rounded-xl transition text-left flex items-center gap-1.5 border cursor-pointer ${isSel ? 'bg-slate-900 text-white border-slate-900 shadow-md ring-2 ring-amber-400' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">
+                                        class="py-2 px-2.5 text-[10px] font-black rounded-xl transition text-left flex items-center gap-1.5 border cursor-pointer ${isSel ? 'bg-slate-900 text-white border-slate-900 shadow-md ring-2 ring-amber-400' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">
                                         <span class="w-3.5 h-3.5 rounded-full shrink-0 border border-black/15 shadow-2xs" style="background: linear-gradient(135deg, ${tc.primary} 50%, ${tc.accent} 50%);"></span>
                                         <span class="truncate">${tpl.shortName}</span>
                                     </button>
@@ -378,17 +489,17 @@ window.renderPanelQrMeja = async () => {
                     </div>
 
                     <!-- Tombol Aksi Cepat Cetak & Unduh -->
-                    <div class="w-full max-w-lg grid grid-cols-2 sm:grid-cols-3 gap-2 mt-4">
+                    <div class="w-full max-w-lg grid grid-cols-2 sm:grid-cols-3 gap-2.5 mt-4">
                         <button type="button" onclick="window.cetakStandeeQrMeja()" class="py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-md shadow-indigo-600/20 transition cursor-pointer touch-manipulation">
-                            <i class="fa-solid fa-print"></i>
+                            <i class="fa-solid fa-print text-[11px]"></i>
                             <span id="btn-label-print-single">${isNoTable ? 'Cetak Poster Ini' : 'Cetak Meja Ini'}</span>
                         </button>
                         <button type="button" onclick="window.unduhGambarQrMeja()" class="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20 transition cursor-pointer">
-                            <i class="fa-solid fa-download"></i>
+                            <i class="fa-solid fa-download text-[11px]"></i>
                             <span>Unduh PNG HD</span>
                         </button>
                         <button type="button" onclick="window.salinUrlQrMeja()" class="col-span-2 sm:col-span-1 py-2.5 px-3 bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer">
-                            <i class="fa-solid fa-link"></i>
+                            <i class="fa-solid fa-link text-[11px]"></i>
                             <span>Salin Link</span>
                         </button>
                     </div>
@@ -406,19 +517,19 @@ window.renderPanelQrMeja = async () => {
                 <div class="w-full lg:w-1/2 flex flex-col gap-4">
 
                     <!-- 1. EDITOR TIPE WARNA & PALET CUSTOM UNTUK TEMA AKTIF -->
-                    <div class="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-sm flex flex-col gap-3">
-                        <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm flex flex-col gap-3.5">
+                        <div class="flex items-center justify-between gap-2 flex-wrap pb-3 border-b border-slate-100">
                             <h3 class="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
-                                <i class="fa-solid fa-palette text-rose-500"></i> Edit Tipe Warna (<span id="qr-color-editor-theme-name">${activeTpl.shortName}</span>)
+                                <i class="fa-solid fa-palette text-rose-500"></i> Edit Warna &amp; Palet (<span id="qr-color-editor-theme-name">${activeTpl.shortName}</span>)
                             </h3>
-                            <button type="button" onclick="window.resetQrMejaThemeColor()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black transition cursor-pointer">
-                                <i class="fa-solid fa-rotate-left mr-1"></i> Reset Warna Tema
+                            <button type="button" onclick="window.resetQrMejaThemeColor()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black transition cursor-pointer">
+                                <i class="fa-solid fa-rotate-left mr-1"></i> Reset Warna
                             </button>
                         </div>
 
-                        <!-- Preset Tipe Warna Instan -->
+                        <!-- Preset Tipe Warna Instan (16 Palet + Palet Simpanan Sendiri) -->
                         <div>
-                            <p class="text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Pilih Tipe Warna Siap Pakai:</p>
+                            <p class="text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Pilih Variasi Warna (${QR_MEJA_COLOR_TYPES.length} Palet Siap Pakai):</p>
                             <div id="qr-color-presets-container" class="flex flex-wrap gap-1.5">
                                 ${QR_MEJA_COLOR_TYPES.map(ct => {
                                     const isActivePreset = activeColors.preset === ct.id;
@@ -438,48 +549,72 @@ window.renderPanelQrMeja = async () => {
                                     `;
                                 }).join('')}
                             </div>
+                            <div id="qr-saved-palettes-wrap" class="mt-2.5 ${(window.qrMejaState.customPalettes || []).length === 0 ? 'hidden' : ''}">
+                                <p class="text-[9px] font-black text-indigo-600 uppercase tracking-wider mb-1">Palet Tersimpan Milik Anda:</p>
+                                <div id="qr-saved-palettes-list" class="flex flex-wrap gap-1.5">
+                                    ${(window.qrMejaState.customPalettes || []).map(cp => `
+                                        <span class="inline-flex items-center rounded-xl border ${activeColors.preset === cp.id ? 'bg-slate-900 text-white border-slate-900 ring-2 ring-amber-400' : 'bg-indigo-50 text-indigo-900 border-indigo-200'} overflow-hidden">
+                                            <button type="button" onclick="window.applySavedQrPalette('${_escQrAttr(cp.id)}')" class="px-2 py-1 text-[10px] font-black flex items-center gap-1.5 cursor-pointer">
+                                                <span class="flex items-center -space-x-1">
+                                                    <span class="w-2.5 h-2.5 rounded-full border border-white" style="background:${cp.bg}"></span>
+                                                    <span class="w-2.5 h-2.5 rounded-full border border-white" style="background:${cp.primary}"></span>
+                                                    <span class="w-2.5 h-2.5 rounded-full border border-white" style="background:${cp.accent}"></span>
+                                                </span>
+                                                <span>${_escQrAttr(cp.label)}</span>
+                                            </button>
+                                            <button type="button" onclick="window.deleteSavedQrPalette('${_escQrAttr(cp.id)}')" title="Hapus palet" class="px-1.5 py-1 text-[10px] opacity-70 hover:opacity-100 hover:bg-rose-500 hover:text-white transition cursor-pointer">&times;</button>
+                                        </span>
+                                    `).join('')}
+                                </div>
+                            </div>
                         </div>
 
-                        <!-- 4 Color Picker Custom per Elemen Warna -->
+                        <!-- 4 Color Picker Custom + Input Hex Langsung -->
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
-                            <label class="bg-slate-50 border border-slate-200 rounded-xl p-2 flex flex-col gap-1 cursor-pointer hover:border-slate-300 transition">
-                                <span class="text-[9px] font-black text-slate-500 uppercase">Latar Kartu</span>
-                                <div class="flex items-center gap-1.5">
-                                    <input type="color" id="qr-col-bg" value="${activeColors.bg}" oninput="window.updateQrMejaThemeColor('bg', this.value)" class="w-7 h-7 rounded-lg border-0 p-0 cursor-pointer bg-transparent shrink-0">
-                                    <span id="qr-hex-bg" class="text-[10px] font-mono font-bold text-slate-700 uppercase truncate">${activeColors.bg}</span>
+                            ${[
+                                { k: 'bg', label: 'Latar Kartu' },
+                                { k: 'primary', label: 'Warna Utama' },
+                                { k: 'accent', label: 'Warna Aksen' },
+                                { k: 'ink', label: 'Teks Utama' }
+                            ].map(slot => `
+                                <div onclick="window.setQrActiveColorSlot('${slot.k}')" data-color-slot-card="${slot.k}" class="bg-slate-50 border rounded-xl p-2 flex flex-col gap-1 cursor-pointer transition ${window.qrMejaState.activeColorSlot === slot.k ? 'border-indigo-500 ring-1 ring-indigo-300' : 'border-slate-200 hover:border-slate-300'}">
+                                    <span class="text-[9px] font-black text-slate-500 uppercase">${slot.label}</span>
+                                    <div class="flex items-center gap-1.5">
+                                        <input type="color" id="qr-col-${slot.k}" value="${activeColors[slot.k]}" oninput="window.updateQrMejaThemeColor('${slot.k}', this.value)" class="w-7 h-7 rounded-lg border-0 p-0 cursor-pointer bg-transparent shrink-0">
+                                        <input type="text" id="qr-hex-${slot.k}" value="${activeColors[slot.k]}" maxlength="7" oninput="window.updateQrMejaHexText('${slot.k}', this.value)" class="w-full min-w-0 bg-white border border-slate-200 rounded-md px-1.5 py-0.5 text-[10px] font-mono font-bold text-slate-700 uppercase outline-none focus:border-indigo-500">
+                                    </div>
                                 </div>
-                            </label>
-                            <label class="bg-slate-50 border border-slate-200 rounded-xl p-2 flex flex-col gap-1 cursor-pointer hover:border-slate-300 transition">
-                                <span class="text-[9px] font-black text-slate-500 uppercase">Warna Utama</span>
-                                <div class="flex items-center gap-1.5">
-                                    <input type="color" id="qr-col-primary" value="${activeColors.primary}" oninput="window.updateQrMejaThemeColor('primary', this.value)" class="w-7 h-7 rounded-lg border-0 p-0 cursor-pointer bg-transparent shrink-0">
-                                    <span id="qr-hex-primary" class="text-[10px] font-mono font-bold text-slate-700 uppercase truncate">${activeColors.primary}</span>
-                                </div>
-                            </label>
-                            <label class="bg-slate-50 border border-slate-200 rounded-xl p-2 flex flex-col gap-1 cursor-pointer hover:border-slate-300 transition">
-                                <span class="text-[9px] font-black text-slate-500 uppercase">Warna Aksen</span>
-                                <div class="flex items-center gap-1.5">
-                                    <input type="color" id="qr-col-accent" value="${activeColors.accent}" oninput="window.updateQrMejaThemeColor('accent', this.value)" class="w-7 h-7 rounded-lg border-0 p-0 cursor-pointer bg-transparent shrink-0">
-                                    <span id="qr-hex-accent" class="text-[10px] font-mono font-bold text-slate-700 uppercase truncate">${activeColors.accent}</span>
-                                </div>
-                            </label>
-                            <label class="bg-slate-50 border border-slate-200 rounded-xl p-2 flex flex-col gap-1 cursor-pointer hover:border-slate-300 transition">
-                                <span class="text-[9px] font-black text-slate-500 uppercase">Teks Utama</span>
-                                <div class="flex items-center gap-1.5">
-                                    <input type="color" id="qr-col-ink" value="${activeColors.ink}" oninput="window.updateQrMejaThemeColor('ink', this.value)" class="w-7 h-7 rounded-lg border-0 p-0 cursor-pointer bg-transparent shrink-0">
-                                    <span id="qr-hex-ink" class="text-[10px] font-mono font-bold text-slate-700 uppercase truncate">${activeColors.ink}</span>
-                                </div>
-                            </label>
+                            `).join('')}
+                        </div>
+
+                        <!-- Strip Swatch Palet Cepat -->
+                        <div class="pt-1 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <span class="text-[9px] font-black text-slate-500 uppercase tracking-wider">Pilih Cepat dari Palet untuk: <strong id="qr-active-slot-label" class="text-indigo-600">${({ bg: 'Latar Kartu', primary: 'Warna Utama', accent: 'Warna Aksen', ink: 'Teks Utama' })[window.qrMejaState.activeColorSlot || 'primary']}</strong></span>
+                            </div>
+                            <div class="grid grid-cols-10 gap-1.5">
+                                ${QR_MEJA_SWATCH_PALETTE.map(hex => `
+                                    <button type="button" title="${hex}" onclick="window.applyQrSwatchColor('${hex}')" class="w-full aspect-square rounded-lg border border-black/15 shadow-2xs hover:scale-110 transition cursor-pointer" style="background-color:${hex};"></button>
+                                `).join('')}
+                            </div>
+                        </div>
+
+                        <!-- Simpan Palet Sendiri -->
+                        <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
+                            <input type="text" id="qr-custom-palette-name" placeholder="Nama palet (mis: Warna Brand Cabang)" maxlength="24" class="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                            <button type="button" onclick="window.saveCurrentQrPalette()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-black transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0">
+                                <i class="fa-solid fa-bookmark mr-1"></i> Simpan Palet
+                            </button>
                         </div>
                     </div>
 
                     <!-- 2. PENGATURAN MODE & NOMOR MEJA -->
-                    <div class="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-sm flex flex-col gap-3">
-                        <div class="flex items-center justify-between">
+                    <div class="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm flex flex-col gap-3.5">
+                        <div class="flex items-center justify-between gap-2 flex-wrap pb-3 border-b border-slate-100">
                             <h3 class="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
                                 <i class="fa-solid fa-chair text-amber-500"></i> Mode Stiker &amp; Nomor Meja
                             </h3>
-                            <span id="label-active-table" class="px-2.5 py-0.5 rounded-full text-[10px] font-black ${isNoTable ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-teal-100 text-teal-800 border border-teal-300'} uppercase">
+                            <span id="label-active-table" class="px-2.5 py-0.5 rounded-full text-[10px] font-black ${isNoTable ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-teal-100 text-teal-800 border border-teal-300'} uppercase shrink-0">
                                 ${isNoTable ? 'Tanpa Meja (Kasir / Tembok)' : `Meja ${window.qrMejaState.nomorMeja}`}
                             </span>
                         </div>
@@ -521,33 +656,102 @@ window.renderPanelQrMeja = async () => {
                         </div>
                     </div>
 
-                    <!-- 3. NAMA CABANG & TEKS MENJUAL -->
-                    <div class="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-sm flex flex-col gap-3">
-                        <h3 class="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
-                            <i class="fa-solid fa-shop text-indigo-500"></i> Identitas Cabang &amp; Teks Menjual
-                        </h3>
+                    <!-- 3. DESAIN TULISAN MANUAL & IDENTITAS KARTU -->
+                    <div class="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm flex flex-col gap-3.5">
+                        <div class="flex items-center justify-between gap-2 flex-wrap pb-3 border-b border-slate-100">
+                            <h3 class="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
+                                <i class="fa-solid fa-font text-indigo-500"></i> Edit Manual Desain Tulisan
+                            </h3>
+                            <button type="button" onclick="window.resetQrTextDesign()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black transition cursor-pointer">
+                                <i class="fa-solid fa-rotate-left mr-1"></i> Reset Tulisan
+                            </button>
+                        </div>
 
-                        <div>
-                            <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
-                                <i class="fa-solid fa-location-dot text-rose-500 mr-1"></i> Nama Cabang / Lokasi (Ditampilkan di Stiker):
-                            </label>
-                            <input type="text" id="input-qr-branch" value="${window.qrMejaState.namaCabang}" oninput="window.qrMejaState.namaCabang = this.value; window.updateQrMejaPreview();" placeholder="Contoh: Cabang Sampangan - Menoreh" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                        <!-- Kontrol Tipografi Manual -->
+                        <div class="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 space-y-2.5">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-[9px] font-black text-slate-500 uppercase tracking-wider block mb-1">Jenis Font Kartu:</label>
+                                    <select id="qr-design-font" onchange="window.updateQrTextDesign('fontId', this.value)" class="w-full px-2.5 py-1.5 text-xs font-bold bg-white border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                        ${QR_MEJA_FONT_OPTIONS.map(f => `<option value="${f.id}" ${(window.qrMejaState.textDesign?.fontId || 'nunito') === f.id ? 'selected' : ''}>${f.label}</option>`).join('')}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="text-[9px] font-black text-slate-500 uppercase tracking-wider block mb-1">Ukuran Teks Judul:</label>
+                                    <select id="qr-design-scale" onchange="window.updateQrTextDesign('headlineScale', parseFloat(this.value))" class="w-full px-2.5 py-1.5 text-xs font-bold bg-white border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                        <option value="0.86" ${Number(window.qrMejaState.textDesign?.headlineScale || 1) === 0.86 ? 'selected' : ''}>Kecil (Ringkas)</option>
+                                        <option value="1" ${Number(window.qrMejaState.textDesign?.headlineScale || 1) === 1 ? 'selected' : ''}>Normal (Default)</option>
+                                        <option value="1.14" ${Number(window.qrMejaState.textDesign?.headlineScale || 1) === 1.14 ? 'selected' : ''}>Besar (Tegas)</option>
+                                        <option value="1.26" ${Number(window.qrMejaState.textDesign?.headlineScale || 1) === 1.26 ? 'selected' : ''}>Ekstra Besar</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-3 gap-2">
+                                <div>
+                                    <label class="text-[9px] font-black text-slate-500 uppercase tracking-wider block mb-1">Huruf Judul:</label>
+                                    <select id="qr-design-case" onchange="window.updateQrTextDesign('headlineCase', this.value)" class="w-full px-2 py-1.5 text-[11px] font-bold bg-white border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                        <option value="uppercase" ${(window.qrMejaState.textDesign?.headlineCase || 'uppercase') === 'uppercase' ? 'selected' : ''}>KAPITAL</option>
+                                        <option value="none" ${(window.qrMejaState.textDesign?.headlineCase || 'uppercase') === 'none' ? 'selected' : ''}>Sesuai Ketik</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="text-[9px] font-black text-slate-500 uppercase tracking-wider block mb-1">Jarak Huruf:</label>
+                                    <select id="qr-design-spacing" onchange="window.updateQrTextDesign('letterSpacing', this.value)" class="w-full px-2 py-1.5 text-[11px] font-bold bg-white border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                        <option value="tight" ${(window.qrMejaState.textDesign?.letterSpacing || 'normal') === 'tight' ? 'selected' : ''}>Rapat</option>
+                                        <option value="normal" ${(window.qrMejaState.textDesign?.letterSpacing || 'normal') === 'normal' ? 'selected' : ''}>Normal</option>
+                                        <option value="wide" ${(window.qrMejaState.textDesign?.letterSpacing || 'normal') === 'wide' ? 'selected' : ''}>Lega</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="text-[9px] font-black text-slate-500 uppercase tracking-wider block mb-1">Perataan:</label>
+                                    <select id="qr-design-align" onchange="window.updateQrTextDesign('textAlign', this.value)" class="w-full px-2 py-1.5 text-[11px] font-bold bg-white border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                        <option value="auto" ${(window.qrMejaState.textDesign?.textAlign || 'auto') === 'auto' ? 'selected' : ''}>Bawaan</option>
+                                        <option value="left" ${(window.qrMejaState.textDesign?.textAlign || 'auto') === 'left' ? 'selected' : ''}>Kiri</option>
+                                        <option value="center" ${(window.qrMejaState.textDesign?.textAlign || 'auto') === 'center' ? 'selected' : ''}>Tengah</option>
+                                        <option value="right" ${(window.qrMejaState.textDesign?.textAlign || 'auto') === 'right' ? 'selected' : ''}>Kanan</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                                <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">Nama Brand / Toko (Opsional):</label>
+                                <input type="text" id="input-qr-brand" value="${_escQrAttr(window.qrMejaState.textDesign?.storeTitleCustom || '')}" oninput="window.updateQrTextDesign('storeTitleCustom', this.value)" placeholder="${_escQrAttr(window.qrMejaState.storeTitle || 'Mainstay Drink')}" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
+                                    <i class="fa-solid fa-location-dot text-rose-500 mr-1"></i> Nama Cabang / Lokasi:
+                                </label>
+                                <input type="text" id="input-qr-branch" value="${_escQrAttr(window.qrMejaState.namaCabang)}" oninput="window.qrMejaState.namaCabang = this.value; window.updateQrMejaPreview();" placeholder="Contoh: Cabang Sampangan - Menoreh" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                            </div>
                         </div>
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <div>
                                 <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">Teks Utama (Header):</label>
-                                <input type="text" id="input-qr-headline" value="${window.qrMejaState.headline}" oninput="window.qrMejaState.headline = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                <input type="text" id="input-qr-headline" value="${_escQrAttr(window.qrMejaState.headline)}" oninput="window.qrMejaState.headline = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                             </div>
                             <div>
                                 <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">Banner Aksen (Sub-Header):</label>
-                                <input type="text" id="input-qr-subheadline" value="${window.qrMejaState.subHeadline}" oninput="window.qrMejaState.subHeadline = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                <input type="text" id="input-qr-subheadline" value="${_escQrAttr(window.qrMejaState.subHeadline)}" oninput="window.qrMejaState.subHeadline = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                                <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">Teks Bawah QR (Opsional):</label>
+                                <input type="text" id="input-qr-caption" value="${_escQrAttr(window.qrMejaState.textDesign?.qrCaption || '')}" oninput="window.updateQrTextDesign('qrCaption', this.value)" placeholder="Contoh: SCAN UNTUK MENU" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">Label Nomor Meja (Opsional):</label>
+                                <input type="text" id="input-qr-table-prefix" value="${_escQrAttr(window.qrMejaState.textDesign?.tableLabelPrefix || '')}" oninput="window.updateQrTextDesign('tableLabelPrefix', this.value)" placeholder="Contoh: MEJA / TABLE / NO." class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                             </div>
                         </div>
 
                         <div>
                             <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">Catatan Peringatan di Bawah (Footer Notice):</label>
-                            <input type="text" id="input-qr-notice" value="${window.qrMejaState.noticeText}" oninput="window.qrMejaState.noticeText = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                            <input type="text" id="input-qr-notice" value="${_escQrAttr(window.qrMejaState.noticeText)}" oninput="window.qrMejaState.noticeText = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                         </div>
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-100">
@@ -555,24 +759,24 @@ window.renderPanelQrMeja = async () => {
                                 <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                                     <i class="fa-solid fa-wifi text-emerald-500 mr-1"></i> SSID Wi-Fi:
                                 </label>
-                                <input type="text" id="input-qr-wifi-ssid" value="${window.qrMejaState.wifiSsid}" oninput="window.qrMejaState.wifiSsid = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                <input type="text" id="input-qr-wifi-ssid" value="${_escQrAttr(window.qrMejaState.wifiSsid)}" oninput="window.qrMejaState.wifiSsid = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                             </div>
                             <div>
                                 <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                                     <i class="fa-solid fa-key text-amber-500 mr-1"></i> Password Wi-Fi:
                                 </label>
-                                <input type="text" id="input-qr-wifi-pass" value="${window.qrMejaState.wifiPass}" oninput="window.qrMejaState.wifiPass = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                <input type="text" id="input-qr-wifi-pass" value="${_escQrAttr(window.qrMejaState.wifiPass)}" oninput="window.qrMejaState.wifiPass = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                             </div>
                         </div>
                     </div>
 
                     <!-- 4. CETAK BATCH SEKALIGUS (LEMBAR A4 MULTI-STIKER CSS PRINT GRID) -->
-                    <div class="bg-gradient-to-br from-indigo-950 via-slate-900 to-black text-white p-4 sm:p-5 rounded-3xl shadow-md border border-indigo-800 flex flex-col gap-3">
+                    <div class="bg-gradient-to-br from-indigo-950 via-slate-900 to-black text-white p-5 rounded-3xl shadow-md border border-indigo-800 flex flex-col gap-3.5">
                         <div class="flex items-center justify-between gap-2 flex-wrap">
                             <h3 class="text-xs font-black text-amber-400 uppercase tracking-wider flex items-center gap-2">
                                 <i class="fa-solid fa-print"></i> Cetak Massal 1 Lembar A4 (CSS Print Grid)
                             </h3>
-                            <span class="px-2 py-0.5 rounded text-[9px] font-black bg-amber-400 text-slate-950 uppercase">
+                            <span class="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-400 text-slate-950 uppercase shrink-0">
                                 Rapi &amp; Siap Potong
                             </span>
                         </div>
@@ -674,10 +878,21 @@ window._syncQrColorControlsUI = () => {
 
     ['bg', 'primary', 'accent', 'ink'].forEach(k => {
         const inp = document.getElementById(`qr-col-${k}`);
-        const hexLbl = document.getElementById(`qr-hex-${k}`);
+        const hexInp = document.getElementById(`qr-hex-${k}`);
         if (inp) inp.value = c[k];
-        if (hexLbl) hexLbl.innerText = c[k];
+        if (hexInp && document.activeElement !== hexInp) {
+            if (hexInp.tagName === 'INPUT') hexInp.value = c[k].toUpperCase();
+            else hexInp.innerText = c[k].toUpperCase();
+        }
     });
+
+    const activeSlot = window.qrMejaState.activeColorSlot || 'primary';
+    document.querySelectorAll('[data-color-slot-card]').forEach(card => {
+        const k = card.getAttribute('data-color-slot-card');
+        card.className = `bg-slate-50 border rounded-xl p-2 flex flex-col gap-1 cursor-pointer transition ${k === activeSlot ? 'border-indigo-500 ring-1 ring-indigo-300' : 'border-slate-200 hover:border-slate-300'}`;
+    });
+    const slotLbl = document.getElementById('qr-active-slot-label');
+    if (slotLbl) slotLbl.innerText = ({ bg: 'Latar Kartu', primary: 'Warna Utama', accent: 'Warna Aksen', ink: 'Teks Utama' })[activeSlot] || 'Warna Utama';
 
     QR_MEJA_TEMPLATES.forEach(tpl => {
         const btn = document.getElementById(`btn-tpl-${tpl.id}`);
@@ -686,9 +901,9 @@ window._syncQrColorControlsUI = () => {
         const swatch = btn.querySelector('span');
         if (swatch) swatch.style.background = `linear-gradient(135deg, ${tc.primary} 50%, ${tc.accent} 50%)`;
         if (tpl.id === activeTpl.id) {
-            btn.className = 'py-2 px-2 text-[10px] font-black rounded-xl transition text-left flex items-center gap-1.5 border cursor-pointer bg-slate-900 text-white border-slate-900 shadow-md ring-2 ring-amber-400';
+            btn.className = 'py-2 px-2.5 text-[10px] font-black rounded-xl transition text-left flex items-center gap-1.5 border cursor-pointer bg-slate-900 text-white border-slate-900 shadow-md ring-2 ring-amber-400';
         } else {
-            btn.className = 'py-2 px-2 text-[10px] font-black rounded-xl transition text-left flex items-center gap-1.5 border cursor-pointer bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100';
+            btn.className = 'py-2 px-2.5 text-[10px] font-black rounded-xl transition text-left flex items-center gap-1.5 border cursor-pointer bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100';
         }
     });
 
@@ -698,6 +913,130 @@ window._syncQrColorControlsUI = () => {
         const isActive = c.preset === pid;
         btn.className = `px-2.5 py-1.5 rounded-xl text-[10px] font-black transition flex items-center gap-1.5 border cursor-pointer ${isActive ? 'bg-slate-900 text-white border-slate-900 shadow-sm ring-2 ring-amber-400' : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'}`;
     });
+
+    window._renderSavedQrPalettesUI();
+};
+
+window._renderSavedQrPalettesUI = () => {
+    const wrap = document.getElementById('qr-saved-palettes-wrap');
+    const listEl = document.getElementById('qr-saved-palettes-list');
+    if (!wrap || !listEl) return;
+    const savedList = window.qrMejaState.customPalettes || [];
+    const activeTpl = window.getQrMejaTemplateMeta(window.qrMejaState.template);
+    const activeColors = window.getQrMejaActiveColors(activeTpl.id);
+    if (savedList.length === 0) {
+        wrap.classList.add('hidden');
+        listEl.innerHTML = '';
+        return;
+    }
+    wrap.classList.remove('hidden');
+    listEl.innerHTML = savedList.map(cp => `
+        <span class="inline-flex items-center rounded-xl border ${activeColors.preset === cp.id ? 'bg-slate-900 text-white border-slate-900 ring-2 ring-amber-400' : 'bg-indigo-50 text-indigo-900 border-indigo-200'} overflow-hidden">
+            <button type="button" onclick="window.applySavedQrPalette('${_escQrAttr(cp.id)}')" class="px-2 py-1 text-[10px] font-black flex items-center gap-1.5 cursor-pointer">
+                <span class="flex items-center -space-x-1">
+                    <span class="w-2.5 h-2.5 rounded-full border border-white" style="background:${cp.bg}"></span>
+                    <span class="w-2.5 h-2.5 rounded-full border border-white" style="background:${cp.primary}"></span>
+                    <span class="w-2.5 h-2.5 rounded-full border border-white" style="background:${cp.accent}"></span>
+                </span>
+                <span>${_escQrAttr(cp.label)}</span>
+            </button>
+            <button type="button" onclick="window.deleteSavedQrPalette('${_escQrAttr(cp.id)}')" title="Hapus palet" class="px-1.5 py-1 text-[10px] opacity-70 hover:opacity-100 hover:bg-rose-500 hover:text-white transition cursor-pointer">&times;</button>
+        </span>
+    `).join('');
+};
+
+window.setQrActiveColorSlot = (slotKey) => {
+    if (!['bg', 'primary', 'accent', 'ink'].includes(slotKey)) return;
+    window.qrMejaState.activeColorSlot = slotKey;
+    window._syncQrColorControlsUI();
+};
+
+window.applyQrSwatchColor = (hexVal) => {
+    const slotKey = window.qrMejaState.activeColorSlot || 'primary';
+    window.updateQrMejaThemeColor(slotKey, hexVal);
+};
+
+window.updateQrMejaHexText = (colorKey, rawVal) => {
+    const clean = String(rawVal || '').trim();
+    const withHash = clean.startsWith('#') ? clean : `#${clean}`;
+    if (/^#[0-9a-fA-F]{6}$/.test(withHash) || /^#[0-9a-fA-F]{3}$/.test(withHash)) {
+        window.updateQrMejaThemeColor(colorKey, withHash);
+    }
+};
+
+window.saveCurrentQrPalette = () => {
+    const nameInp = document.getElementById('qr-custom-palette-name');
+    const tpl = window.getQrMejaTemplateMeta(window.qrMejaState.template);
+    const cur = window.getQrMejaActiveColors(tpl.id);
+    const list = Array.isArray(window.qrMejaState.customPalettes) ? [...window.qrMejaState.customPalettes] : [];
+    const label = String(nameInp?.value || '').trim() || `Palet ${list.length + 1}`;
+    const newId = `custom_${Date.now()}`;
+    list.unshift({
+        id: newId,
+        label,
+        bg: cur.bg,
+        primary: cur.primary,
+        accent: cur.accent,
+        ink: cur.ink
+    });
+    window.qrMejaState.customPalettes = list.slice(0, 12);
+    _saveCustomQrPalettes(window.qrMejaState.customPalettes);
+    if (!window.qrMejaState.themeColors) window.qrMejaState.themeColors = {};
+    window.qrMejaState.themeColors[tpl.id] = { bg: cur.bg, primary: cur.primary, accent: cur.accent, ink: cur.ink, preset: newId };
+    _saveQrMejaColors(window.qrMejaState.themeColors);
+    if (nameInp) nameInp.value = '';
+    window._syncQrColorControlsUI();
+    if (typeof window.tampilkanNotifikasi === 'function') {
+        window.tampilkanNotifikasi(`Palet "${label}" disimpan!`, 'success');
+    }
+};
+
+window.applySavedQrPalette = (paletteId) => {
+    const list = window.qrMejaState.customPalettes || [];
+    const pal = list.find(p => p.id === paletteId);
+    if (!pal) return;
+    const tpl = window.getQrMejaTemplateMeta(window.qrMejaState.template);
+    if (!window.qrMejaState.themeColors) window.qrMejaState.themeColors = {};
+    window.qrMejaState.themeColors[tpl.id] = {
+        bg: pal.bg,
+        primary: pal.primary,
+        accent: pal.accent,
+        ink: pal.ink,
+        preset: pal.id
+    };
+    _saveQrMejaColors(window.qrMejaState.themeColors);
+    window._syncQrColorControlsUI();
+    window.updateQrMejaPreview();
+};
+
+window.deleteSavedQrPalette = (paletteId) => {
+    const list = window.qrMejaState.customPalettes || [];
+    window.qrMejaState.customPalettes = list.filter(p => p.id !== paletteId);
+    _saveCustomQrPalettes(window.qrMejaState.customPalettes);
+    window._syncQrColorControlsUI();
+};
+
+window.updateQrTextDesign = (field, value) => {
+    if (!window.qrMejaState.textDesign) {
+        window.qrMejaState.textDesign = { ...DEFAULT_QR_TEXT_DESIGN };
+    }
+    window.qrMejaState.textDesign[field] = value;
+    _saveQrTextDesign(window.qrMejaState.textDesign);
+    window.updateQrMejaPreview();
+};
+
+window.resetQrTextDesign = () => {
+    window.qrMejaState.textDesign = { ...DEFAULT_QR_TEXT_DESIGN };
+    _saveQrTextDesign(window.qrMejaState.textDesign);
+    const f = document.getElementById('qr-design-font'); if (f) f.value = 'nunito';
+    const sc = document.getElementById('qr-design-scale'); if (sc) sc.value = '1';
+    const cs = document.getElementById('qr-design-case'); if (cs) cs.value = 'uppercase';
+    const sp = document.getElementById('qr-design-spacing'); if (sp) sp.value = 'normal';
+    const al = document.getElementById('qr-design-align'); if (al) al.value = 'auto';
+    const br = document.getElementById('input-qr-brand'); if (br) br.value = '';
+    const cp = document.getElementById('input-qr-caption'); if (cp) cp.value = '';
+    const tp = document.getElementById('input-qr-table-prefix'); if (tp) tp.value = '';
+    window.updateQrMejaPreview();
 };
 
 window.setQrMejaColorTypePreset = (presetId) => {
@@ -875,14 +1214,58 @@ window.getQrMejaTargetUrl = (tableNo) => {
 };
 
 // ============================================================================
-// BUILD CARD HTML (8 DESAIN TEMA BERBEDA + WARNA DINAMIS PER TEMA)
+// BUILD CARD HTML (12 DESAIN TEMA PROFESIONAL + WARNA DINAMIS, TANPA TRUNCATE)
 // ============================================================================
+function _applyQrTextDesignToHtml(rawHtml) {
+    const d = { ...DEFAULT_QR_TEXT_DESIGN, ...(window.qrMejaState?.textDesign || {}) };
+    const fontMeta = _getQrFontMeta(d.fontId);
+    const scaleNum = Math.max(0.78, Math.min(1.35, Number(d.headlineScale || 1)));
+    const letterSp = d.letterSpacing === 'tight' ? '-0.02em' : (d.letterSpacing === 'wide' ? '0.09em' : 'normal');
+    const textCase = d.headlineCase === 'none' ? 'none' : 'uppercase';
+    const alignRule = ['left', 'center', 'right'].includes(d.textAlign) ? `text-align: ${d.textAlign} !important;` : '';
+
+    let html = String(rawHtml || '');
+    const customCaption = String(d.qrCaption || '').trim();
+    if (customCaption) {
+        const safeCap = _escQrAttr(customCaption);
+        html = html.replace(/(<span[^>]*class="[^"]*qr-meja-qr-tag[^"]*"[^>]*>)[\s\S]*?(<\/span>)/g, `$1${safeCap}$2`);
+    }
+    const customTablePrefix = String(d.tableLabelPrefix || '').trim();
+    if (customTablePrefix) {
+        const safeTbl = _escQrAttr(customTablePrefix);
+        html = html.replace(/(<span[^>]*class="[^"]*qr-meja-table-label[^"]*"[^>]*>)[\s\S]*?(<\/span>)/g, `$1${safeTbl}$2`);
+    }
+
+    const designStyleTag = `<style class="qr-design-override-style">
+        .qr-standee-acrylic-card[data-qr-custom="1"],
+        .qr-standee-acrylic-card[data-qr-custom="1"] * { font-family: ${fontMeta.css} !important; }
+        .qr-standee-acrylic-card[data-qr-custom="1"] .qr-meja-headline {
+            text-transform: ${textCase} !important;
+            letter-spacing: ${letterSp} !important;
+            ${scaleNum !== 1 ? `font-size: calc(1.18rem * ${scaleNum}) !important;` : ''}
+            ${alignRule}
+        }
+        ${alignRule ? `.qr-standee-acrylic-card[data-qr-custom="1"] .qr-meja-card-header { ${alignRule} }` : ''}
+    </style>`;
+
+    html = html.replace('class="qr-standee-acrylic-card', 'data-qr-custom="1" class="qr-standee-acrylic-card');
+    return designStyleTag + html;
+}
+
 window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false) => {
+    const html = _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode);
+    return _applyQrTextDesignToHtml(html);
+};
+
+function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = false) {
     const s = window.storeSettings || {};
-    const storeTitle = (window.qrMejaState.storeTitle || s.store_title || 'Mainstay Drink').toUpperCase();
+    const textDesign = window.qrMejaState.textDesign || DEFAULT_QR_TEXT_DESIGN;
+    const rawStoreTitle = String(textDesign.storeTitleCustom || '').trim() || window.qrMejaState.storeTitle || s.store_title || 'Mainstay Drink';
+    const storeTitle = textDesign.headlineCase === 'none' ? rawStoreTitle : rawStoreTitle.toUpperCase();
     const storeLogo = s.receipt_logo || s.store_logo || 'logo-192.png';
     const branchName = (window.qrMejaState.namaCabang || 'Cabang Sampangan - Menoreh').toUpperCase();
-    const headline = window.qrMejaState.headline || 'PESAN DI SINI';
+    const headlineRaw = window.qrMejaState.headline || 'PESAN DI SINI';
+    const headline = textDesign.headlineCase === 'none' ? headlineRaw : headlineRaw.toUpperCase();
     const subHeadline = window.qrMejaState.subHeadline || 'TANPA ANTRI';
     const isNoTable = window.isQrMejaNoTable(tableNo);
     const noticeText = window.qrMejaState.noticeText || (isNoTable
@@ -890,9 +1273,240 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
         : 'Apabila sudah order MOHON UNTUK TIDAK PINDAH MEJA');
     const displayTableNumber = isNoTable ? '' : String(tableNo).replace(/^meja\s*/i, '').trim();
     const step3Title = isNoTable ? 'AMBIL' : 'DIANTAR';
-    const step3Desc = isNoTable ? 'Pesanan di Counter' : 'Langsung ke Meja';
+    const step3Desc = isNoTable ? 'Di Counter' : 'Ke Meja';
 
     const c = window.getQrMejaActiveColors(template);
+
+    const cardTextWrap = 'break-words whitespace-normal';
+
+    // ------------------------------------------------------------------------
+    // TEMA 9: EDITORIAL MENU (3:4 KERTAS KREM, GARIS HALUS, ESTETIKA MAJALAH)
+    // ------------------------------------------------------------------------
+    if (template === 'editorial_cafe') {
+        const innerLine = _hexAlpha(c.primary, 0.28);
+        return `
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[430px] max-w-[340px] sm:max-w-[365px] rounded-[24px] p-3 shadow-2xl border-2 flex flex-col justify-between select-none font-['Nunito',sans-serif]"
+                style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink};">
+                <div class="w-full h-full border rounded-[18px] p-3.5 sm:p-4 flex flex-col justify-between gap-2.5" style="border-color:${innerLine};">
+                    <div class="qr-meja-card-header text-center border-b pb-2.5" style="border-color:${innerLine};">
+                        <div class="flex items-center justify-center gap-2 mb-1.5">
+                            <img src="${storeLogo}" alt="Logo" class="w-7 h-7 rounded-lg bg-white p-0.5 object-contain border shrink-0" style="border-color:${innerLine};" onerror="this.src='./logo-192.png';">
+                            <span class="text-[10px] font-black uppercase tracking-[0.2em] leading-snug ${cardTextWrap}" style="color:${c.primary};">${storeTitle}</span>
+                        </div>
+                        <h3 class="qr-meja-headline font-black text-xl sm:text-[22px] leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.ink};">${headline}</h3>
+                        <p class="text-[8.5px] font-extrabold uppercase tracking-[0.14em] mt-1 leading-snug ${cardTextWrap}" style="color:${c.accent};">${subHeadline} &bull; ${branchName}</p>
+                    </div>
+
+                    <div class="flex flex-col items-center justify-center py-1">
+                        <div class="qr-meja-qr-box relative bg-white ${isPrintMode ? 'p-2 max-w-[225px]' : 'p-3 max-w-[198px]'} rounded-xl border w-full flex flex-col items-center shadow-sm" style="border-color:${innerLine};">
+                            <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded">
+                            <span class="qr-meja-qr-tag mt-1.5 text-[8px] font-black uppercase tracking-[0.18em] text-center leading-tight" style="color:${c.accent};">SCAN UNTUK MENU</span>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2 py-2 border-y text-center" style="border-color:${innerLine};">
+                        ${[
+                            { num: '01', t: 'SCAN', d: 'Kamera HP' },
+                            { num: '02', t: 'BAYAR', d: 'QRIS / Tunai' },
+                            { num: '03', t: step3Title, d: step3Desc }
+                        ].map((st, i) => `
+                            <div class="${i === 1 ? 'border-x px-1' : 'px-0.5'}" style="${i === 1 ? `border-color:${innerLine};` : ''}">
+                                <span class="block text-[8px] font-black tracking-widest" style="color:${c.accent};">${st.num}</span>
+                                <span class="block text-[9.5px] font-black uppercase leading-tight mt-0.5 ${cardTextWrap}" style="color:${c.ink};">${st.t}</span>
+                                <span class="block text-[8px] font-bold leading-snug opacity-80 ${cardTextWrap}" style="color:${c.ink};">${st.d}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+
+                    <div class="qr-meja-card-footer flex items-center justify-between gap-2.5">
+                        <div class="flex-1 min-w-0">
+                            <span class="inline-block px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-wider mb-1" style="background-color:${c.accent}; color:${c.onAccent};">QRIS &amp; TUNAI</span>
+                            <p class="text-[8.5px] font-bold leading-snug opacity-90 ${cardTextWrap}" style="color:${c.ink};">${noticeText}</p>
+                        </div>
+                        ${!isNoTable ? `
+                            <div class="qr-meja-table-badge px-3.5 py-2 rounded-xl text-center shrink-0 min-w-[78px]" style="background-color:${c.primary}; color:${c.onPrimary};">
+                                <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-[0.16em] opacity-85 block leading-none mb-1">MEJA</span>
+                                <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tabular-nums">${displayTableNumber}</span>
+                            </div>
+                        ` : `
+                            <div class="px-3 py-2 rounded-xl text-center shrink-0 font-black text-[8.5px] uppercase tracking-wider" style="background-color:${c.primary}; color:${c.onPrimary};">COUNTER</div>
+                        `}
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    // ------------------------------------------------------------------------
+    // TEMA 10: NORDIC MINIMAL (1:1 SWISS CLEAN GRID, RUANG NAFAS LEGA)
+    // ------------------------------------------------------------------------
+    if (template === 'nordic_minimal') {
+        const lineClr = _hexAlpha(c.primary, 0.16);
+        return `
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[370px] max-w-[380px] sm:max-w-[410px] rounded-[26px] p-4 sm:p-5 shadow-2xl border-2 flex flex-col justify-between gap-3 select-none font-['Nunito',sans-serif]"
+                style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink};">
+                <div class="qr-meja-card-header flex items-start justify-between gap-3 pb-2.5 border-b" style="border-color:${lineClr};">
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-1.5 mb-1">
+                            <span class="w-2 h-2 rounded-full shrink-0" style="background-color:${c.accent};"></span>
+                            <span class="text-[9px] font-black uppercase tracking-[0.16em] leading-snug ${cardTextWrap}" style="color:${c.accent};">${storeTitle} &bull; ${subHeadline}</span>
+                        </div>
+                        <h3 class="qr-meja-headline font-black text-xl sm:text-[22px] leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.primary};">${headline}</h3>
+                        <p class="text-[8.5px] font-bold uppercase tracking-wider mt-1 leading-snug opacity-75 ${cardTextWrap}" style="color:${c.ink};">${branchName}</p>
+                    </div>
+                    <div class="qr-meja-logo-box w-10 h-10 rounded-xl bg-white p-1.5 border shrink-0 flex items-center justify-center shadow-2xs" style="border-color:${lineClr};">
+                        <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
+                    </div>
+                </div>
+
+                <div class="qr-meja-body-grid grid grid-cols-12 gap-3.5 items-center flex-1">
+                    <div class="col-span-6 flex flex-col items-center min-w-0">
+                        <div class="qr-meja-qr-box bg-white p-2 rounded-2xl border w-full shadow-xs flex flex-col items-center" style="border-color:${lineClr};">
+                            <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded-lg">
+                            <span class="qr-meja-qr-tag mt-1.5 text-[7.5px] font-black uppercase tracking-[0.14em] text-center leading-tight" style="color:${c.primary};">SCAN QR MENU</span>
+                        </div>
+                    </div>
+                    <div class="col-span-6 flex flex-col justify-center gap-2 min-w-0">
+                        ${[
+                            { num: '1', t: 'SCAN', d: 'Kamera HP Anda' },
+                            { num: '2', t: 'BAYAR', d: 'QRIS / Di Kasir' },
+                            { num: '3', t: step3Title, d: step3Desc }
+                        ].map(st => `
+                            <div class="qr-meja-step-item flex items-start gap-2 rounded-xl px-2.5 py-2 border" style="background-color:#ffffff; border-color:${lineClr};">
+                                <span class="w-5 h-5 rounded-md font-black text-[9.5px] flex items-center justify-center shrink-0 mt-0.5 tabular-nums" style="background-color:${c.accent}; color:${c.onAccent};">${st.num}</span>
+                                <div class="min-w-0 flex-1">
+                                    <span class="block text-[9.5px] font-black uppercase leading-tight ${cardTextWrap}" style="color:${c.primary};">${st.t}</span>
+                                    <span class="block text-[8px] font-semibold leading-snug opacity-75 ${cardTextWrap}" style="color:${c.ink};">${st.d}</span>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+
+                <div class="qr-meja-card-footer pt-2.5 border-t flex items-center justify-between gap-2.5" style="border-color:${lineClr};">
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap mb-0.5">
+                            <span class="px-1.5 py-0.5 rounded font-black text-[7.5px] uppercase tracking-wider" style="background-color:${c.primary}; color:${c.onPrimary};">QRIS</span>
+                            <span class="text-[8px] font-extrabold uppercase tracking-wider opacity-75" style="color:${c.ink};">Self-Order</span>
+                        </div>
+                        <p class="text-[8.5px] font-bold leading-snug opacity-85 ${cardTextWrap}" style="color:${c.ink};">${noticeText}</p>
+                    </div>
+                    ${!isNoTable ? `
+                        <div class="qr-meja-table-badge px-3.5 py-1.5 rounded-xl border-2 text-center shrink-0 min-w-[78px]" style="border-color:${c.accent}; background-color:${c.primary}; color:${c.onPrimary};">
+                            <span class="qr-meja-table-label text-[7px] font-black uppercase tracking-[0.16em] opacity-85 block leading-none mb-0.5">NO. MEJA</span>
+                            <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tabular-nums">${displayTableNumber}</span>
+                        </div>
+                    ` : `
+                        <div class="px-3 py-2 rounded-xl font-black text-[8.5px] uppercase tracking-wider shrink-0" style="background-color:${c.accent}; color:${c.onAccent};">COUNTER</div>
+                    `}
+                </div>
+            </div>
+        `;
+    }
+
+    // ------------------------------------------------------------------------
+    // TEMA 11: LUXURY FRAME (3:4 ELEGAN GELAP & EMAS, DOUBLE BORDER PRESTIGE)
+    // ------------------------------------------------------------------------
+    if (template === 'luxury_frame') {
+        const frameLine = _hexAlpha(c.primary, 0.72);
+        return `
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[430px] max-w-[340px] sm:max-w-[365px] rounded-[26px] p-3 shadow-2xl border-[3px] flex flex-col justify-between select-none font-['Nunito',sans-serif]"
+                style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink};">
+                <div class="w-full h-full border rounded-[18px] p-3.5 sm:p-4 flex flex-col justify-between gap-2.5" style="border-color:${frameLine};">
+                    <div class="qr-meja-card-header text-center border-b pb-2.5" style="border-color:${_hexAlpha(c.primary, 0.3)};">
+                        <div class="w-10 h-10 rounded-full bg-white p-1 mx-auto mb-1.5 border-2 flex items-center justify-center shadow-sm" style="border-color:${c.primary};">
+                            <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain rounded-full" onerror="this.src='./logo-192.png';">
+                        </div>
+                        <span class="block text-[9px] font-black uppercase tracking-[0.22em] leading-snug ${cardTextWrap}" style="color:${c.primary};">${storeTitle}</span>
+                        <h3 class="qr-meja-headline font-black text-xl sm:text-[22px] leading-[1.08] uppercase tracking-wide mt-1 ${cardTextWrap}" style="color:${c.ink};">${headline}</h3>
+                        <p class="text-[8.5px] font-bold uppercase tracking-[0.14em] mt-1 leading-snug opacity-90 ${cardTextWrap}" style="color:${c.accent};">${subHeadline} &bull; ${branchName}</p>
+                    </div>
+
+                    <div class="flex flex-col items-center justify-center py-1">
+                        <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-2 max-w-[225px]' : 'p-2.5 max-w-[198px]'} rounded-2xl border-2 w-full flex flex-col items-center shadow-lg" style="border-color:${c.primary};">
+                            <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded-md">
+                            <span class="qr-meja-qr-tag mt-1.5 px-3 py-0.5 rounded-full text-[8px] font-black uppercase tracking-[0.16em] text-center" style="background-color:${c.bg}; color:${c.primary};">SCAN ORDER</span>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center justify-center gap-2 flex-wrap text-[8.5px] font-black uppercase tracking-wider px-2 py-1.5 rounded-xl border" style="border-color:${_hexAlpha(c.primary, 0.35)}; background-color:${_hexAlpha(c.primary, 0.08)}; color:${c.accent};">
+                        <span>1. Scan</span><span>&bull;</span><span>2. Bayar</span><span>&bull;</span><span>3. ${step3Title}</span>
+                    </div>
+
+                    <div class="qr-meja-card-footer pt-2 border-t flex items-center justify-between gap-2.5" style="border-color:${_hexAlpha(c.primary, 0.3)};">
+                        <div class="flex-1 min-w-0">
+                            <span class="inline-block px-1.5 py-0.5 rounded text-[7.5px] font-black uppercase tracking-wider mb-1" style="background-color:${c.primary}; color:${_contrastOn(c.primary)};">QRIS &amp; CASH</span>
+                            <p class="text-[8.5px] font-semibold leading-snug opacity-90 ${cardTextWrap}" style="color:${c.ink};">${noticeText}</p>
+                        </div>
+                        ${!isNoTable ? `
+                            <div class="qr-meja-table-badge px-3.5 py-1.5 rounded-xl border-2 text-center shrink-0 min-w-[78px]" style="border-color:${c.primary}; background-color:${_hexAlpha(c.primary, 0.14)};">
+                                <span class="qr-meja-table-label text-[7px] font-black uppercase tracking-[0.18em] block leading-none mb-0.5" style="color:${c.primary};">MEJA</span>
+                                <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tabular-nums" style="color:${c.ink};">${displayTableNumber}</span>
+                            </div>
+                        ` : `
+                            <div class="px-3 py-2 rounded-xl border text-center shrink-0 font-black text-[8.5px] uppercase tracking-wider" style="border-color:${c.primary}; color:${c.primary};">COUNTER</div>
+                        `}
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    // ------------------------------------------------------------------------
+    // TEMA 12: BOTANICAL ARCH (3:4 SAGE LEMBUT, KUBAH ORGANIK CAFE SPESIALTI)
+    // ------------------------------------------------------------------------
+    if (template === 'botanical_arch') {
+        const softTint = _hexAlpha(c.primary, 0.12);
+        return `
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[430px] max-w-[340px] sm:max-w-[365px] rounded-[28px] p-3.5 shadow-2xl border-[3px] flex flex-col justify-between gap-2.5 select-none font-['Nunito',sans-serif]"
+                style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink};">
+                <div class="qr-meja-card-header rounded-t-[60px] rounded-b-2xl px-4 pt-4 pb-3 text-center" style="background-color:${c.primary}; color:${c.onPrimary};">
+                    <div class="w-10 h-10 rounded-full bg-white p-1 mx-auto mb-1.5 shadow-sm border-2 flex items-center justify-center" style="border-color:${c.accent};">
+                        <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain rounded-full" onerror="this.src='./logo-192.png';">
+                    </div>
+                    <span class="block text-[9px] font-black uppercase tracking-[0.18em] opacity-90 leading-snug ${cardTextWrap}">${storeTitle}</span>
+                    <h3 class="qr-meja-headline font-black text-xl leading-[1.08] uppercase tracking-tight mt-0.5 ${cardTextWrap}">${headline}</h3>
+                    <span class="inline-block mt-1.5 px-3 py-0.5 rounded-full text-[8.5px] font-black uppercase tracking-wider leading-snug max-w-full ${cardTextWrap}" style="background-color:${c.accent}; color:${c.onAccent};">${subHeadline} &bull; ${branchName}</span>
+                </div>
+
+                <div class="flex flex-col items-center justify-center py-0.5">
+                    <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-2 max-w-[225px]' : 'p-2.5 max-w-[198px]'} rounded-3xl border-2 w-full flex flex-col items-center shadow-md" style="border-color:${_hexAlpha(c.primary, 0.35)};">
+                        <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded-xl">
+                        <span class="qr-meja-qr-tag mt-1.5 text-[8px] font-black uppercase tracking-[0.14em] text-center" style="color:${c.primary};">PESAN LANGSUNG DARI MEJA</span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-1.5">
+                    ${[
+                        { num: '1', t: 'SCAN', d: 'Kamera' },
+                        { num: '2', t: 'BAYAR', d: 'QRIS' },
+                        { num: '3', t: step3Title, d: step3Desc }
+                    ].map(st => `
+                        <div class="qr-meja-step-item rounded-xl px-1.5 py-1.5 text-center border" style="background-color:#ffffff; border-color:${softTint};">
+                            <span class="w-5 h-5 rounded-full text-[8.5px] font-black inline-flex items-center justify-center mb-0.5" style="background-color:${c.accent}; color:${c.onAccent};">${st.num}</span>
+                            <span class="block text-[8.5px] font-black uppercase leading-tight ${cardTextWrap}" style="color:${c.primary};">${st.t}</span>
+                            <span class="block text-[7.5px] font-bold leading-snug opacity-80 ${cardTextWrap}" style="color:${c.ink};">${st.d}</span>
+                        </div>
+                    `).join('')}
+                </div>
+
+                <div class="qr-meja-card-footer rounded-2xl p-2.5 flex items-center justify-between gap-2.5 border" style="background-color:#ffffff; border-color:${_hexAlpha(c.primary, 0.25)}; color:${c.ink};">
+                    <div class="flex-1 min-w-0">
+                        <span class="inline-block px-1.5 py-0.5 rounded text-[7.5px] font-black uppercase mb-0.5" style="background-color:${softTint}; color:${c.primary};">QRIS &amp; TUNAI</span>
+                        <p class="text-[8.5px] font-bold leading-snug opacity-90 ${cardTextWrap}">${noticeText}</p>
+                    </div>
+                    ${!isNoTable ? `
+                        <div class="qr-meja-table-badge px-3.5 py-1.5 rounded-xl text-center shrink-0 min-w-[76px]" style="background-color:${c.primary}; color:${c.onPrimary};">
+                            <span class="qr-meja-table-label text-[7px] font-black uppercase tracking-widest block opacity-90 leading-none mb-0.5">MEJA</span>
+                            <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tabular-nums">${displayTableNumber}</span>
+                        </div>
+                    ` : `
+                        <div class="px-3 py-2 rounded-xl text-center shrink-0 font-black text-[8.5px] uppercase" style="background-color:${c.primary}; color:${c.onPrimary};">COUNTER</div>
+                    `}
+                </div>
+            </div>
+        `;
+    }
 
     // ------------------------------------------------------------------------
     // TEMA 2: VIBRANT RIBBON (HEADER CERAH + QR KIRI + 3 PITA RIBBON KANAN)
@@ -901,65 +1515,65 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
         const dockBg = c.isDarkBg ? _mixHex(c.bg, '#ffffff', 0.08) : '#ffffff';
         const dockText = _contrastOn(dockBg);
         return `
-            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full aspect-square max-w-[360px] sm:max-w-[390px] rounded-[28px] shadow-2xl border-[3px] flex flex-col justify-between overflow-hidden select-none font-['Nunito',sans-serif]"
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[370px] max-w-[380px] sm:max-w-[410px] rounded-[28px] shadow-2xl border-[3px] flex flex-col justify-between overflow-hidden select-none font-['Nunito',sans-serif]"
                 style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink};">
                 <div class="qr-meja-card-header px-4 pt-3.5 pb-3 shadow-sm" style="background: linear-gradient(135deg, ${c.primary}, ${_mixHex(c.primary, '#000000', 0.16)}); color:${c.onPrimary};">
-                    <div class="flex items-center justify-between gap-2 mb-1.5">
-                        <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="flex items-start justify-between gap-2 mb-1.5">
+                        <div class="flex items-center gap-2.5 min-w-0 flex-1">
                             <div class="w-9 h-9 rounded-xl bg-white p-1 shadow-sm shrink-0 flex items-center justify-center">
                                 <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain rounded-lg" onerror="this.src='./logo-192.png';">
                             </div>
-                            <div class="min-w-0">
-                                <span class="text-[9px] font-black uppercase tracking-widest opacity-90 block leading-none truncate">${storeTitle}</span>
-                                <span class="text-[8.5px] font-bold opacity-95 truncate block mt-0.5"><i class="fa-solid fa-location-dot mr-1"></i>${branchName}</span>
+                            <div class="min-w-0 flex-1">
+                                <span class="text-[9.5px] font-black uppercase tracking-widest opacity-95 block leading-tight ${cardTextWrap}">${storeTitle}</span>
+                                <span class="text-[8.5px] font-bold opacity-95 block mt-0.5 leading-snug ${cardTextWrap}"><i class="fa-solid fa-location-dot mr-1"></i>${branchName}</span>
                             </div>
                         </div>
-                        <span class="px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider shadow-xs shrink-0 border border-white/30"
+                        <span class="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider shadow-xs shrink-0 border border-white/30 leading-tight text-center"
                             style="background-color:${c.accent}; color:${c.onAccent};">
                             ${subHeadline}
                         </span>
                     </div>
-                    <h3 class="qr-meja-headline font-black text-xl sm:text-2xl leading-none uppercase tracking-tight text-center" style="color:${c.onPrimary};">
+                    <h3 class="qr-meja-headline font-black text-xl sm:text-2xl leading-[1.08] uppercase tracking-tight text-center ${cardTextWrap}" style="color:${c.onPrimary};">
                         ${headline}
                     </h3>
                 </div>
 
-                <div class="qr-meja-body-grid grid grid-cols-12 gap-3 px-4 py-2.5 items-center flex-1">
-                    <div class="${isPrintMode ? 'col-span-7' : 'col-span-6'} flex flex-col items-center">
+                <div class="qr-meja-body-grid grid grid-cols-12 gap-3 px-4 py-3 items-center flex-1">
+                    <div class="${isPrintMode ? 'col-span-6' : 'col-span-6'} flex flex-col items-center">
                         <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5' : 'p-2.5'} rounded-2xl shadow-md border-2 w-full flex flex-col items-center" style="border-color:${c.accent};">
                             <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded-md">
-                            <div class="qr-meja-qr-tag w-full mt-1 py-0.5 px-1.5 rounded-lg font-black text-[7.5px] text-center uppercase tracking-wider truncate"
+                            <div class="qr-meja-qr-tag w-full mt-1.5 py-1 px-1.5 rounded-lg font-black text-[7.5px] text-center uppercase tracking-wide leading-tight ${cardTextWrap}"
                                 style="background-color:${c.accent}; color:${c.onAccent};">
                                 ${branchName}
                             </div>
                         </div>
                     </div>
 
-                    <div class="${isPrintMode ? 'col-span-5' : 'col-span-6'} flex flex-col justify-center gap-1.5">
+                    <div class="${isPrintMode ? 'col-span-6' : 'col-span-6'} flex flex-col justify-center gap-2">
                         ${[
                             { num: '1', t: 'SCAN', d: 'QR Code Menu' },
                             { num: '2', t: 'BAYAR', d: 'QRIS / Kasir' },
                             { num: '3', t: step3Title, d: step3Desc }
                         ].map(st => `
-                            <div class="qr-meja-step-item py-1.5 px-2 rounded-xl shadow-xs flex items-center gap-1.5 border border-white/25"
+                            <div class="qr-meja-step-item py-2 px-2.5 rounded-xl shadow-xs flex items-center gap-2 border border-white/25"
                                 style="background-color:${c.accent}; color:${c.onAccent};">
                                 <span class="w-5 h-5 rounded-lg bg-white font-black text-[10px] flex items-center justify-center shrink-0 tabular-nums" style="color:${c.primary};">${st.num}</span>
-                                <div class="min-w-0 leading-tight">
-                                    <span class="font-black text-[9.5px] uppercase block">${st.t}</span>
-                                    <span class="text-[7px] opacity-95 block truncate">${st.d}</span>
+                                <div class="min-w-0 leading-tight flex-1">
+                                    <span class="font-black text-[9.5px] uppercase block ${cardTextWrap}">${st.t}</span>
+                                    <span class="text-[8px] opacity-95 block leading-snug ${cardTextWrap}">${st.d}</span>
                                 </div>
                             </div>
                         `).join('')}
                     </div>
                 </div>
 
-                <div class="qr-meja-card-footer px-4 py-2 border-t flex items-center justify-between gap-2.5" style="background-color:${dockBg}; border-color:${_hexAlpha(c.primary, 0.2)}; color:${dockText};">
+                <div class="qr-meja-card-footer px-4 py-2.5 border-t flex items-center justify-between gap-2.5" style="background-color:${dockBg}; border-color:${_hexAlpha(c.primary, 0.2)}; color:${dockText};">
                     <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-1.5 mb-0.5">
-                            <span class="px-1.5 py-0.5 rounded font-black text-[8px] tracking-wider" style="background-color:${c.primary}; color:${c.onPrimary};">QRIS</span>
-                            <span class="text-[8px] font-black uppercase tracking-wider truncate" style="color:${c.primary};">Pembayaran Instan</span>
+                        <div class="flex items-center gap-1.5 flex-wrap mb-0.5">
+                            <span class="px-1.5 py-0.5 rounded font-black text-[8px] tracking-wider shrink-0" style="background-color:${c.primary}; color:${c.onPrimary};">QRIS</span>
+                            <span class="text-[8px] font-black uppercase tracking-wider" style="color:${c.primary};">Pembayaran Instan</span>
                         </div>
-                        <p class="text-[7.5px] sm:text-[8px] font-extrabold leading-tight line-clamp-2 opacity-90">${noticeText}</p>
+                        <p class="text-[8.5px] font-extrabold leading-snug opacity-90 ${cardTextWrap}">${noticeText}</p>
                     </div>
                     ${!isNoTable ? `
                         <div class="qr-meja-table-badge px-3.5 py-1.5 rounded-2xl text-center shrink-0 min-w-[82px] shadow-sm tabular-nums" style="background-color:${c.primary}; color:${c.onPrimary};">
@@ -983,63 +1597,63 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
     if (template === 'waroeng_yellow') {
         const footerBg = c.isDarkBg ? _mixHex(c.bg, '#000000', 0.25) : _mixHex(c.bg, '#ffffff', 0.35);
         return `
-            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full aspect-[3/4] max-w-[330px] sm:max-w-[350px] rounded-[26px] shadow-2xl border-4 flex flex-col justify-between overflow-hidden select-none font-['Nunito',sans-serif]"
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[430px] max-w-[340px] sm:max-w-[365px] rounded-[26px] shadow-2xl border-4 flex flex-col justify-between overflow-hidden select-none font-['Nunito',sans-serif]"
                 style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink};">
                 <div class="qr-meja-card-header px-4 py-2.5 flex items-center justify-between gap-2" style="background-color:${c.primary}; color:${c.onPrimary};">
-                    <div class="flex items-center gap-2 min-w-0">
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
                         <div class="w-8 h-8 rounded-xl bg-white p-1 shrink-0 flex items-center justify-center">
                             <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
                         </div>
-                        <span class="text-[10px] font-black uppercase tracking-wider truncate">${storeTitle}</span>
+                        <span class="text-[10px] font-black uppercase tracking-wider leading-tight ${cardTextWrap}">${storeTitle}</span>
                     </div>
-                    <span class="px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider shrink-0" style="background-color:${c.accent}; color:${c.onAccent};">
+                    <span class="px-2 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider shrink-0" style="background-color:${c.accent}; color:${c.onAccent};">
                         ${subHeadline}
                     </span>
                 </div>
 
-                <div class="px-4 pt-1.5 text-center">
-                    <h3 class="qr-meja-headline font-black text-2xl leading-none uppercase tracking-tight" style="color:${c.ink};">${headline}</h3>
-                    <p class="text-[9px] font-black mt-1 uppercase tracking-wider truncate opacity-85" style="color:${c.ink};">
+                <div class="px-4 pt-2.5 text-center">
+                    <h3 class="qr-meja-headline font-black text-2xl leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.ink};">${headline}</h3>
+                    <p class="text-[9px] font-black mt-1 uppercase tracking-wider leading-snug opacity-85 ${cardTextWrap}" style="color:${c.ink};">
                         <i class="fa-solid fa-store mr-1"></i>${branchName}
                     </p>
                 </div>
 
-                <div class="px-4 py-1 flex justify-center">
-                    <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5 max-w-[230px]' : 'p-2.5 max-w-[195px]'} rounded-2xl shadow-lg border-2 w-full flex flex-col items-center" style="border-color:${c.primary};">
+                <div class="px-4 py-1.5 flex justify-center">
+                    <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5 max-w-[225px]' : 'p-2.5 max-w-[198px]'} rounded-2xl shadow-lg border-2 w-full flex flex-col items-center" style="border-color:${c.primary};">
                         <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block">
-                        <div class="qr-meja-qr-tag w-full mt-1 py-0.5 rounded-lg font-black text-[9px] text-center uppercase tracking-widest" style="background-color:${c.accent}; color:${c.onAccent};">
+                        <div class="qr-meja-qr-tag w-full mt-1.5 py-0.5 rounded-lg font-black text-[9px] text-center uppercase tracking-widest" style="background-color:${c.accent}; color:${c.onAccent};">
                             SCAN DI SINI
                         </div>
                     </div>
                 </div>
 
-                <div class="px-3.5 py-1 grid grid-cols-3 gap-1.5">
+                <div class="px-3.5 py-1.5 grid grid-cols-3 gap-1.5">
                     ${[
                         { num: '1', t: 'SCAN', d: 'Kamera HP' },
                         { num: '2', t: 'BAYAR', d: 'QRIS / Kasir' },
-                        { num: '3', t: step3Title, d: isNoTable ? 'Di Counter' : 'Ke Meja' }
+                        { num: '3', t: step3Title, d: step3Desc }
                     ].map(st => `
                         <div class="qr-meja-step-item bg-white/95 border rounded-xl p-1.5 text-center shadow-2xs" style="border-color:${_hexAlpha(c.primary, 0.25)};">
                             <span class="w-5 h-5 rounded-full font-black text-[9px] inline-flex items-center justify-center mb-0.5" style="background-color:${c.primary}; color:${c.onPrimary};">${st.num}</span>
-                            <span class="block text-[9px] font-black text-slate-900 uppercase leading-none">${st.t}</span>
-                            <span class="block text-[7px] font-bold text-slate-600 mt-0.5 truncate">${st.d}</span>
+                            <span class="block text-[9px] font-black text-slate-900 uppercase leading-tight ${cardTextWrap}">${st.t}</span>
+                            <span class="block text-[8px] font-bold text-slate-600 mt-0.5 leading-snug ${cardTextWrap}">${st.d}</span>
                         </div>
                     `).join('')}
                 </div>
 
-                <div class="qr-meja-card-footer px-4 py-2 border-t-2 border-dashed flex items-center justify-between gap-2"
+                <div class="qr-meja-card-footer px-4 py-2.5 border-t-2 border-dashed flex items-center justify-between gap-2.5"
                     style="background-color:${footerBg}; border-color:${_hexAlpha(c.primary, 0.35)}; color:${_contrastOn(footerBg)};">
                     <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-1.5 mb-0.5">
+                        <div class="flex items-center gap-1.5 flex-wrap mb-0.5">
                             <span class="px-1.5 py-0.5 rounded bg-white border font-black text-[8px] text-slate-900" style="border-color:${c.primary};">QRIS</span>
                             <span class="text-[8px] font-black uppercase">Cash &amp; Non-Tunai</span>
                         </div>
-                        <p class="text-[7.5px] font-extrabold leading-tight line-clamp-2 opacity-90">${noticeText}</p>
+                        <p class="text-[8.5px] font-extrabold leading-snug opacity-90 ${cardTextWrap}">${noticeText}</p>
                     </div>
                     ${!isNoTable ? `
-                        <div class="qr-meja-table-badge text-center shrink-0 px-3 py-1 rounded-xl border-2" style="background-color:${c.primary}; border-color:${c.accent}; color:${c.onPrimary};">
-                            <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-widest block leading-none opacity-90">NO. MEJA</span>
-                            <span class="qr-meja-table-num text-3xl font-black leading-none tracking-tighter">${displayTableNumber}</span>
+                        <div class="qr-meja-table-badge text-center shrink-0 px-3 py-1.5 rounded-xl border-2" style="background-color:${c.primary}; border-color:${c.accent}; color:${c.onPrimary};">
+                            <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-widest block leading-none opacity-90 mb-0.5">NO. MEJA</span>
+                            <span class="qr-meja-table-num text-3xl font-black leading-none tracking-tighter tabular-nums">${displayTableNumber}</span>
                         </div>
                     ` : ''}
                 </div>
@@ -1053,35 +1667,35 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
     if (template === 'magenta_white') {
         const headerCardBg = c.isDarkBg ? _mixHex(c.bg, '#ffffff', 0.08) : _mixHex(c.primary, '#ffffff', 0.92);
         return `
-            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full aspect-square max-w-[360px] sm:max-w-[390px] rounded-[28px] shadow-2xl border-2 flex overflow-hidden select-none font-['Nunito',sans-serif]"
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[370px] max-w-[380px] sm:max-w-[410px] rounded-[28px] shadow-2xl border-2 flex overflow-hidden select-none font-['Nunito',sans-serif]"
                 style="background-color:${c.bg}; border-color:${_hexAlpha(c.primary, 0.35)}; color:${c.ink};">
                 <div class="w-3 sm:w-3.5 shrink-0" style="background: linear-gradient(180deg, ${c.primary}, ${c.accent});"></div>
 
-                <div class="flex-1 p-3.5 sm:p-4 flex flex-col justify-between min-w-0">
-                    <div class="qr-meja-card-header border rounded-2xl p-2 flex items-center justify-between gap-2"
+                <div class="flex-1 p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 min-w-0">
+                    <div class="qr-meja-card-header border rounded-2xl p-2.5 flex items-start justify-between gap-2"
                         style="background-color:${headerCardBg}; border-color:${_hexAlpha(c.primary, 0.3)};">
-                        <div class="flex items-center gap-2 min-w-0">
+                        <div class="flex items-center gap-2 min-w-0 flex-1">
                             <div class="w-9 h-9 rounded-xl bg-white p-1 shadow-xs border shrink-0 flex items-center justify-center" style="border-color:${_hexAlpha(c.primary, 0.3)};">
                                 <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
                             </div>
-                            <div class="min-w-0">
-                                <h3 class="qr-meja-headline font-black text-base sm:text-lg leading-none uppercase tracking-tight truncate" style="color:${c.primary};">
+                            <div class="min-w-0 flex-1">
+                                <h3 class="qr-meja-headline font-black text-base sm:text-lg leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.primary};">
                                     ${headline}
                                 </h3>
-                                <p class="text-[8px] font-black uppercase tracking-wider truncate mt-0.5 opacity-80" style="color:${c.ink};">
+                                <p class="text-[8.5px] font-black uppercase tracking-wider mt-0.5 leading-snug opacity-80 ${cardTextWrap}" style="color:${c.ink};">
                                     ${branchName}
                                 </p>
                             </div>
                         </div>
-                        <span class="px-2 py-1 rounded-lg font-black text-[9px] uppercase tracking-wider shrink-0 shadow-xs"
+                        <span class="px-2 py-1 rounded-lg font-black text-[8.5px] uppercase tracking-wider shrink-0 shadow-xs"
                             style="background-color:${c.accent}; color:${c.onAccent};">
                             ${subHeadline}
                         </span>
                     </div>
 
-                    <div class="qr-meja-body-grid grid grid-cols-12 gap-2.5 my-1.5 items-center flex-1">
-                        <div class="col-span-5 flex flex-col justify-center gap-2 relative pl-1">
-                            <div class="absolute left-[13px] top-3 bottom-3 w-0.5" style="background-color:${_hexAlpha(c.primary, 0.3)};"></div>
+                    <div class="qr-meja-body-grid grid grid-cols-12 gap-2.5 items-center flex-1">
+                        <div class="col-span-5 flex flex-col justify-center gap-2.5 relative pl-1">
+                            <div class="absolute left-[15px] top-3 bottom-3 w-0.5" style="background-color:${_hexAlpha(c.primary, 0.3)};"></div>
                             ${[
                                 { num: '1', bg: c.primary, fg: c.onPrimary, t: 'SCAN', d: 'Kamera HP' },
                                 { num: '2', bg: c.accent, fg: c.onAccent, t: 'BAYAR', d: 'QRIS / Kasir' },
@@ -1090,9 +1704,9 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                                 <div class="qr-meja-step-item relative z-10 flex items-center gap-2">
                                     <span class="w-6 h-6 rounded-full font-black text-[10px] flex items-center justify-center shrink-0 ring-2 ring-white shadow-xs"
                                         style="background-color:${st.bg}; color:${st.fg};">${st.num}</span>
-                                    <div class="min-w-0 leading-tight">
-                                        <span class="font-black text-[9.5px] uppercase block" style="color:${c.ink};">${st.t}</span>
-                                        <span class="text-[7px] font-bold opacity-75 block truncate" style="color:${c.ink};">${st.d}</span>
+                                    <div class="min-w-0 leading-tight flex-1">
+                                        <span class="font-black text-[9.5px] uppercase block ${cardTextWrap}" style="color:${c.ink};">${st.t}</span>
+                                        <span class="text-[8px] font-bold opacity-75 block leading-snug ${cardTextWrap}" style="color:${c.ink};">${st.d}</span>
                                     </div>
                                 </div>
                             `).join('')}
@@ -1101,7 +1715,7 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                         <div class="col-span-7 flex flex-col items-center">
                             <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5' : 'p-2'} rounded-2xl shadow-lg border-2 w-full flex flex-col items-center" style="border-color:${_hexAlpha(c.primary, 0.45)};">
                                 <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded-lg">
-                                <div class="qr-meja-qr-tag w-full mt-1 py-0.5 px-1.5 rounded-md font-black text-[7.5px] text-center uppercase tracking-wider truncate"
+                                <div class="qr-meja-qr-tag w-full mt-1.5 py-0.5 px-1.5 rounded-md font-black text-[8px] text-center uppercase tracking-wide leading-tight ${cardTextWrap}"
                                     style="background: linear-gradient(90deg, ${c.primary}, ${c.accent}); color:${c.onPrimary};">
                                     ${storeTitle}
                                 </div>
@@ -1109,18 +1723,18 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                         </div>
                     </div>
 
-                    <div class="qr-meja-card-footer border-t-2 border-dotted pt-2 flex items-center justify-between gap-2" style="border-color:${_hexAlpha(c.primary, 0.35)};">
+                    <div class="qr-meja-card-footer border-t-2 border-dotted pt-2 flex items-center justify-between gap-2.5" style="border-color:${_hexAlpha(c.primary, 0.35)};">
                         <div class="flex-1 min-w-0">
-                            <div class="flex items-center gap-1.5 mb-0.5">
+                            <div class="flex items-center gap-1.5 flex-wrap mb-0.5">
                                 <span class="px-1.5 py-0.5 rounded border font-black text-[8px]" style="background-color:${headerCardBg}; border-color:${c.primary}; color:${c.primary};">QRIS</span>
-                                <span class="text-[8px] font-extrabold uppercase tracking-wider truncate opacity-75" style="color:${c.ink};">Scan &amp; Pesan</span>
+                                <span class="text-[8px] font-extrabold uppercase tracking-wider opacity-80" style="color:${c.ink};">Scan &amp; Pesan</span>
                             </div>
-                            <p class="text-[7.5px] font-bold leading-tight line-clamp-2 opacity-90" style="color:${c.ink};">${noticeText}</p>
+                            <p class="text-[8.5px] font-bold leading-snug opacity-90 ${cardTextWrap}" style="color:${c.ink};">${noticeText}</p>
                         </div>
                         ${!isNoTable ? `
-                            <div class="qr-meja-table-badge px-3 py-1 rounded-xl border-2 text-center shrink-0 min-w-[78px]" style="background-color:${headerCardBg}; border-color:${c.primary};">
-                                <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-widest block" style="color:${c.primary};">NO. MEJA</span>
-                                <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tracking-tighter" style="color:${c.ink};">${displayTableNumber}</span>
+                            <div class="qr-meja-table-badge px-3 py-1.5 rounded-xl border-2 text-center shrink-0 min-w-[78px]" style="background-color:${headerCardBg}; border-color:${c.primary};">
+                                <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-widest block mb-0.5" style="color:${c.primary};">NO. MEJA</span>
+                                <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tracking-tighter tabular-nums" style="color:${c.ink};">${displayTableNumber}</span>
                             </div>
                         ` : `
                             <div class="px-2.5 py-1.5 rounded-xl text-center shrink-0 flex items-center gap-1" style="background-color:${c.primary}; color:${c.onPrimary};">
@@ -1139,59 +1753,53 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
     // ------------------------------------------------------------------------
     if (template === 'emerald_arch') {
         return `
-            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full aspect-[3/4] max-w-[330px] sm:max-w-[350px] rounded-[32px] shadow-2xl border-4 flex flex-col justify-between overflow-hidden select-none font-['Nunito',sans-serif] p-3"
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[430px] max-w-[340px] sm:max-w-[365px] rounded-[32px] shadow-2xl border-4 flex flex-col justify-between gap-2.5 overflow-hidden select-none font-['Nunito',sans-serif] p-3"
                 style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink};">
-                <!-- Arch Header Banner -->
-                <div class="qr-meja-card-header rounded-t-[22px] rounded-b-xl p-2.5 text-center shadow-sm relative overflow-hidden" style="background-color:${c.primary}; color:${c.onPrimary};">
+                <div class="qr-meja-card-header rounded-t-[22px] rounded-b-xl p-3 text-center shadow-sm relative" style="background-color:${c.primary}; color:${c.onPrimary};">
                     <div class="flex items-center justify-center gap-2 mb-1">
                         <div class="w-7 h-7 rounded-full bg-white p-0.5 shrink-0 flex items-center justify-center shadow-xs">
                             <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain rounded-full" onerror="this.src='./logo-192.png';">
                         </div>
-                        <span class="text-[10px] font-black uppercase tracking-widest truncate">${storeTitle}</span>
+                        <span class="text-[10px] font-black uppercase tracking-widest leading-tight ${cardTextWrap}">${storeTitle}</span>
                     </div>
-                    <h3 class="qr-meja-headline font-black text-xl leading-none uppercase tracking-tight">${headline}</h3>
-                    <span class="inline-block mt-1 px-3 py-0.5 rounded-full text-[8.5px] font-black uppercase tracking-wider" style="background-color:${c.accent}; color:${c.onAccent};">
+                    <h3 class="qr-meja-headline font-black text-xl leading-[1.08] uppercase tracking-tight ${cardTextWrap}">${headline}</h3>
+                    <span class="inline-block mt-1.5 px-3 py-0.5 rounded-full text-[8.5px] font-black uppercase tracking-wider leading-snug max-w-full ${cardTextWrap}" style="background-color:${c.accent}; color:${c.onAccent};">
                         ${subHeadline} &bull; ${branchName}
                     </span>
                 </div>
 
-                <!-- Dome Arch QR Frame -->
-                <div class="flex-1 flex flex-col items-center justify-center py-1.5">
-                    <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-2 max-w-[230px]' : 'p-3 max-w-[205px]'} rounded-t-[70px] rounded-b-2xl shadow-lg border-2 w-full flex flex-col items-center" style="border-color:${c.accent};">
-                        <span class="qr-meja-qr-tag text-[8px] font-black uppercase tracking-widest mb-1" style="color:${c.primary};">MENU SELF-ORDER</span>
+                <div class="flex-1 flex flex-col items-center justify-center py-1">
+                    <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-2 max-w-[225px]' : 'p-3 max-w-[205px]'} rounded-t-[68px] rounded-b-2xl shadow-lg border-2 w-full flex flex-col items-center" style="border-color:${c.accent};">
+                        <span class="qr-meja-qr-tag text-[8px] font-black uppercase tracking-widest mb-1.5" style="color:${c.primary};">MENU SELF-ORDER</span>
                         <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded-lg">
                     </div>
                 </div>
 
-                <!-- Capsule 3 Steps -->
-                <div class="grid grid-cols-3 gap-1.5 pb-1.5">
+                <div class="grid grid-cols-3 gap-1.5">
                     ${[
                         { num: '1', t: 'SCAN' },
                         { num: '2', t: 'BAYAR' },
                         { num: '3', t: step3Title }
                     ].map(st => `
-                        <div class="qr-meja-step-item rounded-full py-1 px-2 flex items-center justify-center gap-1 shadow-2xs" style="background-color:${c.primary}; color:${c.onPrimary};">
+                        <div class="qr-meja-step-item rounded-full py-1.5 px-2 flex items-center justify-center gap-1 shadow-2xs" style="background-color:${c.primary}; color:${c.onPrimary};">
                             <span class="w-4 h-4 rounded-full text-[8px] font-black flex items-center justify-center shrink-0" style="background-color:${c.accent}; color:${c.onAccent};">${st.num}</span>
-                            <span class="text-[8.5px] font-black uppercase truncate">${st.t}</span>
+                            <span class="text-[8.5px] font-black uppercase leading-tight ${cardTextWrap}">${st.t}</span>
                         </div>
                     `).join('')}
                 </div>
 
-                <!-- Bottom Dock -->
-                <div class="qr-meja-card-footer rounded-2xl p-2 flex items-center justify-between gap-2 border" style="background-color:${c.isDarkBg ? _mixHex(c.bg, '#ffffff', 0.08) : '#ffffff'}; border-color:${_hexAlpha(c.primary, 0.25)}; color:${c.isDarkBg ? '#f8fafc' : c.ink};">
+                <div class="qr-meja-card-footer rounded-2xl p-2.5 flex items-center justify-between gap-2.5 border" style="background-color:${c.isDarkBg ? _mixHex(c.bg, '#ffffff', 0.08) : '#ffffff'}; border-color:${_hexAlpha(c.primary, 0.25)}; color:${c.isDarkBg ? '#f8fafc' : c.ink};">
                     <div class="flex-1 min-w-0">
                         <span class="inline-block px-1.5 py-0.5 rounded text-[7.5px] font-black uppercase mb-0.5" style="background-color:${c.accent}; color:${c.onAccent};">QRIS &amp; TUNAI</span>
-                        <p class="text-[7.5px] font-bold leading-tight line-clamp-2 opacity-90">${noticeText}</p>
+                        <p class="text-[8.5px] font-bold leading-snug opacity-90 ${cardTextWrap}">${noticeText}</p>
                     </div>
                     ${!isNoTable ? `
-                        <div class="qr-meja-table-badge px-3 py-1 rounded-2xl text-center shrink-0 shadow-sm min-w-[74px]" style="background-color:${c.primary}; color:${c.onPrimary};">
-                            <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-widest block opacity-90">MEJA</span>
-                            <span class="qr-meja-table-num text-2xl font-black leading-none">${displayTableNumber}</span>
+                        <div class="qr-meja-table-badge px-3 py-1.5 rounded-2xl text-center shrink-0 shadow-sm min-w-[74px]" style="background-color:${c.primary}; color:${c.onPrimary};">
+                            <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-widest block opacity-90 mb-0.5">MEJA</span>
+                            <span class="qr-meja-table-num text-2xl font-black leading-none tabular-nums">${displayTableNumber}</span>
                         </div>
                     ` : `
-                        <div class="px-2.5 py-1.5 rounded-xl text-center shrink-0 font-black text-[8px] uppercase" style="background-color:${c.primary}; color:${c.onPrimary};">
-                            COUNTER
-                        </div>
+                        <div class="px-2.5 py-1.5 rounded-xl text-center shrink-0 font-black text-[8px] uppercase" style="background-color:${c.primary}; color:${c.onPrimary};">COUNTER</div>
                     `}
                 </div>
             </div>
@@ -1204,62 +1812,62 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
     if (template === 'neon_dark') {
         const panelBg = _mixHex(c.bg, '#ffffff', c.isDarkBg ? 0.08 : 0.06);
         return `
-            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full aspect-square max-w-[360px] sm:max-w-[390px] rounded-[28px] p-4 shadow-2xl border-4 flex flex-col justify-between overflow-hidden select-none font-['Nunito',sans-serif]"
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[370px] max-w-[380px] sm:max-w-[410px] rounded-[28px] p-4 shadow-2xl border-4 flex flex-col justify-between gap-2.5 overflow-hidden select-none font-['Nunito',sans-serif]"
                 style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink}; box-shadow: 0 0 28px ${_hexAlpha(c.primary, 0.35)};">
-                <div class="qr-meja-card-header flex items-center justify-between gap-2 pb-2 border-b" style="border-color:${_hexAlpha(c.primary, 0.35)};">
-                    <div class="flex items-center gap-2 min-w-0">
+                <div class="qr-meja-card-header flex items-start justify-between gap-2 pb-2.5 border-b" style="border-color:${_hexAlpha(c.primary, 0.35)};">
+                    <div class="flex items-center gap-2.5 min-w-0 flex-1">
                         <div class="w-9 h-9 rounded-xl bg-white p-1 shrink-0 shadow-md flex items-center justify-center border-2" style="border-color:${c.primary};">
                             <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
                         </div>
-                        <div class="min-w-0">
-                            <h3 class="qr-meja-headline font-black text-base sm:text-lg leading-none uppercase tracking-tight truncate" style="color:${c.primary};">${headline}</h3>
-                            <p class="text-[8px] font-bold uppercase tracking-wider truncate mt-0.5 opacity-85" style="color:${c.ink};">${branchName}</p>
+                        <div class="min-w-0 flex-1">
+                            <h3 class="qr-meja-headline font-black text-base sm:text-lg leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.primary};">${headline}</h3>
+                            <p class="text-[8.5px] font-bold uppercase tracking-wider mt-0.5 leading-snug opacity-85 ${cardTextWrap}" style="color:${c.ink};">${branchName}</p>
                         </div>
                     </div>
-                    <span class="px-2.5 py-1 rounded-lg font-black text-[9px] uppercase tracking-wider shrink-0 shadow-md" style="background-color:${c.accent}; color:${c.onAccent};">
+                    <span class="px-2.5 py-1 rounded-lg font-black text-[8.5px] uppercase tracking-wider shrink-0 shadow-md" style="background-color:${c.accent}; color:${c.onAccent};">
                         ${subHeadline}
                     </span>
                 </div>
 
-                <div class="qr-meja-body-grid grid grid-cols-12 gap-3 my-1.5 items-center flex-1">
-                    <div class="${isPrintMode ? 'col-span-7' : 'col-span-6'} flex flex-col items-center">
+                <div class="qr-meja-body-grid grid grid-cols-12 gap-3 items-center flex-1">
+                    <div class="${isPrintMode ? 'col-span-6' : 'col-span-6'} flex flex-col items-center">
                         <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5' : 'p-2'} rounded-2xl w-full flex flex-col items-center border-2 shadow-lg" style="border-color:${c.primary}; box-shadow: 0 0 18px ${_hexAlpha(c.primary, 0.35)};">
                             <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded-md">
-                            <span class="qr-meja-qr-tag mt-1 px-2 py-0.5 rounded-full text-[7px] font-black uppercase tracking-wider w-full text-center truncate" style="background-color:${c.primary}; color:${c.onPrimary};">
+                            <span class="qr-meja-qr-tag mt-1.5 px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wide w-full text-center leading-tight ${cardTextWrap}" style="background-color:${c.primary}; color:${c.onPrimary};">
                                 ${storeTitle}
                             </span>
                         </div>
                     </div>
 
-                    <div class="${isPrintMode ? 'col-span-5' : 'col-span-6'} flex flex-col justify-center gap-1.5">
+                    <div class="${isPrintMode ? 'col-span-6' : 'col-span-6'} flex flex-col justify-center gap-2">
                         ${[
                             { num: '01', t: 'SCAN QR', d: 'Buka Kamera HP' },
                             { num: '02', t: 'PILIH & BAYAR', d: 'QRIS / Tunai' },
                             { num: '03', t: step3Title, d: step3Desc }
                         ].map(st => `
-                            <div class="qr-meja-step-item p-1.5 rounded-xl border flex items-center gap-1.5" style="background-color:${panelBg}; border-color:${_hexAlpha(c.primary, 0.4)};">
+                            <div class="qr-meja-step-item p-2 rounded-xl border flex items-center gap-2" style="background-color:${panelBg}; border-color:${_hexAlpha(c.primary, 0.4)};">
                                 <span class="w-5 h-5 rounded-lg font-black text-[9px] flex items-center justify-center shrink-0" style="background-color:${c.accent}; color:${c.onAccent};">${st.num}</span>
-                                <div class="min-w-0 leading-tight">
-                                    <span class="font-black text-[9px] uppercase block" style="color:${c.ink};">${st.t}</span>
-                                    <span class="text-[7px] opacity-80 block truncate" style="color:${c.ink};">${st.d}</span>
+                                <div class="min-w-0 leading-tight flex-1">
+                                    <span class="font-black text-[9px] uppercase block ${cardTextWrap}" style="color:${c.ink};">${st.t}</span>
+                                    <span class="text-[8px] opacity-85 block leading-snug ${cardTextWrap}" style="color:${c.ink};">${st.d}</span>
                                 </div>
                             </div>
                         `).join('')}
                     </div>
                 </div>
 
-                <div class="qr-meja-card-footer pt-2 border-t flex items-center justify-between gap-2" style="border-color:${_hexAlpha(c.primary, 0.35)};">
+                <div class="qr-meja-card-footer pt-2.5 border-t flex items-center justify-between gap-2.5" style="border-color:${_hexAlpha(c.primary, 0.35)};">
                     <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-1.5 mb-0.5">
+                        <div class="flex items-center gap-1.5 flex-wrap mb-0.5">
                             <span class="px-1.5 py-0.5 rounded text-[8px] font-black" style="background-color:${c.primary}; color:${c.onPrimary};">QRIS</span>
-                            <span class="text-[8px] font-black uppercase tracking-wider opacity-85 truncate" style="color:${c.ink};">INSTANT ORDER</span>
+                            <span class="text-[8px] font-black uppercase tracking-wider opacity-85" style="color:${c.ink};">INSTANT ORDER</span>
                         </div>
-                        <p class="text-[7.5px] font-bold leading-tight line-clamp-2 opacity-85" style="color:${c.ink};">${noticeText}</p>
+                        <p class="text-[8.5px] font-bold leading-snug opacity-90 ${cardTextWrap}" style="color:${c.ink};">${noticeText}</p>
                     </div>
                     ${!isNoTable ? `
-                        <div class="qr-meja-table-badge px-3 py-1 rounded-xl border-2 text-center shrink-0 min-w-[78px]" style="border-color:${c.accent}; background-color:${panelBg};">
-                            <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-widest block" style="color:${c.accent};">MEJA</span>
-                            <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none" style="color:${c.ink};">${displayTableNumber}</span>
+                        <div class="qr-meja-table-badge px-3 py-1.5 rounded-xl border-2 text-center shrink-0 min-w-[78px]" style="border-color:${c.accent}; background-color:${panelBg};">
+                            <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-widest block mb-0.5" style="color:${c.accent};">MEJA</span>
+                            <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tabular-nums" style="color:${c.ink};">${displayTableNumber}</span>
                         </div>
                     ` : `
                         <div class="px-2.5 py-1.5 rounded-xl font-black text-[8px] uppercase shrink-0" style="background-color:${c.accent}; color:${c.onAccent};">EXPRESS</div>
@@ -1274,50 +1882,50 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
     // ------------------------------------------------------------------------
     if (template === 'retro_badge') {
         return `
-            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full aspect-[3/4] max-w-[330px] sm:max-w-[350px] rounded-[24px] p-2.5 shadow-2xl border-4 flex flex-col justify-between overflow-hidden select-none font-['Nunito',sans-serif]"
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[430px] max-w-[340px] sm:max-w-[365px] rounded-[24px] p-2.5 shadow-2xl border-4 flex flex-col justify-between overflow-hidden select-none font-['Nunito',sans-serif]"
                 style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink};">
-                <div class="w-full h-full border-2 border-dashed rounded-[18px] p-2.5 flex flex-col justify-between" style="border-color:${c.primary};">
-                    <div class="qr-meja-card-header text-center border-b-2 pb-1.5" style="border-color:${_hexAlpha(c.primary, 0.35)};">
-                        <div class="flex items-center justify-center gap-1.5 mb-0.5">
-                            <img src="${storeLogo}" alt="Logo" class="w-6 h-6 rounded-md bg-white p-0.5 object-contain border" style="border-color:${c.primary};" onerror="this.src='./logo-192.png';">
-                            <span class="text-[9px] font-black uppercase tracking-widest" style="color:${c.primary};">${storeTitle}</span>
+                <div class="w-full h-full border-2 border-dashed rounded-[18px] p-3 flex flex-col justify-between gap-2" style="border-color:${c.primary};">
+                    <div class="qr-meja-card-header text-center border-b-2 pb-2" style="border-color:${_hexAlpha(c.primary, 0.35)};">
+                        <div class="flex items-center justify-center gap-1.5 mb-1">
+                            <img src="${storeLogo}" alt="Logo" class="w-6 h-6 rounded-md bg-white p-0.5 object-contain border shrink-0" style="border-color:${c.primary};" onerror="this.src='./logo-192.png';">
+                            <span class="text-[9.5px] font-black uppercase tracking-widest leading-tight ${cardTextWrap}" style="color:${c.primary};">${storeTitle}</span>
                         </div>
-                        <h3 class="qr-meja-headline font-black text-xl leading-none uppercase tracking-tight" style="color:${c.ink};">${headline}</h3>
-                        <div class="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[8px] font-black uppercase" style="background-color:${c.accent}; color:${c.onAccent};">
-                            <span>${subHeadline}</span> &bull; <span class="truncate max-w-[140px]">${branchName}</span>
+                        <h3 class="qr-meja-headline font-black text-xl leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.ink};">${headline}</h3>
+                        <div class="mt-1.5 inline-block px-2.5 py-0.5 rounded-md text-[8px] font-black uppercase leading-snug max-w-full ${cardTextWrap}" style="background-color:${c.accent}; color:${c.onAccent};">
+                            ${subHeadline} &bull; ${branchName}
                         </div>
                     </div>
 
                     <div class="py-1 flex justify-center">
-                        <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5 max-w-[225px]' : 'p-2 max-w-[185px]'} rounded-2xl shadow-md border-2 w-full flex flex-col items-center" style="border-color:${c.primary};">
+                        <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5 max-w-[225px]' : 'p-2 max-w-[192px]'} rounded-2xl shadow-md border-2 w-full flex flex-col items-center" style="border-color:${c.primary};">
                             <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block">
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-3 gap-1 text-center py-1 px-2 rounded-xl" style="background-color:${c.primary}; color:${c.onPrimary};">
+                    <div class="grid grid-cols-3 gap-1 text-center py-1.5 px-2 rounded-xl" style="background-color:${c.primary}; color:${c.onPrimary};">
                         <div>
-                            <span class="block text-[9px] font-black">1. SCAN</span>
-                            <span class="block text-[7px] opacity-85">Kamera HP</span>
+                            <span class="block text-[9px] font-black leading-tight">1. SCAN</span>
+                            <span class="block text-[7.5px] opacity-90">Kamera HP</span>
                         </div>
-                        <div class="border-x border-white/25">
-                            <span class="block text-[9px] font-black">2. BAYAR</span>
-                            <span class="block text-[7px] opacity-85">QRIS / Kasir</span>
+                        <div class="border-x border-white/25 px-1">
+                            <span class="block text-[9px] font-black leading-tight">2. BAYAR</span>
+                            <span class="block text-[7.5px] opacity-90">QRIS / Kasir</span>
                         </div>
                         <div>
-                            <span class="block text-[9px] font-black">3. ${step3Title}</span>
-                            <span class="block text-[7px] opacity-85">${isNoTable ? 'Counter' : 'Ke Meja'}</span>
+                            <span class="block text-[9px] font-black leading-tight">3. ${step3Title}</span>
+                            <span class="block text-[7.5px] opacity-90">${step3Desc}</span>
                         </div>
                     </div>
 
-                    <div class="qr-meja-card-footer pt-1.5 border-t-2 border-dashed flex items-center justify-between gap-2" style="border-color:${_hexAlpha(c.primary, 0.4)};">
-                        <p class="text-[7.5px] font-extrabold leading-tight line-clamp-2 flex-1" style="color:${c.ink};">${noticeText}</p>
+                    <div class="qr-meja-card-footer pt-2 border-t-2 border-dashed flex items-center justify-between gap-2.5" style="border-color:${_hexAlpha(c.primary, 0.4)};">
+                        <p class="text-[8.5px] font-extrabold leading-snug flex-1 ${cardTextWrap}" style="color:${c.ink};">${noticeText}</p>
                         ${!isNoTable ? `
-                            <div class="qr-meja-table-badge px-3 py-1 rounded-xl border-2 text-center shrink-0 min-w-[72px]" style="background-color:${c.accent}; border-color:${c.ink}; color:${c.onAccent};">
-                                <span class="qr-meja-table-label text-[7.5px] font-black uppercase block leading-none">MEJA</span>
-                                <span class="qr-meja-table-num text-2xl font-black leading-none">${displayTableNumber}</span>
+                            <div class="qr-meja-table-badge px-3 py-1.5 rounded-xl border-2 text-center shrink-0 min-w-[74px]" style="background-color:${c.accent}; border-color:${c.ink}; color:${c.onAccent};">
+                                <span class="qr-meja-table-label text-[7.5px] font-black uppercase block leading-none mb-0.5">MEJA</span>
+                                <span class="qr-meja-table-num text-2xl font-black leading-none tabular-nums">${displayTableNumber}</span>
                             </div>
                         ` : `
-                            <div class="px-2.5 py-1 rounded-xl text-[8px] font-black uppercase shrink-0" style="background-color:${c.accent}; color:${c.onAccent};">KASIR</div>
+                            <div class="px-2.5 py-1.5 rounded-xl text-[8px] font-black uppercase shrink-0" style="background-color:${c.accent}; color:${c.onAccent};">KASIR</div>
                         `}
                     </div>
                 </div>
@@ -1330,28 +1938,27 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
     // ------------------------------------------------------------------------
     if (template === 'split_dual') {
         return `
-            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full aspect-[4/3] max-w-[400px] sm:max-w-[440px] rounded-[26px] shadow-2xl border-2 flex overflow-hidden select-none font-['Nunito',sans-serif]"
+            <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[290px] max-w-[420px] sm:max-w-[450px] rounded-[26px] shadow-2xl border-2 flex overflow-hidden select-none font-['Nunito',sans-serif]"
                 style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink};">
-                <!-- Left Colored Info Panel -->
-                <div class="${isPrintMode ? 'w-[42%] p-3' : 'w-[46%] p-3.5 sm:p-4'} flex flex-col justify-between shrink-0" style="background-color:${c.primary}; color:${c.onPrimary};">
+                <div class="${isPrintMode ? 'w-[44%] p-3' : 'w-[46%] p-4'} flex flex-col justify-between gap-3 shrink-0" style="background-color:${c.primary}; color:${c.onPrimary};">
                     <div>
-                        <div class="flex items-center gap-2 mb-1.5">
+                        <div class="flex items-center gap-2 mb-2">
                             <div class="w-8 h-8 rounded-xl bg-white p-1 shrink-0 shadow-sm flex items-center justify-center">
                                 <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
                             </div>
-                            <span class="text-[9px] font-black uppercase tracking-wider leading-tight truncate">${storeTitle}</span>
+                            <span class="text-[9.5px] font-black uppercase tracking-wider leading-tight ${cardTextWrap}">${storeTitle}</span>
                         </div>
-                        <span class="inline-block px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-wider mb-1" style="background-color:${c.accent}; color:${c.onAccent};">
+                        <span class="inline-block px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-wider mb-1.5" style="background-color:${c.accent}; color:${c.onAccent};">
                             ${subHeadline}
                         </span>
-                        <h3 class="qr-meja-headline font-black text-lg sm:text-xl leading-none uppercase tracking-tight">${headline}</h3>
-                        <p class="text-[7.5px] font-bold opacity-85 mt-1 leading-tight line-clamp-2"><i class="fa-solid fa-location-dot mr-1"></i>${branchName}</p>
+                        <h3 class="qr-meja-headline font-black text-lg sm:text-xl leading-[1.08] uppercase tracking-tight ${cardTextWrap}">${headline}</h3>
+                        <p class="text-[8.5px] font-bold opacity-90 mt-1.5 leading-snug ${cardTextWrap}"><i class="fa-solid fa-location-dot mr-1"></i>${branchName}</p>
                     </div>
 
                     ${!isNoTable ? `
-                        <div class="qr-meja-table-badge rounded-2xl p-2 text-center border-2 border-white/40" style="background-color:${c.accent}; color:${c.onAccent};">
-                            <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-widest block opacity-95">NOMOR MEJA</span>
-                            <span class="qr-meja-table-num text-3xl sm:text-4xl font-black leading-none tracking-tighter">${displayTableNumber}</span>
+                        <div class="qr-meja-table-badge rounded-2xl p-2.5 text-center border-2 border-white/40" style="background-color:${c.accent}; color:${c.onAccent};">
+                            <span class="qr-meja-table-label text-[7.5px] font-black uppercase tracking-widest block opacity-95 mb-0.5">NOMOR MEJA</span>
+                            <span class="qr-meja-table-num text-3xl sm:text-4xl font-black leading-none tracking-tighter tabular-nums">${displayTableNumber}</span>
                         </div>
                     ` : `
                         <div class="rounded-xl p-2 text-center font-black text-[9px] uppercase tracking-wider" style="background-color:${c.accent}; color:${c.onAccent};">
@@ -1360,21 +1967,20 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                     `}
                 </div>
 
-                <!-- Right QR & Steps Panel -->
-                <div class="flex-1 p-3 flex flex-col justify-between items-center min-w-0">
-                    <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5 max-w-full' : 'p-2 max-w-[165px]'} rounded-2xl shadow-md border-2 w-full flex flex-col items-center" style="border-color:${_hexAlpha(c.primary, 0.35)};">
+                <div class="flex-1 p-3.5 flex flex-col justify-between items-center gap-2 min-w-0">
+                    <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5 max-w-full' : 'p-2 max-w-[172px]'} rounded-2xl shadow-md border-2 w-full flex flex-col items-center" style="border-color:${_hexAlpha(c.primary, 0.35)};">
                         <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block">
                     </div>
 
-                    <div class="w-full space-y-1 my-1">
-                        <div class="flex items-center justify-between gap-1 text-[8px] font-black uppercase px-2 py-1 rounded-lg" style="background-color:${_hexAlpha(c.primary, 0.08)}; color:${c.ink};">
+                    <div class="w-full">
+                        <div class="flex items-center justify-center flex-wrap gap-x-1.5 gap-y-0.5 text-[8px] font-black uppercase px-2 py-1.5 rounded-lg text-center" style="background-color:${_hexAlpha(c.primary, 0.08)}; color:${c.ink};">
                             <span>1. Scan</span><span>&bull;</span><span>2. Bayar</span><span>&bull;</span><span>3. ${step3Title}</span>
                         </div>
                     </div>
 
-                    <div class="w-full flex items-center gap-1.5 border-t pt-1.5" style="border-color:${_hexAlpha(c.primary, 0.2)};">
-                        <span class="px-1.5 py-0.5 rounded font-black text-[7.5px] shrink-0" style="background-color:${c.primary}; color:${c.onPrimary};">QRIS</span>
-                        <p class="text-[7px] font-bold leading-tight line-clamp-2" style="color:${c.ink};">${noticeText}</p>
+                    <div class="w-full flex items-start gap-1.5 border-t pt-2" style="border-color:${_hexAlpha(c.primary, 0.2)};">
+                        <span class="px-1.5 py-0.5 rounded font-black text-[7.5px] shrink-0 mt-0.5" style="background-color:${c.primary}; color:${c.onPrimary};">QRIS</span>
+                        <p class="text-[8px] font-bold leading-snug ${cardTextWrap}" style="color:${c.ink};">${noticeText}</p>
                     </div>
                 </div>
             </div>
@@ -1385,24 +1991,24 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
     // TEMA 1 (DEFAULT): CLASSIC ACRYLIC (MODERN ARCHITECTURAL STAND)
     // ------------------------------------------------------------------------
     return `
-        <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full aspect-square max-w-[360px] sm:max-w-[390px] rounded-[28px] p-4 sm:p-5 shadow-2xl border-[3px] flex flex-col justify-between overflow-hidden select-none font-['Nunito',sans-serif]"
+        <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[370px] max-w-[380px] sm:max-w-[410px] rounded-[28px] p-4 sm:p-5 shadow-2xl border-[3px] flex flex-col justify-between gap-2.5 overflow-hidden select-none font-['Nunito',sans-serif]"
             style="background: linear-gradient(145deg, ${c.bgLight}, ${c.bg}, ${c.bgDark}); border-color:${c.accent}; color:${c.ink};">
             <div class="absolute -top-10 -right-10 w-32 h-32 bg-white/15 rounded-full blur-2xl pointer-events-none"></div>
 
-            <div class="qr-meja-card-header relative z-10 flex items-center justify-between gap-2 border-b pb-2" style="border-color:${_hexAlpha(c.ink, 0.14)};">
-                <div class="flex-1 min-w-0 overflow-hidden">
+            <div class="qr-meja-card-header relative z-10 flex items-start justify-between gap-2.5 border-b pb-2.5" style="border-color:${_hexAlpha(c.ink, 0.14)};">
+                <div class="flex-1 min-w-0">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                        <h3 class="qr-meja-headline font-black text-lg sm:text-xl leading-none uppercase tracking-tight" style="color:${c.onBg};">
+                        <h3 class="qr-meja-headline font-black text-lg sm:text-xl leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.onBg};">
                             ${headline}
                         </h3>
-                        <span class="px-2 py-0.5 rounded-md font-black text-[9.5px] sm:text-[10px] tracking-wider uppercase shadow-2xs shrink-0"
+                        <span class="px-2 py-0.5 rounded-md font-black text-[9px] sm:text-[9.5px] tracking-wider uppercase shadow-2xs shrink-0"
                             style="background-color:${c.primary}; color:${c.accent};">
                             ${subHeadline}
                         </span>
                     </div>
-                    <div class="flex items-center gap-1 mt-1 text-[8.5px] font-black uppercase tracking-wider truncate opacity-85" style="color:${c.ink};">
-                        <i class="fa-solid fa-location-dot" style="color:${c.primary};"></i>
-                        <span class="truncate">${branchName}</span>
+                    <div class="flex items-start gap-1 mt-1 text-[8.5px] font-black uppercase tracking-wider leading-snug opacity-85" style="color:${c.ink};">
+                        <i class="fa-solid fa-location-dot mt-0.5 shrink-0" style="color:${c.primary};"></i>
+                        <span class="${cardTextWrap}">${branchName}</span>
                     </div>
                 </div>
 
@@ -1411,41 +2017,41 @@ window.buildQrMejaCardHtml = (template, tableNo, qrDataUrl, isPrintMode = false)
                 </div>
             </div>
 
-            <div class="qr-meja-body-grid relative z-10 grid grid-cols-12 gap-3 my-1.5 items-center flex-1 min-h-0">
-                <div class="${isPrintMode ? 'col-span-7' : 'col-span-6'} flex flex-col items-center min-w-0">
-                    <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5' : 'p-2.5'} rounded-2xl shadow-md border w-full flex flex-col items-center overflow-hidden" style="border-color:${_hexAlpha(c.primary, 0.2)};">
+            <div class="qr-meja-body-grid relative z-10 grid grid-cols-12 gap-3 items-center flex-1 min-h-0">
+                <div class="col-span-6 flex flex-col items-center min-w-0">
+                    <div class="qr-meja-qr-box bg-white ${isPrintMode ? 'p-1.5' : 'p-2.5'} rounded-2xl shadow-md border w-full flex flex-col items-center" style="border-color:${_hexAlpha(c.primary, 0.2)};">
                         <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded-md">
-                        <div class="qr-meja-qr-tag w-full mt-1 py-0.5 px-1.5 rounded-md font-black text-[7.5px] text-center uppercase tracking-wider truncate"
+                        <div class="qr-meja-qr-tag w-full mt-1.5 py-0.5 px-1.5 rounded-md font-black text-[7.5px] text-center uppercase tracking-wide leading-tight ${cardTextWrap}"
                             style="background-color:${c.primary}; color:${c.accent};">
                             ${branchName}
                         </div>
                     </div>
                 </div>
 
-                <div class="${isPrintMode ? 'col-span-5' : 'col-span-6'} flex flex-col justify-center gap-1.5 min-w-0">
+                <div class="col-span-6 flex flex-col justify-center gap-2 min-w-0">
                     ${[
                         { num: '1', t: 'SCAN', d: 'Kamera HP / QR' },
                         { num: '2', t: 'BAYAR', d: 'QRIS / Kasir' },
                         { num: '3', t: step3Title, d: step3Desc }
                     ].map(st => `
-                        <div class="qr-meja-step-item p-1.5 rounded-xl flex items-center gap-1.5 shadow-2xs border min-w-0" style="background-color:${c.primary}; color:${c.onPrimary}; border-color:${_hexAlpha('#ffffff', 0.14)};">
+                        <div class="qr-meja-step-item p-2 rounded-xl flex items-center gap-2 shadow-2xs border min-w-0" style="background-color:${c.primary}; color:${c.onPrimary}; border-color:${_hexAlpha('#ffffff', 0.14)};">
                             <span class="w-5 h-5 rounded-lg font-black text-[9.5px] flex items-center justify-center shrink-0 tabular-nums" style="background-color:${c.accent}; color:${c.onAccent};">${st.num}</span>
                             <div class="min-w-0 leading-tight flex-1">
-                                <span class="font-black text-[9px] uppercase tracking-wider block truncate">${st.t}</span>
-                                <span class="text-[7px] opacity-90 block truncate">${st.d}</span>
+                                <span class="font-black text-[9px] uppercase tracking-wider block ${cardTextWrap}">${st.t}</span>
+                                <span class="text-[8px] opacity-90 block leading-snug ${cardTextWrap}">${st.d}</span>
                             </div>
                         </div>
                     `).join('')}
                 </div>
             </div>
 
-            <div class="qr-meja-card-footer relative z-10 flex items-center justify-between gap-2 pt-2 border-t" style="border-color:${_hexAlpha(c.ink, 0.14)};">
-                <div class="flex-1 min-w-0 overflow-hidden pr-1">
-                    <div class="flex items-center gap-1 mb-0.5 min-w-0">
+            <div class="qr-meja-card-footer relative z-10 flex items-center justify-between gap-2.5 pt-2.5 border-t" style="border-color:${_hexAlpha(c.ink, 0.14)};">
+                <div class="flex-1 min-w-0 pr-1">
+                    <div class="flex items-center gap-1.5 flex-wrap mb-0.5">
                         <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white text-slate-900 border border-slate-300 font-black text-[8px] shadow-2xs shrink-0">QRIS</span>
-                        <span class="text-[8px] font-black uppercase tracking-wider truncate" style="color:${c.ink};">Pembayaran</span>
+                        <span class="text-[8px] font-black uppercase tracking-wider" style="color:${c.ink};">Pembayaran</span>
                     </div>
-                    <p class="text-[7.5px] sm:text-[8px] font-extrabold leading-tight line-clamp-2 opacity-90" style="color:${c.ink};">${noticeText}</p>
+                    <p class="text-[8.5px] font-extrabold leading-snug opacity-90 ${cardTextWrap}" style="color:${c.ink};">${noticeText}</p>
                 </div>
 
                 ${!isNoTable ? `
@@ -1667,14 +2273,14 @@ window.cetakBatchQrMeja = (fromNum, toNum, options = {}) => {
     const bodyGap = cols === 4 ? '4px' : (cols === 3 ? '6px' : '9px');
     const bodyPad = cols === 4 ? '2px 2px' : (cols === 3 ? '3px 3px' : '5px 7px');
     const qrBoxPad = cols === 4 ? '2px' : (cols === 3 ? '3px' : '4px');
-    const qrTagPt = cols === 4 ? '4.8pt' : (cols === 3 ? '5.5pt' : '6.5pt');
-    const stepPad = cols === 4 ? '2px 3.5px' : (cols === 3 ? '2.5px 4.5px' : '4px 6px');
+    const qrTagPt = cols === 4 ? '5.6pt' : (cols === 3 ? '6.4pt' : '7.5pt');
+    const stepPad = cols === 4 ? '2.5px 4px' : (cols === 3 ? '3px 5px' : '4.5px 7px');
     const stepGap = cols === 4 ? '3px' : (cols === 3 ? '4px' : '6px');
-    const stepIconSz = cols === 4 ? '11px' : (cols === 3 ? '14px' : '17px');
-    const stepIconPt = cols === 4 ? '5.5pt' : (cols === 3 ? '7pt' : '8pt');
+    const stepIconSz = cols === 4 ? '12px' : (cols === 3 ? '14px' : '17px');
+    const stepIconPt = cols === 4 ? '6pt' : (cols === 3 ? '7pt' : '8pt');
     const badgePad = cols === 4 ? '3px 6px' : (cols === 3 ? '4px 8px' : '5px 12px');
     const badgeMinW = cols === 4 ? '44px' : (cols === 3 ? '56px' : '76px');
-    const badgeLabelPt = cols === 4 ? '5.5pt' : (cols === 3 ? '6.5pt' : '7.5pt');
+    const badgeLabelPt = cols === 4 ? '5.8pt' : (cols === 3 ? '6.5pt' : '7.5pt');
 
     const cells = [];
     if (isNoTableBatch) {
@@ -1774,22 +2380,28 @@ window.cetakBatchQrMeja = (fromNum, toNum, options = {}) => {
                 border-width: ${cols === 4 ? '1.5px' : '2px'} !important;
                 box-shadow: none !important;
                 box-sizing: border-box !important;
-                overflow: hidden !important;
+                overflow: visible !important;
                 justify-content: space-between !important;
+            }
+            .qr-batch-a4-sheet .qr-standee-acrylic-card * {
+                text-overflow: clip !important;
+                -webkit-line-clamp: unset !important;
+                overflow-wrap: anywhere !important;
             }
             .qr-batch-a4-sheet .qr-meja-card-header { padding: ${headerPad} !important; gap: ${cols === 4 ? '4px' : '6px'} !important; }
             .qr-batch-a4-sheet .qr-meja-logo-box { width: ${logoBoxSz} !important; height: ${logoBoxSz} !important; padding: ${cols === 4 ? '2px' : '4px'} !important; border-radius: ${cols === 4 ? '8px' : '10px'} !important; flex-shrink: 0 !important; }
             .qr-batch-a4-sheet .qr-meja-card-header > div:last-child img { max-width: 100% !important; max-height: 100% !important; object-fit: contain !important; }
-            .qr-batch-a4-sheet .qr-meja-headline { font-size: ${headlinePt} !important; line-height: 1.05 !important; }
+            .qr-batch-a4-sheet .qr-meja-headline { font-size: ${headlinePt} !important; line-height: 1.12 !important; white-space: normal !important; }
             .qr-batch-a4-sheet .qr-meja-body-grid { gap: ${bodyGap} !important; padding: ${bodyPad} !important; margin: 2px 0 !important; }
             .qr-batch-a4-sheet .qr-meja-qr-box { padding: ${qrBoxPad} !important; border-radius: ${cols === 4 ? '8px' : '10px'} !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; }
             .qr-batch-a4-sheet .qr-meja-qr-img { width: 100% !important; height: auto !important; aspect-ratio: 1 / 1 !important; object-fit: contain !important; image-rendering: pixelated; image-rendering: crisp-edges; }
-            .qr-batch-a4-sheet .qr-meja-qr-tag { font-size: ${qrTagPt} !important; margin-top: 2px !important; padding: 1.5px 4px !important; }
+            .qr-batch-a4-sheet .qr-meja-qr-tag { font-size: ${qrTagPt} !important; margin-top: 2px !important; padding: 1.5px 4px !important; white-space: normal !important; line-height: 1.15 !important; }
             .qr-batch-a4-sheet .qr-meja-step-item { padding: ${stepPad} !important; border-radius: ${cols === 4 ? '6px' : '8px'} !important; gap: ${stepGap} !important; min-width: 0 !important; }
             .qr-batch-a4-sheet .qr-meja-step-item > span:first-child { width: ${stepIconSz} !important; height: ${stepIconSz} !important; font-size: ${stepIconPt} !important; }
-            .qr-batch-a4-sheet .qr-meja-step-item span { line-height: 1.1 !important; ${cols === 4 ? 'font-size: 6.5pt !important;' : ''} }
+            .qr-batch-a4-sheet .qr-meja-step-item span { line-height: 1.18 !important; white-space: normal !important; ${cols === 4 ? 'font-size: 6.2pt !important;' : ''} }
             .qr-batch-a4-sheet .qr-meja-card-footer { padding: ${headerPad} !important; gap: ${cols === 4 ? '4px' : '6px'} !important; align-items: center !important; }
-            .qr-batch-a4-sheet .qr-meja-card-footer > div:first-child { overflow: hidden !important; min-width: 0 !important; }
+            .qr-batch-a4-sheet .qr-meja-card-footer > div:first-child { overflow: visible !important; min-width: 0 !important; }
+            .qr-batch-a4-sheet .qr-meja-card-footer p { white-space: normal !important; overflow: visible !important; line-height: 1.2 !important; ${cols === 4 ? 'font-size: 6pt !important;' : (cols === 3 ? 'font-size: 6.6pt !important;' : '')} }
             .qr-batch-a4-sheet .qr-meja-card-footer > div:last-child { max-width: 48% !important; flex-shrink: 0 !important; }
             .qr-batch-a4-sheet .qr-meja-table-badge {
                 padding: ${badgePad} !important;
@@ -1831,37 +2443,68 @@ const _loadCanvasImg = (src) => new Promise((resolve) => {
     img.src = src;
 });
 
-const _drawWrappedText = (ctx, text, x, y, maxWidth, lineHeight, maxLines = 3) => {
-    const words = String(text || '').split(/\s+/);
-    let line = '';
+const _fitCanvasText = (ctx, text, x, y, maxWidth, startSize, minSize = 14, weight = '900', family = 'Nunito, sans-serif') => {
+    const d = window.qrMejaState?.textDesign || DEFAULT_QR_TEXT_DESIGN;
+    const fontMeta = _getQrFontMeta(d.fontId);
+    const effectiveFamily = fontMeta ? fontMeta.canvas : family;
+    const isHeadlineSize = startSize >= 42;
+    const scaleMul = isHeadlineSize ? Math.max(0.8, Math.min(1.25, Number(d.headlineScale || 1))) : 1;
+    const rawStr = String(text || '');
+    const str = isHeadlineSize && d.headlineCase === 'none' ? rawStr : rawStr;
+    let size = Math.round(startSize * scaleMul);
+    ctx.font = `${weight} ${size}px ${effectiveFamily}`;
+    while (size > minSize && ctx.measureText(str).width > maxWidth) {
+        size -= 1;
+        ctx.font = `${weight} ${size}px ${effectiveFamily}`;
+    }
+    ctx.fillText(str, x, y);
+    return size;
+};
+
+const _wrapLines = (ctx, text, maxWidth) => {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
     const lines = [];
-    for (let n = 0; n < words.length; n++) {
-        const testLine = line ? (line + ' ' + words[n]) : words[n];
-        if (ctx.measureText(testLine).width > maxWidth && line) {
+    let line = '';
+    for (const w of words) {
+        const test = line ? `${line} ${w}` : w;
+        if (ctx.measureText(test).width > maxWidth && line) {
             lines.push(line);
-            line = words[n];
-            if (lines.length >= maxLines - 1) {
-                const remaining = [line, ...words.slice(n + 1)].join(' ');
-                let trimmed = remaining;
-                while (ctx.measureText(trimmed + '..').width > maxWidth && trimmed.length > 4) {
-                    trimmed = trimmed.slice(0, -1);
-                }
-                line = trimmed !== remaining ? (trimmed + '..') : remaining;
-                break;
-            }
+            line = w;
         } else {
-            line = testLine;
+            line = test;
         }
     }
     if (line) lines.push(line);
-    lines.slice(0, maxLines).forEach((ln, idx) => {
-        ctx.fillText(ln, x, y + idx * lineHeight);
+    return lines;
+};
+
+// Auto-wrap TANPA ellipsis (..) — otomatis mengecilkan font jika melebihi maxLines agar teks selalu utuh
+const _drawWrappedText = (ctx, text, x, y, maxWidth, lineHeight, maxLines = 3) => {
+    const d = window.qrMejaState?.textDesign || DEFAULT_QR_TEXT_DESIGN;
+    const fontMeta = _getQrFontMeta(d.fontId);
+    const fontMatch = String(ctx.font || '').match(/(\d+(?:\.\d+)?)px\s+(.+)$/);
+    const weightMatch = String(ctx.font || '').match(/^(\d+|bold|normal)\s+/);
+    let size = fontMatch ? parseFloat(fontMatch[1]) : 24;
+    const family = fontMeta ? fontMeta.canvas : (fontMatch ? fontMatch[2] : 'Nunito, sans-serif');
+    const weight = weightMatch ? weightMatch[1] : '800';
+    const minSize = Math.max(12, Math.round(size * 0.52));
+
+    ctx.font = `${weight} ${size}px ${family}`;
+    let lines = _wrapLines(ctx, text, maxWidth);
+    while (lines.length > maxLines && size > minSize) {
+        size -= 1;
+        ctx.font = `${weight} ${size}px ${family}`;
+        lines = _wrapLines(ctx, text, maxWidth);
+    }
+    const effectiveLineHeight = Math.max(size * 1.24, lineHeight * (size / Math.max(1, fontMatch ? parseFloat(fontMatch[1]) : size)));
+    lines.forEach((ln, idx) => {
+        ctx.fillText(ln, x, y + idx * effectiveLineHeight);
     });
     return lines.length;
 };
 
 // ============================================================================
-// UNDUH GAMBAR PNG HD (8 TEMA DESAIN + PALET WARNA TEREDIT)
+// UNDUH GAMBAR PNG HD (12 TEMA DESAIN + PALET WARNA TEREDIT + AUTO-FIT TEXT)
 // ============================================================================
 window.unduhGambarQrMeja = async () => {
     const tableNo = window.qrMejaState.nomorMeja || '01';
@@ -1869,10 +2512,13 @@ window.unduhGambarQrMeja = async () => {
     const template = window.qrMejaState.template || 'mainstay_gold';
     const c = window.getQrMejaActiveColors(template);
     const s = window.storeSettings || {};
-    const storeTitle = (window.qrMejaState.storeTitle || s.store_title || 'Mainstay Drink').toUpperCase();
+    const dText = window.qrMejaState.textDesign || DEFAULT_QR_TEXT_DESIGN;
+    const rawStoreTitle = String(dText.storeTitleCustom || '').trim() || window.qrMejaState.storeTitle || s.store_title || 'Mainstay Drink';
+    const storeTitle = dText.headlineCase === 'none' ? rawStoreTitle : rawStoreTitle.toUpperCase();
     const storeLogoSrc = s.receipt_logo || s.store_logo || 'logo-192.png';
     const branchName = (window.qrMejaState.namaCabang || 'Cabang Sampangan - Menoreh').toUpperCase();
-    const headline = window.qrMejaState.headline || 'PESAN DI SINI';
+    const headlineRaw = window.qrMejaState.headline || 'PESAN DI SINI';
+    const headline = dText.headlineCase === 'none' ? headlineRaw : headlineRaw.toUpperCase();
     const subHeadline = window.qrMejaState.subHeadline || 'TANPA ANTRI';
     const isNoTable = window.isQrMejaNoTable(tableNo);
     const noticeText = window.qrMejaState.noticeText || (isNoTable
@@ -1921,25 +2567,22 @@ window.unduhGambarQrMeja = async () => {
                 ctx.beginPath(); ctx.roundRect(45, 22, 86, 86, 20); ctx.fill();
                 ctx.drawImage(logoImg, 53, 30, 70, 70);
             }
-            ctx.textAlign = 'left';
-            ctx.fillStyle = c.onPrimary;
-            ctx.font = '900 30px Nunito, sans-serif';
-            ctx.fillText(storeTitle, 152, 76);
-
             ctx.font = '900 26px Nunito, sans-serif';
-            const subW = Math.max(210, ctx.measureText(subHeadline).width + 48);
+            const subW = Math.min(340, Math.max(200, ctx.measureText(subHeadline).width + 44));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(955 - subW, 35, subW, 60, 14); ctx.fill();
             ctx.fillStyle = c.onAccent;
             ctx.textAlign = 'center';
-            ctx.fillText(subHeadline, 955 - subW / 2, 75);
+            _fitCanvasText(ctx, subHeadline, 955 - subW / 2, 75, subW - 28, 25, 16, '900');
+
+            ctx.textAlign = 'left';
+            ctx.fillStyle = c.onPrimary;
+            _fitCanvasText(ctx, storeTitle, 152, 76, 955 - subW - 178, 30, 18, '900');
 
             ctx.textAlign = 'center';
             ctx.fillStyle = c.ink;
-            ctx.font = '900 66px Nunito, sans-serif';
-            ctx.fillText(headline, 500, 225);
-            ctx.font = '900 26px Nunito, sans-serif';
-            ctx.fillText(`📍 ${branchName}`, 500, 275);
+            _fitCanvasText(ctx, headline, 500, 224, 900, 64, 34, '900');
+            _fitCanvasText(ctx, `📍 ${branchName}`, 500, 275, 900, 26, 16, '900');
 
             ctx.fillStyle = '#ffffff';
             ctx.beginPath(); ctx.roundRect(225, 315, 550, 620, 36); ctx.fill();
@@ -2021,19 +2664,26 @@ window.unduhGambarQrMeja = async () => {
                 ctx.beginPath(); ctx.arc(105, 86, 48, 0, Math.PI * 2); ctx.fill();
                 ctx.drawImage(logoImg, 67, 48, 76, 76);
             }
-            ctx.textAlign = 'left'; ctx.fillStyle = c.onPrimary;
-            ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText(storeTitle, 174, 78);
-            ctx.font = '800 24px Nunito, sans-serif'; ctx.fillText(`📍 ${branchName}`, 174, 114);
-
-            ctx.font = '900 32px Nunito, sans-serif';
-            const pillW = Math.max(250, ctx.measureText(subHeadline).width + 64);
+            ctx.font = '900 30px Nunito, sans-serif';
+            const pillW = Math.min(360, Math.max(220, ctx.measureText(subHeadline).width + 56));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(1140 - pillW, 44, pillW, 76, 38); ctx.fill();
             ctx.lineWidth = 4; ctx.strokeStyle = '#ffffff'; ctx.stroke();
             ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-            ctx.fillText(subHeadline, 1140 - pillW / 2, 93);
+            _fitCanvasText(ctx, subHeadline, 1140 - pillW / 2, 93, pillW - 36, 30, 18, '900');
 
-            ctx.font = '900 72px Nunito, sans-serif';
+            ctx.textAlign = 'left'; ctx.fillStyle = c.onPrimary;
+            const maxHdrTextW = 1140 - pillW - 204;
+            _fitCanvasText(ctx, storeTitle, 174, 78, maxHdrTextW, 26, 17, '900');
+            _fitCanvasText(ctx, `📍 ${branchName}`, 174, 114, maxHdrTextW, 23, 15, '800');
+
+            ctx.textAlign = 'center';
+            let gHeadSize = 70;
+            ctx.font = `900 ${gHeadSize}px Nunito, sans-serif`;
+            while (gHeadSize > 36 && ctx.measureText(headline).width > 1060) {
+                gHeadSize -= 2;
+                ctx.font = `900 ${gHeadSize}px Nunito, sans-serif`;
+            }
             ctx.lineWidth = 8; ctx.strokeStyle = c.accent; ctx.strokeText(headline, 600, 222);
             ctx.fillStyle = c.onPrimary; ctx.fillText(headline, 600, 222);
 
@@ -2044,8 +2694,8 @@ window.unduhGambarQrMeja = async () => {
 
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(90, 815, 470, 56, 16); ctx.fill();
-            ctx.fillStyle = c.onAccent; ctx.font = '900 24px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText(branchName.length > 28 ? branchName.substring(0, 26) + '..' : branchName, 325, 852);
+            ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
+            _fitCanvasText(ctx, branchName, 325, 852, 434, 24, 14, '900');
 
             [
                 { num: '1', t: 'SCAN', d: 'QR Code Menu' },
@@ -2121,16 +2771,18 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 134, 82, 96, 96);
             }
 
-            ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
-            ctx.font = '900 54px Nunito, sans-serif'; ctx.fillText(headline, 266, 125);
-            ctx.fillStyle = c.ink; ctx.font = '800 26px Nunito, sans-serif'; ctx.fillText(branchName, 266, 170);
-
             ctx.font = '900 28px Nunito, sans-serif';
-            const subPillW = Math.max(220, ctx.measureText(subHeadline).width + 44);
+            const subPillW = Math.min(340, Math.max(200, ctx.measureText(subHeadline).width + 44));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(1120 - subPillW, 92, subPillW, 74, 18); ctx.fill();
             ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-            ctx.fillText(subHeadline, 1120 - subPillW / 2, 139);
+            _fitCanvasText(ctx, subHeadline, 1120 - subPillW / 2, 139, subPillW - 28, 27, 16, '900');
+
+            ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
+            const spineHdrW = 1120 - subPillW - 294;
+            _fitCanvasText(ctx, headline, 266, 125, spineHdrW, 54, 28, '900');
+            ctx.fillStyle = c.ink;
+            _fitCanvasText(ctx, branchName, 266, 170, spineHdrW, 25, 15, '800');
 
             ctx.strokeStyle = _hexAlpha(c.primary, 0.3); ctx.lineWidth = 6;
             ctx.beginPath(); ctx.moveTo(154, 340); ctx.lineTo(154, 760); ctx.stroke();
@@ -2161,8 +2813,8 @@ window.unduhGambarQrMeja = async () => {
             barGrad.addColorStop(1, c.accent);
             ctx.fillStyle = barGrad;
             ctx.beginPath(); ctx.roundRect(605, 795, 505, 52, 14); ctx.fill();
-            ctx.fillStyle = c.onPrimary; ctx.font = '900 24px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText(storeTitle, 857, 830);
+            ctx.fillStyle = c.onPrimary; ctx.textAlign = 'center';
+            _fitCanvasText(ctx, storeTitle, 857, 830, 470, 24, 14, '900');
 
             ctx.setLineDash([12, 10]); ctx.strokeStyle = _hexAlpha(c.primary, 0.35); ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(96, 920); ctx.lineTo(1148, 920); ctx.stroke(); ctx.setLineDash([]);
@@ -2213,17 +2865,18 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 306, 71, 48, 48);
             }
             ctx.textAlign = 'left'; ctx.fillStyle = c.onPrimary;
-            ctx.font = '900 28px Nunito, sans-serif'; ctx.fillText(storeTitle, 380, 105);
+            _fitCanvasText(ctx, storeTitle, 380, 105, 530, 28, 17, '900');
 
             ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-            ctx.font = '900 62px Nunito, sans-serif'; ctx.fillText(headline, 500, 185);
+            _fitCanvasText(ctx, headline, 500, 185, 860, 62, 32, '900');
 
-            ctx.font = '900 22px Nunito, sans-serif';
             const pillTxt = `${subHeadline} • ${branchName}`;
-            const pW = Math.min(820, ctx.measureText(pillTxt).width + 56);
+            ctx.font = '900 22px Nunito, sans-serif';
+            const pW = Math.min(860, Math.max(280, ctx.measureText(pillTxt).width + 56));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(500 - pW / 2, 205, pW, 44, 22); ctx.fill();
-            ctx.fillStyle = c.onAccent; ctx.fillText(pillTxt, 500, 234);
+            ctx.fillStyle = c.onAccent;
+            _fitCanvasText(ctx, pillTxt, 500, 234, pW - 36, 22, 13, '900');
 
             // Arch QR Container
             ctx.fillStyle = '#ffffff';
@@ -2287,16 +2940,18 @@ window.unduhGambarQrMeja = async () => {
                 ctx.lineWidth = 4; ctx.strokeStyle = c.primary; ctx.stroke();
                 ctx.drawImage(logoImg, 77, 67, 88, 88);
             }
-            ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
-            ctx.font = '900 54px Nunito, sans-serif'; ctx.fillText(headline, 200, 108);
-            ctx.fillStyle = c.ink; ctx.font = '800 24px Nunito, sans-serif'; ctx.fillText(branchName, 200, 152);
-
             ctx.font = '900 28px Nunito, sans-serif';
-            const pw = Math.max(210, ctx.measureText(subHeadline).width + 44);
+            const pw = Math.min(340, Math.max(200, ctx.measureText(subHeadline).width + 44));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(1135 - pw, 68, pw, 68, 18); ctx.fill();
             ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-            ctx.fillText(subHeadline, 1135 - pw / 2, 112);
+            _fitCanvasText(ctx, subHeadline, 1135 - pw / 2, 112, pw - 28, 27, 16, '900');
+
+            ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
+            const neonHdrW = 1135 - pw - 228;
+            _fitCanvasText(ctx, headline, 200, 108, neonHdrW, 54, 28, '900');
+            ctx.fillStyle = c.ink;
+            _fitCanvasText(ctx, branchName, 200, 152, neonHdrW, 24, 15, '800');
 
             ctx.strokeStyle = _hexAlpha(c.primary, 0.4); ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(65, 200); ctx.lineTo(1135, 200); ctx.stroke();
@@ -2307,8 +2962,8 @@ window.unduhGambarQrMeja = async () => {
             if (qrImg) ctx.drawImage(qrImg, 95, 265, 460, 460);
             ctx.fillStyle = c.primary;
             ctx.beginPath(); ctx.roundRect(95, 745, 460, 58, 29); ctx.fill();
-            ctx.fillStyle = c.onPrimary; ctx.font = '900 24px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText(storeTitle, 325, 783);
+            ctx.fillStyle = c.onPrimary; ctx.textAlign = 'center';
+            _fitCanvasText(ctx, storeTitle, 325, 783, 420, 24, 14, '900');
 
             [
                 { num: '01', t: 'SCAN QR', d: 'Buka Kamera HP' },
@@ -2374,16 +3029,18 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 340, 68, 64, 64);
             }
             ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
-            ctx.font = '900 30px Nunito, sans-serif'; ctx.fillText(storeTitle, 420, 110);
+            _fitCanvasText(ctx, storeTitle, 420, 110, 510, 30, 18, '900');
 
             ctx.textAlign = 'center'; ctx.fillStyle = c.ink;
-            ctx.font = '900 66px Nunito, sans-serif'; ctx.fillText(headline, 500, 200);
+            _fitCanvasText(ctx, headline, 500, 200, 860, 64, 34, '900');
 
+            const rtTxt = `${subHeadline} • ${branchName}`;
             ctx.font = '900 24px Nunito, sans-serif';
-            const rtW = Math.min(820, ctx.measureText(`${subHeadline} • ${branchName}`).width + 52);
+            const rtW = Math.min(860, Math.max(280, ctx.measureText(rtTxt).width + 52));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(500 - rtW / 2, 224, rtW, 50, 14); ctx.fill();
-            ctx.fillStyle = c.onAccent; ctx.fillText(`${subHeadline} • ${branchName}`, 500, 258);
+            ctx.fillStyle = c.onAccent;
+            _fitCanvasText(ctx, rtTxt, 500, 258, rtW - 36, 23, 13, '900');
 
             ctx.fillStyle = '#ffffff';
             ctx.beginPath(); ctx.roundRect(225, 315, 550, 550, 32); ctx.fill();
@@ -2495,6 +3152,321 @@ window.unduhGambarQrMeja = async () => {
             _drawWrappedText(ctx, noticeText, 855, 868, 485, 36, 3);
         }
         // --------------------------------------------------------------------
+        // TEMA 9: EDITORIAL MENU (1000 x 1340 PORTRAIT)
+        // --------------------------------------------------------------------
+        else if (template === 'editorial_cafe') {
+            canvas.width = 1000;
+            canvas.height = 1340;
+            const innerLine = _hexAlpha(c.primary, 0.28);
+
+            ctx.fillStyle = c.bg;
+            ctx.beginPath(); ctx.roundRect(0, 0, 1000, 1340, 56); ctx.fill();
+            ctx.lineWidth = 10; ctx.strokeStyle = c.primary; ctx.stroke();
+            ctx.lineWidth = 3; ctx.strokeStyle = innerLine;
+            ctx.beginPath(); ctx.roundRect(38, 38, 924, 1264, 38); ctx.stroke();
+
+            if (logoImg) {
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath(); ctx.roundRect(310, 74, 62, 62, 14); ctx.fill();
+                ctx.lineWidth = 2; ctx.strokeStyle = innerLine; ctx.stroke();
+                ctx.drawImage(logoImg, 316, 80, 50, 50);
+            }
+            ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
+            _fitCanvasText(ctx, storeTitle, 390, 115, 510, 28, 18, '900');
+
+            ctx.textAlign = 'center'; ctx.fillStyle = c.ink;
+            _fitCanvasText(ctx, headline, 500, 206, 820, 62, 32, '900');
+            ctx.fillStyle = c.accent;
+            _fitCanvasText(ctx, `${subHeadline} • ${branchName}`, 500, 254, 820, 24, 14, '800');
+
+            ctx.strokeStyle = innerLine; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(86, 288); ctx.lineTo(914, 288); ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.roundRect(225, 330, 550, 585, 28); ctx.fill();
+            ctx.lineWidth = 3; ctx.strokeStyle = innerLine; ctx.stroke();
+            if (qrImg) ctx.drawImage(qrImg, 255, 355, 490, 490);
+            ctx.fillStyle = c.accent; ctx.textAlign = 'center';
+            _fitCanvasText(ctx, 'SCAN UNTUK MENU', 500, 886, 480, 24, 16, '900');
+
+            ctx.strokeStyle = innerLine; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(86, 956); ctx.lineTo(914, 956); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(86, 1084); ctx.lineTo(914, 1084); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(362, 976); ctx.lineTo(362, 1064); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(638, 976); ctx.lineTo(638, 1064); ctx.stroke();
+
+            [
+                { num: '01', t: 'SCAN', d: 'Kamera HP', x: 224 },
+                { num: '02', t: 'BAYAR', d: 'QRIS / Tunai', x: 500 },
+                { num: '03', t: step3Title.replace('3. ', ''), d: step3Desc, x: 776 }
+            ].forEach(st => {
+                ctx.textAlign = 'center';
+                ctx.fillStyle = c.accent;
+                ctx.font = '900 22px Nunito, sans-serif'; ctx.fillText(st.num, st.x, 996);
+                ctx.fillStyle = c.ink;
+                _fitCanvasText(ctx, st.t, st.x, 1030, 240, 26, 16, '900');
+                ctx.font = '700 20px Nunito, sans-serif'; ctx.fillText(st.d, st.x, 1062);
+            });
+
+            ctx.fillStyle = c.accent;
+            ctx.beginPath(); ctx.roundRect(86, 1126, 196, 42, 10); ctx.fill();
+            ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
+            ctx.font = '900 21px Nunito, sans-serif'; ctx.fillText('QRIS & TUNAI', 184, 1154);
+
+            ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
+            ctx.font = '700 24px Nunito, sans-serif';
+            _drawWrappedText(ctx, noticeText, 86, 1206, isNoTable ? 610 : 580, 32, 3);
+
+            if (!isNoTable) {
+                ctx.fillStyle = c.primary;
+                ctx.beginPath(); ctx.roundRect(700, 1118, 214, 152, 24); ctx.fill();
+                ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
+                ctx.font = '900 22px Nunito, sans-serif'; ctx.fillText('MEJA', 807, 1156);
+                ctx.font = '900 84px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 807, 1244);
+            } else {
+                ctx.fillStyle = c.primary;
+                ctx.beginPath(); ctx.roundRect(700, 1152, 214, 88, 20); ctx.fill();
+                ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
+                ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText('COUNTER', 807, 1205);
+            }
+        }
+        // --------------------------------------------------------------------
+        // TEMA 10: NORDIC MINIMAL (1200 x 1200 SQUARE)
+        // --------------------------------------------------------------------
+        else if (template === 'nordic_minimal') {
+            canvas.width = 1200;
+            canvas.height = 1200;
+            const lineClr = _hexAlpha(c.primary, 0.16);
+
+            ctx.fillStyle = c.bg;
+            ctx.beginPath(); ctx.roundRect(0, 0, 1200, 1200, 68); ctx.fill();
+            ctx.lineWidth = 12; ctx.strokeStyle = c.primary; ctx.stroke();
+
+            if (logoImg) {
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath(); ctx.roundRect(995, 62, 130, 130, 28); ctx.fill();
+                ctx.lineWidth = 3; ctx.strokeStyle = lineClr; ctx.stroke();
+                ctx.drawImage(logoImg, 1013, 80, 94, 94);
+            }
+            ctx.fillStyle = c.accent;
+            ctx.beginPath(); ctx.arc(82, 86, 10, 0, Math.PI * 2); ctx.fill();
+            ctx.textAlign = 'left'; ctx.fillStyle = c.accent;
+            _fitCanvasText(ctx, `${storeTitle} • ${subHeadline}`, 106, 94, 850, 24, 15, '900');
+            ctx.fillStyle = c.primary;
+            _fitCanvasText(ctx, headline, 72, 154, 890, 58, 30, '900');
+            ctx.fillStyle = _hexAlpha(c.ink, 0.78);
+            _fitCanvasText(ctx, branchName, 72, 198, 890, 24, 15, '800');
+
+            ctx.strokeStyle = lineClr; ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.moveTo(72, 232); ctx.lineTo(1128, 232); ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.roundRect(72, 274, 515, 565, 34); ctx.fill();
+            ctx.lineWidth = 3; ctx.strokeStyle = lineClr; ctx.stroke();
+            if (qrImg) ctx.drawImage(qrImg, 104, 300, 451, 451);
+            ctx.fillStyle = c.primary; ctx.textAlign = 'center';
+            _fitCanvasText(ctx, 'SCAN QR MENU', 329, 804, 440, 24, 16, '900');
+
+            [
+                { num: '1', t: 'SCAN', d: 'Kamera HP Anda' },
+                { num: '2', t: 'BAYAR', d: 'QRIS / Di Kasir' },
+                { num: '3', t: step3Title.replace('3. ', ''), d: step3Desc }
+            ].forEach((st, i) => {
+                const y = 294 + i * 176;
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath(); ctx.roundRect(625, y, 503, 148, 24); ctx.fill();
+                ctx.lineWidth = 3; ctx.strokeStyle = lineClr; ctx.stroke();
+                ctx.fillStyle = c.accent;
+                ctx.beginPath(); ctx.roundRect(655, y + 38, 72, 72, 18); ctx.fill();
+                ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
+                ctx.font = '900 34px Nunito, sans-serif'; ctx.fillText(st.num, 691, y + 86);
+                ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
+                _fitCanvasText(ctx, st.t, 752, y + 66, 350, 34, 20, '900');
+                ctx.fillStyle = _hexAlpha(c.ink, 0.78);
+                _fitCanvasText(ctx, st.d, 752, y + 106, 350, 24, 16, '700');
+            });
+
+            ctx.strokeStyle = lineClr; ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.moveTo(72, 878); ctx.lineTo(1128, 878); ctx.stroke();
+
+            ctx.fillStyle = c.primary;
+            ctx.beginPath(); ctx.roundRect(72, 916, 130, 48, 12); ctx.fill();
+            ctx.fillStyle = c.onPrimary; ctx.textAlign = 'center';
+            ctx.font = '900 24px Nunito, sans-serif'; ctx.fillText('QRIS', 137, 949);
+            ctx.textAlign = 'left'; ctx.fillStyle = _hexAlpha(c.ink, 0.75);
+            ctx.font = '800 24px Nunito, sans-serif'; ctx.fillText('SELF-ORDER', 220, 949);
+            ctx.fillStyle = c.ink; ctx.font = '700 27px Nunito, sans-serif';
+            _drawWrappedText(ctx, noticeText, 72, 1004, isNoTable ? 760 : 710, 36, 3);
+
+            if (!isNoTable) {
+                ctx.fillStyle = c.primary;
+                ctx.beginPath(); ctx.roundRect(825, 908, 303, 224, 30); ctx.fill();
+                ctx.lineWidth = 6; ctx.strokeStyle = c.accent; ctx.stroke();
+                ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
+                ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText('NO. MEJA', 976, 960);
+                ctx.font = '900 118px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 976, 1090);
+            } else {
+                ctx.fillStyle = c.accent;
+                ctx.beginPath(); ctx.roundRect(880, 960, 248, 100, 24); ctx.fill();
+                ctx.textAlign = 'center'; ctx.fillStyle = c.onAccent;
+                ctx.font = '900 30px Nunito, sans-serif'; ctx.fillText('COUNTER', 1004, 1020);
+            }
+        }
+        // --------------------------------------------------------------------
+        // TEMA 11: LUXURY FRAME (1000 x 1340 PORTRAIT)
+        // --------------------------------------------------------------------
+        else if (template === 'luxury_frame') {
+            canvas.width = 1000;
+            canvas.height = 1340;
+            const frameLine = _hexAlpha(c.primary, 0.72);
+
+            ctx.fillStyle = c.bg;
+            ctx.beginPath(); ctx.roundRect(0, 0, 1000, 1340, 60); ctx.fill();
+            ctx.lineWidth = 12; ctx.strokeStyle = c.primary; ctx.stroke();
+            ctx.lineWidth = 3; ctx.strokeStyle = frameLine;
+            ctx.beginPath(); ctx.roundRect(36, 36, 928, 1268, 40); ctx.stroke();
+
+            if (logoImg) {
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath(); ctx.arc(500, 118, 48, 0, Math.PI * 2); ctx.fill();
+                ctx.lineWidth = 4; ctx.strokeStyle = c.primary; ctx.stroke();
+                ctx.drawImage(logoImg, 464, 82, 72, 72);
+            }
+            ctx.textAlign = 'center'; ctx.fillStyle = c.primary;
+            _fitCanvasText(ctx, storeTitle, 500, 206, 820, 26, 16, '900');
+            ctx.fillStyle = c.ink;
+            _fitCanvasText(ctx, headline, 500, 268, 840, 60, 32, '900');
+            ctx.fillStyle = c.accent;
+            _fitCanvasText(ctx, `${subHeadline} • ${branchName}`, 500, 314, 820, 24, 14, '800');
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.roundRect(225, 355, 550, 585, 34); ctx.fill();
+            ctx.lineWidth = 5; ctx.strokeStyle = c.primary; ctx.stroke();
+            if (qrImg) ctx.drawImage(qrImg, 255, 382, 490, 490);
+            ctx.fillStyle = c.bg;
+            ctx.beginPath(); ctx.roundRect(335, 882, 330, 42, 21); ctx.fill();
+            ctx.fillStyle = c.primary; ctx.textAlign = 'center';
+            ctx.font = '900 21px Nunito, sans-serif'; ctx.fillText('SCAN ORDER', 500, 910);
+
+            ctx.fillStyle = _hexAlpha(c.primary, 0.1);
+            ctx.beginPath(); ctx.roundRect(86, 980, 828, 72, 18); ctx.fill();
+            ctx.lineWidth = 2; ctx.strokeStyle = _hexAlpha(c.primary, 0.35); ctx.stroke();
+            ctx.fillStyle = c.accent; ctx.textAlign = 'center';
+            _fitCanvasText(ctx, `1. SCAN   •   2. BAYAR   •   ${step3Title}`, 500, 1025, 780, 26, 16, '900');
+
+            ctx.strokeStyle = _hexAlpha(c.primary, 0.32); ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(86, 1094); ctx.lineTo(914, 1094); ctx.stroke();
+
+            ctx.fillStyle = c.primary;
+            ctx.beginPath(); ctx.roundRect(86, 1126, 192, 42, 10); ctx.fill();
+            ctx.fillStyle = _contrastOn(c.primary); ctx.textAlign = 'center';
+            ctx.font = '900 20px Nunito, sans-serif'; ctx.fillText('QRIS & CASH', 182, 1154);
+
+            ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
+            ctx.font = '600 24px Nunito, sans-serif';
+            _drawWrappedText(ctx, noticeText, 86, 1206, isNoTable ? 600 : 570, 32, 3);
+
+            if (!isNoTable) {
+                ctx.fillStyle = _hexAlpha(c.primary, 0.16);
+                ctx.beginPath(); ctx.roundRect(694, 1120, 220, 152, 24); ctx.fill();
+                ctx.lineWidth = 4; ctx.strokeStyle = c.primary; ctx.stroke();
+                ctx.textAlign = 'center'; ctx.fillStyle = c.primary;
+                ctx.font = '900 22px Nunito, sans-serif'; ctx.fillText('MEJA', 804, 1160);
+                ctx.fillStyle = c.ink;
+                ctx.font = '900 84px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 804, 1246);
+            } else {
+                ctx.strokeStyle = c.primary; ctx.lineWidth = 4;
+                ctx.beginPath(); ctx.roundRect(694, 1152, 220, 88, 20); ctx.stroke();
+                ctx.textAlign = 'center'; ctx.fillStyle = c.primary;
+                ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText('COUNTER', 804, 1205);
+            }
+        }
+        // --------------------------------------------------------------------
+        // TEMA 12: BOTANICAL ARCH (1000 x 1340 PORTRAIT)
+        // --------------------------------------------------------------------
+        else if (template === 'botanical_arch') {
+            canvas.width = 1000;
+            canvas.height = 1340;
+            const softTint = _hexAlpha(c.primary, 0.14);
+
+            ctx.fillStyle = c.bg;
+            ctx.beginPath(); ctx.roundRect(0, 0, 1000, 1340, 68); ctx.fill();
+            ctx.lineWidth = 14; ctx.strokeStyle = c.primary; ctx.stroke();
+
+            ctx.fillStyle = c.primary;
+            ctx.beginPath(); ctx.roundRect(45, 45, 910, 285, [180, 180, 28, 28]); ctx.fill();
+
+            if (logoImg) {
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath(); ctx.arc(500, 112, 42, 0, Math.PI * 2); ctx.fill();
+                ctx.lineWidth = 4; ctx.strokeStyle = c.accent; ctx.stroke();
+                ctx.drawImage(logoImg, 469, 81, 62, 62);
+            }
+            ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
+            _fitCanvasText(ctx, storeTitle, 500, 186, 780, 26, 16, '900');
+            _fitCanvasText(ctx, headline, 500, 246, 820, 58, 30, '900');
+
+            const bPill = `${subHeadline} • ${branchName}`;
+            ctx.font = '900 21px Nunito, sans-serif';
+            const bpW = Math.min(820, Math.max(260, ctx.measureText(bPill).width + 52));
+            ctx.fillStyle = c.accent;
+            ctx.beginPath(); ctx.roundRect(500 - bpW / 2, 266, bpW, 44, 22); ctx.fill();
+            ctx.fillStyle = c.onAccent;
+            _fitCanvasText(ctx, bPill, 500, 295, bpW - 36, 21, 13, '900');
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.roundRect(215, 365, 570, 580, 40); ctx.fill();
+            ctx.lineWidth = 5; ctx.strokeStyle = _hexAlpha(c.primary, 0.35); ctx.stroke();
+            if (qrImg) ctx.drawImage(qrImg, 250, 392, 500, 500);
+            ctx.fillStyle = c.primary; ctx.textAlign = 'center';
+            _fitCanvasText(ctx, 'PESAN LANGSUNG DARI MEJA', 500, 922, 500, 22, 14, '900');
+
+            [
+                { num: '1', t: 'SCAN', d: 'Kamera' },
+                { num: '2', t: 'BAYAR', d: 'QRIS' },
+                { num: '3', t: step3Title.replace('3. ', ''), d: step3Desc }
+            ].forEach((st, idx) => {
+                const bx = 50 + idx * 308;
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath(); ctx.roundRect(bx, 978, 284, 118, 24); ctx.fill();
+                ctx.lineWidth = 2; ctx.strokeStyle = softTint; ctx.stroke();
+                ctx.fillStyle = c.accent;
+                ctx.beginPath(); ctx.arc(bx + 142, 1012, 21, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
+                ctx.font = '900 22px Nunito, sans-serif'; ctx.fillText(st.num, bx + 142, 1020);
+                ctx.fillStyle = c.primary;
+                _fitCanvasText(ctx, st.t, bx + 142, 1054, 248, 24, 15, '900');
+                ctx.fillStyle = _hexAlpha(c.ink, 0.8);
+                _fitCanvasText(ctx, st.d, bx + 142, 1080, 248, 19, 13, '700');
+            });
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.roundRect(45, 1126, 910, 168, 28); ctx.fill();
+            ctx.lineWidth = 3; ctx.strokeStyle = _hexAlpha(c.primary, 0.25); ctx.stroke();
+
+            ctx.fillStyle = softTint;
+            ctx.beginPath(); ctx.roundRect(75, 1152, 192, 38, 10); ctx.fill();
+            ctx.fillStyle = c.primary; ctx.textAlign = 'center';
+            ctx.font = '900 20px Nunito, sans-serif'; ctx.fillText('QRIS & TUNAI', 171, 1178);
+
+            ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
+            ctx.font = '700 24px Nunito, sans-serif';
+            _drawWrappedText(ctx, noticeText, 75, 1222, isNoTable ? 610 : 590, 30, 2);
+
+            if (!isNoTable) {
+                ctx.fillStyle = c.primary;
+                ctx.beginPath(); ctx.roundRect(712, 1144, 212, 132, 24); ctx.fill();
+                ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
+                ctx.font = '900 21px Nunito, sans-serif'; ctx.fillText('MEJA', 818, 1180);
+                ctx.font = '900 78px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 818, 1258);
+            } else {
+                ctx.fillStyle = c.primary;
+                ctx.beginPath(); ctx.roundRect(712, 1172, 212, 76, 20); ctx.fill();
+                ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
+                ctx.font = '900 25px Nunito, sans-serif'; ctx.fillText('COUNTER', 818, 1219);
+            }
+        }
+        // --------------------------------------------------------------------
         // TEMA 1: CLASSIC ACRYLIC (1200 x 1200)
         // --------------------------------------------------------------------
         else {
@@ -2516,20 +3488,22 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 1003, 76, 109, 109);
             }
 
+            ctx.font = '900 30px Nunito, sans-serif';
+            const pillW = Math.min(310, Math.max(200, ctx.measureText(subHeadline).width + 44));
+            const maxHeadW = 950 - 72 - pillW - 22;
             ctx.textAlign = 'left'; ctx.fillStyle = c.onBg;
-            ctx.font = '900 62px Nunito, sans-serif'; ctx.fillText(headline, 72, 128);
+            const actualHeadSize = _fitCanvasText(ctx, headline, 72, 128, maxHeadW, 60, 30, '900');
+            ctx.font = `900 ${actualHeadSize}px Nunito, sans-serif`;
             const headW = ctx.measureText(headline).width;
 
-            ctx.font = '900 32px Nunito, sans-serif';
-            const pillW = Math.min(340, Math.max(220, ctx.measureText(subHeadline).width + 44));
             const pillX = Math.min(955 - pillW, 72 + headW + 24);
             ctx.fillStyle = c.primary;
             ctx.beginPath(); ctx.roundRect(pillX, 74, pillW, 68, 18); ctx.fill();
             ctx.fillStyle = c.accent; ctx.textAlign = 'center';
-            ctx.fillText(subHeadline, pillX + pillW / 2, 119);
+            _fitCanvasText(ctx, subHeadline, pillX + pillW / 2, 118, pillW - 28, 28, 16, '900');
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
-            ctx.font = '900 30px Nunito, sans-serif'; ctx.fillText(`📍 ${branchName}`, 72, 192);
+            _fitCanvasText(ctx, `📍 ${branchName}`, 72, 192, 880, 28, 16, '900');
 
             ctx.strokeStyle = _hexAlpha(c.ink, 0.15); ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(72, 225); ctx.lineTo(1128, 225); ctx.stroke();
@@ -2541,8 +3515,8 @@ window.unduhGambarQrMeja = async () => {
 
             ctx.fillStyle = c.primary;
             ctx.beginPath(); ctx.roundRect(96, 738, 447, 46, 12); ctx.fill();
-            ctx.fillStyle = c.accent; ctx.font = '900 22px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText(branchName.length > 26 ? branchName.substring(0, 24) + '..' : branchName, 319, 769);
+            ctx.fillStyle = c.accent; ctx.textAlign = 'center';
+            _fitCanvasText(ctx, branchName, 319, 769, 412, 22, 13, '900');
 
             const stepTitles = ['1. SCAN', '2. BAYAR', step3Title];
             const stepDescs = ['Kamera HP / QR', 'QRIS / Kasir', step3Desc];

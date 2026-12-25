@@ -25,6 +25,7 @@ const path = require('path');
 })();
 
 const { handleWebhookRequest } = require('./webhookHandler');
+const { handleLinkPreviewRequest } = require('./linkPreviewHandler');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const HOST = '0.0.0.0';
@@ -77,6 +78,18 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: false, error: 'Kesalahan internal handler webhook.' }));
+      return;
+    }
+  }
+
+  // API Ambil Metadata Berita / Artikel Eksternal (Judul, Ringkasan, Thumbnail)
+  if (pathname === '/api/fetch-link-preview') {
+    try {
+      const handled = await handleLinkPreviewRequest(req, res);
+      if (handled) return;
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Gagal memproses pratinjau link.' }));
       return;
     }
   }

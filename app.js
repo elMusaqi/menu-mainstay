@@ -6,13 +6,55 @@ import { securityService } from './src/core/securityService.js';
 import { shiftSyncService } from './src/core/shiftSyncService.js';
 import { backupIntegrity } from './src/core/backupIntegrity.js';
 import { posTransition } from './src/core/posTransition.js';
+import { posProFeatures } from './src/core/posProFeatures.js';
 
 window.mainstayDialog = dialogService;
 window.mainstaySecurity = securityService;
 window.mainstayShiftSync = shiftSyncService;
+window.posProFeatures = posProFeatures;
+window.getPosKeranjangRef = () => (typeof posKeranjang !== 'undefined' ? posKeranjang : []);
+window.setPosKeranjangRef = (arr) => {
+    if (typeof posKeranjang !== 'undefined') {
+        posKeranjang = Array.isArray(arr) ? arr : [];
+    }
+};
+window.fetchAttendanceLogsForPayroll = async () => {
+    try {
+        if (typeof db === 'undefined' || !db) return [];
+        const snap = await get(query(ref(db, 'attendance'), limitToLast(90)));
+        if (!snap || !snap.exists()) return [];
+        const val = snap.val() || {};
+        const out = [];
+        Object.entries(val).forEach(([tgl, dayObj]) => {
+            if (!dayObj || typeof dayObj !== 'object') return;
+            Object.values(dayObj).forEach((rec) => {
+                if (rec && typeof rec === 'object') {
+                    out.push({ tanggal: rec.tanggal || tgl, ...rec });
+                }
+            });
+        });
+        return out;
+    } catch (_) {
+        return [];
+    }
+};
+document.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => {
+        if (window.posProFeatures) window.posProFeatures.syncHeldBillsBadge();
+    }, 300);
+});
+window.syncStoreSettingsPatch = (patch) => {
+    try {
+        if (!patch || typeof patch !== 'object') return;
+        if (typeof db !== 'undefined' && db && typeof update === 'function' && typeof ref === 'function') {
+            update(ref(db, 'store_settings'), patch).catch(() => {});
+        }
+    } catch (_) {}
+};
 window.mainstayBackupIntegrity = backupIntegrity;
 window.mainstayPosTransition = posTransition;
 window.renderShiftSyncControlCard = () => shiftSyncService.renderControlCard('db-shift-automation-card');
+window.renderShiftCloseDriveStatusCard = () => shiftSyncService.renderShiftCloseDriveStatusCard('shift-drive-sync-card');
 dialogService.installAlertBridge();
 
 // Lazy-loaders agar beban awal pada perangkat mobile kecil tetap ringan & instan
@@ -387,26 +429,41 @@ window.closeModalLogin = window.tutupMenuAbsen = window.closeModalLogin || funct
         const versiDiHPPembeli = localStorage.getItem('versi_cache_mainstay');
         
         if (versiDiHPPembeli !== versiTerbaru) {
-            const savedRole = localStorage.getItem('mainstay_session_role');
-            const savedStaff = localStorage.getItem('mainstay_staff_name');
-            const savedStaffObj = localStorage.getItem('mainstay_session_staff');
-            const savedPin = localStorage.getItem('mainstay_staff_pin');
-            const savedIsKasirOpen = localStorage.getItem('mainstay_is_kasir_open');
-            const savedActivePanel = localStorage.getItem('mainstay_active_panel');
-            const savedOfflineOrders = localStorage.getItem('mainstay_offline_orders');
-            const savedSyncQueue = localStorage.getItem('mainstay_pos_sync_queue');
+            const preservePrefixes = [
+                'mainstay_session_',
+                'mainstay_staff_',
+                'mainstay_active_',
+                'mainstay_branch_',
+                'mainstay_offline_',
+                'mainstay_pos_',
+                'mainstay_store_',
+                'mainstay_thermal_',
+                'mainstay_last_bt_',
+                'mainstay_shift_sync_',
+                'mainstay_backup_',
+                'mainstay_waste_',
+                'mainstay_swr_',
+                'mainstay_google_',
+                'mainstay_pin_lockout_',
+                'mainstay_owner_',
+                'mainstay_is_kasir_open'
+            ];
+            const preservedEntries = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (!k) continue;
+                if (preservePrefixes.some(pref => k.startsWith(pref))) {
+                    const v = localStorage.getItem(k);
+                    if (v !== null) preservedEntries.push([k, v]);
+                }
+            }
 
             localStorage.clear();
             sessionStorage.clear();
 
-            if (savedRole) localStorage.setItem('mainstay_session_role', savedRole);
-            if (savedStaff) localStorage.setItem('mainstay_staff_name', savedStaff);
-            if (savedStaffObj) localStorage.setItem('mainstay_session_staff', savedStaffObj);
-            if (savedPin) localStorage.setItem('mainstay_staff_pin', savedPin);
-            if (savedIsKasirOpen) localStorage.setItem('mainstay_is_kasir_open', savedIsKasirOpen);
-            if (savedActivePanel) localStorage.setItem('mainstay_active_panel', savedActivePanel);
-            if (savedOfflineOrders) localStorage.setItem('mainstay_offline_orders', savedOfflineOrders);
-            if (savedSyncQueue) localStorage.setItem('mainstay_pos_sync_queue', savedSyncQueue);
+            preservedEntries.forEach(([k, v]) => {
+                try { localStorage.setItem(k, v); } catch (_) {}
+            });
             localStorage.setItem('versi_cache_mainstay', versiTerbaru);
         }
     } catch (e) {
@@ -724,58 +781,65 @@ window.hydrateMenuCatalogSWR = async (fromSwrBgMessage = false) => {
     } catch (_) {}
 
     try {
+        if (window._menusLiveLoadedFromRTDB && window._storeSettingsLoaded) return;
         const bid = window.ACTIVE_BRANCH_ID || 'pusat';
         const baseDbUrl = 'https://mainstay-pos-default-rtdb.asia-southeast1.firebasedatabase.app';
         const prefix = bid === 'pusat' ? '' : `/branch_data/${encodeURIComponent(bid)}`;
-        const menusUrl = `${baseDbUrl}${prefix}/menus.json`;
 
-        const res = await fetch(menusUrl, { method: 'GET' });
-        if (res && res.ok) {
-            const rtdbData = await res.json();
-            window.applySwrCatalogMenusData(rtdbData, fromSwrBgMessage);
+        // Jalankan seluruh hidrasi SWR secara paralel tanpa memblokir store_settings & kategori
+        const menusPromise = window._menusLiveLoadedFromRTDB
+            ? Promise.resolve(null)
+            : fetch(`${baseDbUrl}${prefix}/menus.json`, { method: 'GET' }).then(r => r.ok ? r.json() : null).catch(() => null);
+        const settingsPromise = window._storeSettingsLoaded
+            ? Promise.resolve(null)
+            : fetch(`${baseDbUrl}${prefix}/store_settings.json`).then(r => r.ok ? r.json() : null).catch(() => null);
+
+        const [rtdbMenusData, setVal] = await Promise.all([menusPromise, settingsPromise]);
+        if (rtdbMenusData && !window._menusLiveLoadedFromRTDB) {
+            window.applySwrCatalogMenusData(rtdbMenusData, fromSwrBgMessage);
+        }
+        if (setVal && typeof setVal === 'object' && !window._storeSettingsLoaded) {
+            if (typeof window.applyStoreSettingsToUI === 'function') {
+                window.applyStoreSettingsToUI(setVal);
+            }
         }
 
-        // Hidrasi paralel master kategori, topping, varian, categories & store_settings melalui cache SWR
-        Promise.allSettled([
-            fetch(`${baseDbUrl}${prefix}/master_kategori.json`).then(r => r.ok ? r.json() : null),
-            fetch(`${baseDbUrl}${prefix}/master_topping.json`).then(r => r.ok ? r.json() : null),
-            fetch(`${baseDbUrl}${prefix}/master_varian.json`).then(r => r.ok ? r.json() : null),
-            fetch(`${baseDbUrl}${prefix}/categories.json`).then(r => r.ok ? r.json() : null),
-            fetch(`${baseDbUrl}${prefix}/store_settings.json`).then(r => r.ok ? r.json() : null)
-        ]).then(([katRes, topRes, varRes, catRes, setRes]) => {
-            if (katRes.status === 'fulfilled' && katRes.value && !window._menusLiveLoadedFromRTDB) {
-                const rawKat = Array.isArray(katRes.value) ? katRes.value : Object.values(katRes.value);
-                const cleanKat = rawKat.map(k => (k && typeof k === 'object') ? (k.name || k.nama || k.id) : k).filter(Boolean);
-                if (cleanKat.length > 0 && (!window.masterKategori || window.masterKategori.length === 0)) {
-                    window.masterKategori = cleanKat;
-                    try { localStorage.setItem('master_kategori', JSON.stringify(cleanKat)); } catch (_) {}
-                    if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
+        if (!window._menusLiveLoadedFromRTDB) {
+            Promise.allSettled([
+                fetch(`${baseDbUrl}${prefix}/master_kategori.json`).then(r => r.ok ? r.json() : null),
+                fetch(`${baseDbUrl}${prefix}/master_topping.json`).then(r => r.ok ? r.json() : null),
+                fetch(`${baseDbUrl}${prefix}/master_varian.json`).then(r => r.ok ? r.json() : null),
+                fetch(`${baseDbUrl}${prefix}/categories.json`).then(r => r.ok ? r.json() : null)
+            ]).then(([katRes, topRes, varRes, catRes]) => {
+                if (katRes.status === 'fulfilled' && katRes.value && !window._menusLiveLoadedFromRTDB) {
+                    const rawKat = Array.isArray(katRes.value) ? katRes.value : Object.values(katRes.value);
+                    const cleanKat = rawKat.map(k => (k && typeof k === 'object') ? (k.name || k.nama || k.id) : k).filter(Boolean);
+                    if (cleanKat.length > 0 && (!window.masterKategori || window.masterKategori.length === 0)) {
+                        window.masterKategori = cleanKat;
+                        try { localStorage.setItem('master_kategori', JSON.stringify(cleanKat)); } catch (_) {}
+                        if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
+                    }
                 }
-            }
-            if (catRes.status === 'fulfilled' && catRes.value && !window._menusLiveLoadedFromRTDB) {
-                const rawCat = Array.isArray(catRes.value) ? catRes.value : Object.values(catRes.value);
-                const cleanCat = rawCat.map(c => (c && typeof c === 'object') ? (c.name || c.nama || c.id) : c).filter(Boolean);
-                if (cleanCat.length > 0) {
-                    const mergedKat = [...new Set([...(window.masterKategori || []), ...cleanCat])];
-                    window.masterKategori = mergedKat;
-                    try { localStorage.setItem('master_kategori', JSON.stringify(mergedKat)); } catch (_) {}
-                    if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
+                if (catRes.status === 'fulfilled' && catRes.value && !window._menusLiveLoadedFromRTDB) {
+                    const rawCat = Array.isArray(catRes.value) ? catRes.value : Object.values(catRes.value);
+                    const cleanCat = rawCat.map(c => (c && typeof c === 'object') ? (c.name || c.nama || c.id) : c).filter(Boolean);
+                    if (cleanCat.length > 0) {
+                        const mergedKat = [...new Set([...(window.masterKategori || []), ...cleanCat])];
+                        window.masterKategori = mergedKat;
+                        try { localStorage.setItem('master_kategori', JSON.stringify(mergedKat)); } catch (_) {}
+                        if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
+                    }
                 }
-            }
-            if (topRes.status === 'fulfilled' && topRes.value && !window._menusLiveLoadedFromRTDB && (!window.masterTopping || window.masterTopping.length === 0)) {
-                window.masterTopping = Array.isArray(topRes.value) ? topRes.value : Object.values(topRes.value);
-                try { localStorage.setItem('master_topping', JSON.stringify(window.masterTopping)); } catch (_) {}
-            }
-            if (varRes.status === 'fulfilled' && varRes.value && !window._menusLiveLoadedFromRTDB && (!window.masterVarian || window.masterVarian.length === 0)) {
-                window.masterVarian = Array.isArray(varRes.value) ? varRes.value : Object.values(varRes.value);
-                try { localStorage.setItem('master_varian', JSON.stringify(window.masterVarian)); } catch (_) {}
-            }
-            if (setRes.status === 'fulfilled' && setRes.value && typeof setRes.value === 'object' && !window._storeSettingsLoaded) {
-                if (typeof window.applyStoreSettingsToUI === 'function') {
-                    window.applyStoreSettingsToUI(setRes.value);
+                if (topRes.status === 'fulfilled' && topRes.value && !window._menusLiveLoadedFromRTDB && (!window.masterTopping || window.masterTopping.length === 0)) {
+                    window.masterTopping = Array.isArray(topRes.value) ? topRes.value : Object.values(topRes.value);
+                    try { localStorage.setItem('master_topping', JSON.stringify(window.masterTopping)); } catch (_) {}
                 }
-            }
-        }).catch(() => {});
+                if (varRes.status === 'fulfilled' && varRes.value && !window._menusLiveLoadedFromRTDB && (!window.masterVarian || window.masterVarian.length === 0)) {
+                    window.masterVarian = Array.isArray(varRes.value) ? varRes.value : Object.values(varRes.value);
+                    try { localStorage.setItem('master_varian', JSON.stringify(window.masterVarian)); } catch (_) {}
+                }
+            }).catch(() => {});
+        }
     } catch (err) {
         // Fallback diam ke localStorage jika offline penuh dan belum pernah tercache SW
     }
@@ -856,31 +920,47 @@ window.tutupModalPwaInstallGuide = () => {
 };
 
 try {
-    updateSWInstance = registerSW({
-        immediate: true,
-        onNeedRefresh() {
-            window.terapkanUpdatePWA(true);
-        },
-        onOfflineReady() {
-            console.log('[PWA] Cache offline Mainstay POS siap digunakan (Stale-While-Revalidate aktif).');
-        },
-        onRegisteredSW(_swUrl, registration) {
-            if (registration) {
-                window.mainstaySWRegistration = registration;
-                if ('sync' in registration) {
-                    window.daftarBackgroundSync = () => registration.sync.register('sync-pos-orders').catch(() => {});
-                }
-                if (registration.waiting) {
-                    window.terapkanUpdatePWA(true);
-                }
-                setInterval(() => {
-                    if (navigator.onLine) {
-                        registration.update().catch(() => {});
+    const isProdBuild = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.PROD;
+    if (isProdBuild) {
+        updateSWInstance = registerSW({
+            immediate: true,
+            onNeedRefresh() {
+                window.terapkanUpdatePWA(true);
+            },
+            onOfflineReady() {
+                console.log('[PWA] Cache offline Mainstay POS siap digunakan (Stale-While-Revalidate aktif).');
+            },
+            onRegisteredSW(_swUrl, registration) {
+                if (registration) {
+                    window.mainstaySWRegistration = registration;
+                    if ('sync' in registration) {
+                        window.daftarBackgroundSync = () => registration.sync.register('sync-pos-orders').catch(() => {});
                     }
-                }, 60 * 60 * 1000);
+                    if (registration.waiting) {
+                        window.terapkanUpdatePWA(true);
+                    }
+                    setInterval(() => {
+                        if (navigator.onLine) {
+                            registration.update().catch(() => {});
+                        }
+                    }, 60 * 60 * 1000);
+                }
             }
+        });
+    } else if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then((regs) => {
+            regs.forEach((reg) => {
+                reg.unregister().catch(() => {});
+            });
+        }).catch(() => {});
+        if (window.caches && typeof window.caches.keys === 'function') {
+            window.caches.keys().then((keys) => {
+                keys.filter((k) => /workbox-precache/i.test(k)).forEach((k) => {
+                    window.caches.delete(k).catch(() => {});
+                });
+            }).catch(() => {});
         }
-    });
+    }
 
     if ('serviceWorker' in navigator && !window._swCatalogRevalidateListenerBound) {
         window._swCatalogRevalidateListenerBound = true;
@@ -980,6 +1060,315 @@ window.installMainstayPWA = async () => {
     }
 };
 
+// =========================================================================
+// PWA ENHANCEMENTS: APP BADGING, STORAGE QUOTA, SHORTCUTS, FILE HANDLER & BARCODE DETECTOR
+// =========================================================================
+window.updateMainstayAppBadge = (overridePendingCount = null) => {
+    try {
+        if (typeof navigator === 'undefined') return;
+        const canSet = typeof navigator.setAppBadge === 'function';
+        const canClear = typeof navigator.clearAppBadge === 'function';
+        if (!canSet && !canClear) return;
+
+        const role = typeof currentRole !== 'undefined' ? currentRole : (localStorage.getItem('mainstay_session_role') || 'customer');
+        const pendingOrders = overridePendingCount !== null
+            ? Number(overridePendingCount || 0)
+            : Number(window._prevKasirPendingCount || 0);
+        let offlineQueueCount = 0;
+        try {
+            if (window.posSyncEngine && typeof window.posSyncEngine.getPendingQueue === 'function') {
+                offlineQueueCount = window.posSyncEngine.getPendingQueue().length;
+            }
+        } catch (_) {}
+
+        const totalBadge = (role === 'kasir' || role === 'owner')
+            ? Math.max(0, pendingOrders + offlineQueueCount)
+            : Math.max(0, offlineQueueCount);
+
+        if (totalBadge > 0 && canSet) {
+            navigator.setAppBadge(totalBadge).catch(() => {});
+        } else if (canClear) {
+            navigator.clearAppBadge().catch(() => {});
+        }
+    } catch (_) {}
+};
+
+window._formatPwaBytes = (bytes) => {
+    const n = Number(bytes || 0);
+    if (!Number.isFinite(n) || n <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    const idx = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+    const val = n / Math.pow(1024, idx);
+    return `${val >= 10 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
+};
+
+window.pwaStorageManager = {
+    async estimate() {
+        const supported = typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function';
+        let usage = 0;
+        let quota = 0;
+        let persisted = false;
+        let cacheNames = [];
+        let imageCacheEntries = 0;
+        if (supported) {
+            try {
+                const est = await navigator.storage.estimate();
+                usage = Number(est?.usage || 0);
+                quota = Number(est?.quota || 0);
+            } catch (_) {}
+            try {
+                if (typeof navigator.storage.persisted === 'function') {
+                    persisted = Boolean(await navigator.storage.persisted());
+                }
+            } catch (_) {}
+        }
+        try {
+            if (typeof caches !== 'undefined') {
+                cacheNames = await caches.keys();
+                const imgCaches = cacheNames.filter(k =>
+                    k.startsWith('mainstay-pos-menu-images-swr') || k === 'mainstay-pos-images-cache'
+                );
+                for (const name of imgCaches) {
+                    const c = await caches.open(name);
+                    const keys = await c.keys();
+                    imageCacheEntries += keys.length;
+                }
+            }
+        } catch (_) {}
+        const percent = quota > 0 ? Math.min(100, Math.max(0, (usage / quota) * 100)) : 0;
+        return { supported, usage, quota, percent, persisted, cacheNames, imageCacheEntries };
+    },
+    async requestPersist() {
+        try {
+            if (navigator.storage && typeof navigator.storage.persist === 'function') {
+                const granted = await navigator.storage.persist();
+                if (typeof window.tampilkanNotifikasi === 'function') {
+                    window.tampilkanNotifikasi(
+                        granted ? 'Penyimpanan offline kini dilindungi (permanen).' : 'Browser belum mengizinkan mode penyimpanan permanen.',
+                        granted ? 'success' : 'info'
+                    );
+                }
+                await this.renderCard();
+                return granted;
+            }
+        } catch (_) {}
+        return false;
+    },
+    async clearImageCache() {
+        try {
+            if (typeof caches === 'undefined') return 0;
+            const keys = await caches.keys();
+            const targets = keys.filter(k =>
+                k.startsWith('mainstay-pos-menu-images-swr') || k === 'mainstay-pos-images-cache'
+            );
+            for (const name of targets) {
+                await caches.delete(name);
+            }
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi(
+                    targets.length > 0
+                        ? `Cache gambar berhasil dibersihkan (${targets.length} bucket). Data transaksi & offline tetap aman.`
+                        : 'Cache gambar sudah kosong.',
+                    'success'
+                );
+            }
+            await this.renderCard();
+            return targets.length;
+        } catch (err) {
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi('Gagal membersihkan cache gambar: ' + (err?.message || err), 'error');
+            }
+            return 0;
+        }
+    },
+    async renderCard(containerId = 'pwa-storage-quota-card') {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        const info = await this.estimate();
+        const isStandalone = typeof isStandalonePWA === 'function' ? isStandalonePWA() : false;
+        const barColor = info.percent >= 85 ? 'bg-rose-500' : (info.percent >= 60 ? 'bg-amber-500' : 'bg-emerald-500');
+        el.innerHTML = `
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+                <div class="flex items-start justify-between gap-2 flex-wrap">
+                    <div class="min-w-0">
+                        <h3 class="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                            <i class="fa-solid fa-hard-drive text-amber-500"></i> Penyimpanan Offline &amp; PWA
+                        </h3>
+                        <p class="text-[10px] font-bold text-slate-500 mt-0.5">
+                            ${info.supported
+                                ? `${window._formatPwaBytes(info.usage)} terpakai dari ${window._formatPwaBytes(info.quota)} • ${info.imageCacheEntries} gambar di cache`
+                                : 'Estimasi kuota penyimpanan tidak didukung browser ini'}
+                        </p>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${info.persisted ? 'bg-emerald-100 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}">
+                        ${info.persisted ? 'Permanen' : 'Standar'}
+                    </span>
+                </div>
+                ${info.supported ? `
+                    <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div class="h-full rounded-full transition-all duration-300 ${barColor}" style="width:${Math.max(info.usage > 0 ? 2 : 0, Math.round(info.percent * 10) / 10)}%"></div>
+                    </div>
+                ` : ''}
+                <div class="flex items-center flex-wrap gap-2">
+                    <button type="button" onclick="window.pwaStorageManager.clearImageCache()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 text-[10px] font-black transition cursor-pointer flex items-center gap-1.5">
+                        <i class="fa-solid fa-broom text-slate-500"></i> Bersihkan Cache Gambar
+                    </button>
+                    <button type="button" onclick="window.pwaStorageManager.renderCard()" class="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 active:scale-95 text-slate-600 text-[10px] font-black transition cursor-pointer flex items-center gap-1.5">
+                        <i class="fa-solid fa-rotate text-[9px]"></i> Cek Ulang
+                    </button>
+                    ${!info.persisted && info.supported ? `
+                        <button type="button" onclick="window.pwaStorageManager.requestPersist()" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 active:scale-95 text-indigo-700 text-[10px] font-black transition cursor-pointer flex items-center gap-1.5">
+                            <i class="fa-solid fa-shield-halved text-[9px]"></i> Lindungi Penyimpanan
+                        </button>
+                    ` : ''}
+                    ${!isStandalone ? `
+                        <button type="button" onclick="window.installMainstayPWA()" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-slate-900 text-[10px] font-black transition cursor-pointer flex items-center gap-1.5 ml-auto">
+                            <i class="fa-solid fa-download text-[9px]"></i> Pasang Aplikasi
+                        </button>
+                    ` : ''}
+                </div>
+            </div>
+        `;
+    }
+};
+
+window.scanQrImageNativeFirst = async (file) => {
+    if (!file || typeof window === 'undefined' || !('BarcodeDetector' in window)) return null;
+    try {
+        const supportedFormats = typeof window.BarcodeDetector.getSupportedFormats === 'function'
+            ? await window.BarcodeDetector.getSupportedFormats()
+            : ['qr_code'];
+        if (Array.isArray(supportedFormats) && !supportedFormats.includes('qr_code')) return null;
+        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        let source = null;
+        if (typeof createImageBitmap === 'function') {
+            source = await createImageBitmap(file);
+        }
+        if (!source) return null;
+        try {
+            const barcodes = await detector.detect(source);
+            const first = Array.isArray(barcodes) ? barcodes.find(b => b && b.rawValue) : null;
+            return first ? String(first.rawValue) : null;
+        } finally {
+            if (source && typeof source.close === 'function') source.close();
+        }
+    } catch (_) {
+        return null;
+    }
+};
+
+window._pendingPwaBackupFile = null;
+window._consumePendingPwaBackupFile = () => {
+    const file = window._pendingPwaBackupFile;
+    if (!file) return false;
+    const role = typeof currentRole !== 'undefined' ? currentRole : (localStorage.getItem('mainstay_session_role') || 'customer');
+    if (role !== 'owner') {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('File backup siap! Silakan login sebagai Master Owner untuk memulihkan database.', 'info', 4500);
+        }
+        if (typeof window.bukaMenuAbsen === 'function') window.bukaMenuAbsen();
+        else if (typeof window.openModalLogin === 'function') window.openModalLogin();
+        return false;
+    }
+    window._pendingPwaBackupFile = null;
+    if (window.mainstayBackupEngine && typeof window.mainstayBackupEngine.restoreFromFileInput === 'function') {
+        if (typeof window.openPanel === 'function') {
+            try { window.openPanel('panel-database'); } catch (_) {}
+        }
+        setTimeout(() => {
+            window.mainstayBackupEngine.restoreFromFileInput({ files: [file], value: '' });
+        }, 250);
+        return true;
+    }
+    return false;
+};
+
+if (typeof window !== 'undefined' && 'launchQueue' in window && typeof window.launchQueue.setConsumer === 'function') {
+    try {
+        window.launchQueue.setConsumer(async (launchParams) => {
+            const files = launchParams && Array.isArray(launchParams.files) ? launchParams.files : [];
+            if (!files.length) return;
+            try {
+                const fileHandle = files[0];
+                const file = await fileHandle.getFile();
+                if (file) {
+                    window._pendingPwaBackupFile = file;
+                    window._consumePendingPwaBackupFile();
+                }
+            } catch (err) {
+                console.warn('[PWA] launchQueue file read error:', err);
+            }
+        });
+    } catch (_) {}
+}
+
+window.handlePwaLaunchParams = () => {
+    if (window._pwaLaunchHandled) return;
+    window._pwaLaunchHandled = true;
+    try {
+        const sp = new URLSearchParams(window.location.search || '');
+        const viewParam = String(sp.get('view') || '').trim().toLowerCase();
+        const actionParam = String(sp.get('action') || '').trim().toLowerCase();
+        if (!viewParam && !actionParam) return;
+
+        let handled = false;
+        if (viewParam === 'customer') {
+            if (typeof window.switchRoleView === 'function') {
+                window.switchRoleView('customer');
+            } else {
+                const vc = document.getElementById('view-customer');
+                const vk = document.getElementById('view-kasir');
+                const vo = document.getElementById('view-owner');
+                if (vc) vc.classList.remove('hidden');
+                if (vk) vk.classList.add('hidden');
+                if (vo) vo.classList.add('hidden');
+            }
+            handled = true;
+        }
+        if (actionParam === 'login') {
+            setTimeout(() => {
+                if (typeof window.openModalLogin === 'function') {
+                    window.openModalLogin();
+                } else {
+                    const m = document.getElementById('modal-login') || document.getElementById('modal-login-absen');
+                    if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
+                }
+            }, 180);
+            handled = true;
+        }
+        if (actionParam === 'import-backup') {
+            setTimeout(() => {
+                if (!window._consumePendingPwaBackupFile()) {
+                    const role = typeof currentRole !== 'undefined' ? currentRole : (localStorage.getItem('mainstay_session_role') || 'customer');
+                    if (role === 'owner' && typeof window.openPanel === 'function') {
+                        window.openPanel('panel-database');
+                    } else if (typeof window.tampilkanNotifikasi === 'function') {
+                        window.tampilkanNotifikasi('Silakan login sebagai Master Owner untuk membuka & memulihkan file backup.', 'info', 4000);
+                    }
+                }
+            }, 250);
+            handled = true;
+        }
+
+        if (handled && window.history && typeof window.history.replaceState === 'function') {
+            sp.delete('view');
+            sp.delete('action');
+            const qs = sp.toString();
+            const cleanUrl = `${window.location.pathname}${qs ? '?' + qs : ''}${window.location.hash || ''}`;
+            window.history.replaceState({}, '', cleanUrl);
+        }
+    } catch (err) {
+        console.warn('[PWA] handlePwaLaunchParams note:', err);
+    }
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => {
+        if (typeof window.handlePwaLaunchParams === 'function') window.handlePwaLaunchParams();
+        if (typeof window.updateMainstayAppBadge === 'function') window.updateMainstayAppBadge();
+    }, 350);
+});
+
 // 1. FIREBASE CONFIGURATION (Sesuai Blueprint)
 const firebaseConfig = {
     apiKey: "AIzaSyAwBNnNulXL2MA1QGUOu1BAEqnihqHFn0o",
@@ -1010,16 +1399,20 @@ if (oauthApp && oauthFirebaseConfig?.firestoreDatabaseId) {
         firestoreDb = getFirestore(oauthApp, oauthFirebaseConfig.firestoreDatabaseId);
         window.firestoreDb = firestoreDb;
         if (typeof window !== 'undefined') {
-            (async () => {
-                try {
-                    await fsGetDocFromServer(fsDoc(firestoreDb, 'test', 'connection'));
-                } catch (err) {
-                    const msg = err instanceof Error ? err.message : String(err || '');
-                    if (msg.includes('the client is offline')) {
-                        console.error('Please check your Firebase configuration.');
+            const _savedR = (() => { try { return localStorage.getItem('mainstay_session_role'); } catch (_) { return ''; } })();
+            const _isStaffLike = _savedR === 'owner' || _savedR === 'kasir' || (() => { try { return localStorage.getItem('mainstay_is_kasir_open') === 'true' || localStorage.getItem('mainstay_master_owner_jump') === '1'; } catch (_) { return false; } })();
+            if (_isStaffLike) {
+                (async () => {
+                    try {
+                        await fsGetDocFromServer(fsDoc(firestoreDb, 'test', 'connection'));
+                    } catch (err) {
+                        const msg = err instanceof Error ? err.message : String(err || '');
+                        if (msg.includes('the client is offline')) {
+                            console.error('Please check your Firebase configuration.');
+                        }
                     }
-                }
-            })();
+                })();
+            }
         }
     } catch (fsInitErr) {
         console.warn('Firestore init warning:', fsInitErr);
@@ -1073,6 +1466,9 @@ let _activeScopeMode = 'full';
 window._renderAllGoogleWorkspaceSections = () => {
     if (document.getElementById('db-google-unified-auth-card') && typeof window.renderUnifiedGoogleAuthCard === 'function') {
         window.renderUnifiedGoogleAuthCard();
+    }
+    if (typeof window.renderShiftCloseDriveStatusCard === 'function') {
+        window.renderShiftCloseDriveStatusCard();
     }
     if (document.getElementById('db-drive-status-card') && typeof window.renderGoogleDriveBackupSection === 'function') {
         window.renderGoogleDriveBackupSection();
@@ -2535,10 +2931,44 @@ window.posSyncEngine = {
         }
     },
     
-    savePendingQueue: (queue) => {
+    MAX_RETRIES: 8,
+
+    _pruneOfflineOrdersForQuota: () => {
         try {
-            localStorage.setItem('mainstay_pos_sync_queue', JSON.stringify(queue || []));
-        } catch(e) {}
+            const raw = localStorage.getItem('mainstay_offline_orders');
+            if (!raw) return;
+            const list = JSON.parse(raw);
+            if (!Array.isArray(list)) return;
+            const unsynced = list.filter(o => o && (!o.synced || o.isOffline));
+            const synced = list.filter(o => o && o.synced && !o.isOffline).slice(0, 60);
+            localStorage.setItem('mainstay_offline_orders', JSON.stringify([...unsynced, ...synced]));
+        } catch (e) {}
+    },
+
+    discardFailedItem: async (itemId) => {
+        const queue = window.posSyncEngine.getPendingQueue().filter(q => q.id !== itemId);
+        window.posSyncEngine.savePendingQueue(queue);
+        if (window.mainstayIndexedDB) {
+            try { await window.mainstayIndexedDB.deleteItem('pending_transactions', itemId); } catch (e) {}
+        }
+    },
+
+    savePendingQueue: (queue) => {
+        const data = JSON.stringify(queue || []);
+        try {
+            localStorage.setItem('mainstay_pos_sync_queue', data);
+        } catch (e) {
+            // Jika penuh (QuotaExceededError), pangkas riwayat order lokal yang sudah tersinkron lalu coba ulang
+            window.posSyncEngine._pruneOfflineOrdersForQuota();
+            try {
+                localStorage.setItem('mainstay_pos_sync_queue', data);
+            } catch (e2) {
+                console.error('[POS Sync Engine] Penyimpanan lokal penuh, gagal menyimpan antrean offline:', e2);
+                if (typeof window.tampilkanNotifikasi === 'function') {
+                    window.tampilkanNotifikasi('Memori lokal penuh! Data offline tetap dijaga di IndexedDB — segera online untuk sinkronisasi.', 'warning', 5500);
+                }
+            }
+        }
         if (typeof window.posSyncEngine.updateSyncUI === 'function') {
             window.posSyncEngine.updateSyncUI();
         }
@@ -2604,7 +3034,10 @@ window.posSyncEngine = {
         }
         
         const activeBranchId = window.ACTIVE_BRANCH_ID || 'pusat';
-        let queue = window.posSyncEngine.getPendingQueue().filter(q => !q.branchId || q.branchId === activeBranchId);
+        const allStoredQueue = window.posSyncEngine.getPendingQueue();
+        // Pertahankan antrean cabang lain agar tidak terhapus saat cabang aktif melakukan sinkronisasi
+        const otherBranchItems = allStoredQueue.filter(q => q && q.branchId && q.branchId !== activeBranchId);
+        let queue = allStoredQueue.filter(q => !q.branchId || q.branchId === activeBranchId);
 
         // Pulihkan antrean dari IndexedDB khusus cabang aktif
         if (window.mainstayIndexedDB) {
@@ -2622,7 +3055,7 @@ window.posSyncEngine = {
                         }
                     });
                     if (added) {
-                        window.posSyncEngine.savePendingQueue(queue);
+                        window.posSyncEngine.savePendingQueue([...otherBranchItems, ...queue]);
                     }
                 }
             } catch(e) {}
@@ -2651,10 +3084,48 @@ window.posSyncEngine = {
         let remainingQueue = [];
         let currentIndex = 0;
         
+        const nowMs = Date.now();
+        const applyMemberDeltaOrUpdate = async (phone, payload, pointsDelta = null, orderAmountDelta = 0) => {
+            if (!phone || !payload) return;
+            const memberRef = ref(db, `members/${phone}`);
+            if (typeof pointsDelta === 'number' && !Number.isNaN(pointsDelta)) {
+                await runTransaction(memberRef, (current) => {
+                    const base = (current && typeof current === 'object') ? current : {};
+                    const serverPts = Number(base.points ?? base.poin ?? payload.points ?? 0);
+                    const nextPts = current ? Math.max(0, serverPts + pointsDelta) : Math.max(0, Number(payload.points ?? payload.poin ?? 0));
+                    return {
+                        ...base,
+                        ...window.sanitizeForFirebase(payload),
+                        points: nextPts,
+                        poin: nextPts,
+                        totalOrders: current ? Number(base.totalOrders || 0) + 1 : Number(payload.totalOrders || 1),
+                        totalSpent: current ? Number(base.totalSpent || 0) + Math.max(0, Number(orderAmountDelta || 0)) : Number(payload.totalSpent || 0),
+                        lastActive: Math.max(Number(base.lastActive || 0), Number(payload.lastActive || Date.now()))
+                    };
+                });
+            } else {
+                await update(memberRef, window.sanitizeForFirebase(payload));
+            }
+        };
+
         for (const item of queue) {
             currentIndex++;
+            // Pada auto-sync, hormati exponential backoff & hentikan retry otomatis bila sudah melewati batas maksimum
+            if (!isManualClick && (item.status === 'failed' || (Number(item.nextRetryAt || 0) > nowMs))) {
+                remainingQueue.push(item);
+                continue;
+            }
             try {
-                window.posSyncEngine.showProactiveBanner(`🌐 Sinkronisasi Cloud Berjalan...`, `Mengunggah data (${currentIndex}/${totalItems}): ${item.type === 'order' ? 'Pesanan #' + (item.id || '') : (item.type === 'attendance' ? 'Absensi Staf' : (item.type === 'cashflow' ? 'Arus Kas Laci' : 'Poin Member'))}`, 'syncing');
+                const labelMap = {
+                    order: 'Pesanan #' + (item.id || ''),
+                    attendance: 'Absensi Staf',
+                    cashflow: 'Arus Kas Laci',
+                    waste: 'Log Waste',
+                    complimentary: 'Log Suguhan',
+                    shift_report: 'Laporan Tutup Shift',
+                    member: 'Poin Member'
+                };
+                window.posSyncEngine.showProactiveBanner(`🌐 Sinkronisasi Cloud Berjalan...`, `Mengunggah data (${currentIndex}/${totalItems}): ${labelMap[item.type] || 'Data Offline'}`, 'syncing');
 
                 if (item.type === 'order') {
                     // Ambil status dan data pesanan paling mutakhir dari memori atau penyimpanan offline lokal
@@ -2683,16 +3154,41 @@ window.posSyncEngine = {
                         syncedAt: new Date().toISOString() 
                     };
                     
-                    // 1. Simpan ke Firebase Realtime Database (/orders) dengan ID unik konsisten (BUKAN push duplikat)
+                    // Deteksi konflik ID sebelum menimpa pesanan yang sudah ada di server
+                    let targetCloudKey = item.id;
+                    try {
+                        const existingSnap = await get(ref(db, `orders/${item.id}`));
+                        if (existingSnap && existingSnap.exists()) {
+                            const existing = existingSnap.val() || {};
+                            const cloudTs = Number(existing.timestamp || existing.createdAt || 0);
+                            const localTs = Number(orderData.timestamp || orderData.createdAt || 0);
+                            const differentOrder = cloudTs > 0 && localTs > 0 && Math.abs(cloudTs - localTs) > 60000
+                                && String(existing.customerName || '') !== String(orderData.customerName || '');
+                            if (differentOrder) {
+                                const suffix = String(localTs || Date.now()).slice(-5);
+                                targetCloudKey = `${item.id}-OFF-${suffix}`;
+                                orderData.orderId = targetCloudKey;
+                                orderData.conflictResolvedFrom = item.id;
+                            } else if (Number(existing.updatedAt || 0) > Number(orderData.updatedAt || 0) && existing.status) {
+                                // Pertahankan status terbaru dari server agar tidak turun ke status lama
+                                orderData.status = existing.status;
+                                orderData.updatedAt = existing.updatedAt;
+                            }
+                        }
+                    } catch (_) {}
+
+                    // 1. Simpan ke Firebase Realtime Database (/orders) dengan key aman
                     const cloudOrderPayload = window.sanitizeOrderForCloud(orderData);
-                    await set(ref(db, `orders/${item.id}`), cloudOrderPayload);
+                    await set(ref(db, `orders/${targetCloudKey}`), cloudOrderPayload);
                     
-                    // 2. Simpan ke node transaksi dengan ID konsisten
-                    await set(ref(db, `transaksi/${item.id}`), cloudOrderPayload);
+                    // 2. Simpan ke node transaksi dengan key konsisten
+                    await set(ref(db, `transaksi/${targetCloudKey}`), cloudOrderPayload);
                     
-                    // 3. Update member atau non-member jika ada di extra
+                    // 3. Update member (delta atomik via runTransaction bila tersedia) atau non-member
                     if (item.extra && item.extra.memberPhone && item.extra.memberPayload) {
-                        await update(ref(db, `members/${item.extra.memberPhone}`), window.sanitizeForFirebase(item.extra.memberPayload));
+                        const deltaPts = typeof item.extra.memberPointsDelta === 'number' ? item.extra.memberPointsDelta : null;
+                        const deltaAmt = Number(item.extra.orderAmountDelta || targetTotal || 0);
+                        await applyMemberDeltaOrUpdate(item.extra.memberPhone, item.extra.memberPayload, deltaPts, deltaAmt);
                         if (window.cachedMembers) {
                             window.cachedMembers[item.extra.memberPhone] = item.extra.memberPayload;
                         }
@@ -2714,20 +3210,19 @@ window.posSyncEngine = {
                     try {
                         let savedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
                         if (Array.isArray(savedOffline)) {
-                            savedOffline = savedOffline.map(o => (o.orderId === item.id || o.id === item.id) ? { ...o, ...orderData, synced: true, isOffline: false } : o);
+                            savedOffline = savedOffline.map(o => (o.orderId === item.id || o.id === item.id) ? { ...o, ...orderData, firebaseKey: targetCloudKey, synced: true, isOffline: false } : o);
                             localStorage.setItem('mainstay_offline_orders', JSON.stringify(savedOffline));
                         }
                     } catch(e) {}
                     
                     // Update juga di memori runtime agar sinkron instan
                     if (typeof globalOrders === 'object' && globalOrders) {
-                        globalOrders[item.id] = orderData;
+                        globalOrders[targetCloudKey] = { ...orderData, firebaseKey: targetCloudKey };
                     }
                     if (typeof window.markTrackedCustomerOrderSynced === 'function') {
-                        window.markTrackedCustomerOrderSynced(item.id, { ...orderData, firebaseKey: item.id });
+                        window.markTrackedCustomerOrderSynced(item.id, { ...orderData, firebaseKey: targetCloudKey });
                     }
 
-                    // Hapus item dari IndexedDB setelah sukses diunggah ke Firebase
                     if (window.mainstayIndexedDB) {
                         try {
                             await window.mainstayIndexedDB.deleteItem('pending_transactions', item.id);
@@ -2737,23 +3232,26 @@ window.posSyncEngine = {
                     syncedCount++;
                 } else if (item.type === 'member') {
                     if (item.payload && item.payload.phone) {
-                        await update(ref(db, `members/${item.payload.phone}`), window.sanitizeForFirebase(item.payload));
+                        const deltaPts = typeof item.extra?.memberPointsDelta === 'number'
+                            ? item.extra.memberPointsDelta
+                            : (typeof item.payload.pointsDelta === 'number' ? item.payload.pointsDelta : null);
+                        await applyMemberDeltaOrUpdate(item.payload.phone, item.payload, deltaPts, Number(item.extra?.orderAmountDelta || 0));
                         if (window.mainstayIndexedDB) {
-                            try {
-                                await window.mainstayIndexedDB.deleteItem('pending_transactions', item.id);
-                            } catch(e) {}
+                            try { await window.mainstayIndexedDB.deleteItem('pending_transactions', item.id); } catch(e) {}
                         }
                         syncedCount++;
                     }
                 } else if (item.type === 'attendance') {
                     if (item.payload) {
-                        const tgl = item.payload.tanggal || new Date().toISOString().split('T')[0];
-                        const logKey = item.payload.timestamp || Date.now();
+                        const attTs = Number(item.payload.timestamp || item.timestamp || Date.now());
+                        const wibFallbackDate = typeof window.getWibDateIso === 'function'
+                            ? window.getWibDateIso(attTs)
+                            : new Date(attTs + 7 * 3600000).toISOString().split('T')[0];
+                        const tgl = item.payload.tanggal || wibFallbackDate;
+                        const logKey = String(item.payload.timestamp || item.payload.id || item.timestamp || item.id);
                         await set(ref(db, `attendance/${tgl}/${logKey}`), window.sanitizeForFirebase(item.payload));
                         if (window.mainstayIndexedDB) {
-                            try {
-                                await window.mainstayIndexedDB.deleteItem('pending_transactions', item.id);
-                            } catch(e) {}
+                            try { await window.mainstayIndexedDB.deleteItem('pending_transactions', item.id); } catch(e) {}
                         }
                         syncedCount++;
                     }
@@ -2774,30 +3272,58 @@ window.posSyncEngine = {
                             }));
                         }
                         if (window.mainstayIndexedDB) {
-                            try {
-                                await window.mainstayIndexedDB.deleteItem('pending_transactions', item.id);
-                            } catch(e) {}
+                            try { await window.mainstayIndexedDB.deleteItem('pending_transactions', item.id); } catch(e) {}
                         }
                         syncedCount++;
                     }
+                } else if (item.type === 'waste' && item.payload) {
+                    const wId = String(item.payload.id || item.id);
+                    await set(ref(db, `waste_logs/${wId}`), window.sanitizeForFirebase(item.payload));
+                    if (window.mainstayIndexedDB) {
+                        try { await window.mainstayIndexedDB.deleteItem('pending_transactions', item.id); } catch(e) {}
+                    }
+                    syncedCount++;
+                } else if (item.type === 'complimentary' && item.payload) {
+                    const cId = String(item.payload.id || item.id);
+                    await set(ref(db, `complimentary_logs/${cId}`), window.sanitizeForFirebase(item.payload));
+                    if (window.mainstayIndexedDB) {
+                        try { await window.mainstayIndexedDB.deleteItem('pending_transactions', item.id); } catch(e) {}
+                    }
+                    syncedCount++;
+                } else if (item.type === 'shift_report' && item.payload) {
+                    const sId = String(item.payload.id || item.id);
+                    await set(ref(db, `shift_reports/${sId}`), window.sanitizeForFirebase(item.payload));
+                    if (window.mainstayIndexedDB) {
+                        try { await window.mainstayIndexedDB.deleteItem('pending_transactions', item.id); } catch(e) {}
+                    }
+                    syncedCount++;
                 }
             } catch (err) {
                 console.warn(`[POS Sync Engine] Gagal sinkron item ${item.id}:`, err);
-                item.retries = (item.retries || 0) + 1;
+                const nextRetries = (item.retries || 0) + 1;
+                const backoffMs = Math.min(300000, 5000 * Math.pow(2, Math.max(0, nextRetries - 1)));
+                item.retries = nextRetries;
                 item.lastError = err.message || 'Network error';
+                item.nextRetryAt = Date.now() + backoffMs;
+                item.status = nextRetries >= window.posSyncEngine.MAX_RETRIES ? 'failed' : 'pending';
                 remainingQueue.push(item);
+                if (window.mainstayIndexedDB) {
+                    window.mainstayIndexedDB.putItem('pending_transactions', item).catch(() => {});
+                }
                 if (window.clientErrorLogger) {
                     window.clientErrorLogger.logError('OFFLINE_TRANSACTION_SYNC_FAILURE', err.message || 'Gagal sinkron item offline', {
                         itemId: item.id,
                         itemType: item.type,
-                        retries: item.retries
+                        retries: item.retries,
+                        status: item.status
                     });
                 }
             }
         }
         
         window.posSyncEngine.isSyncing = false;
-        window.posSyncEngine.savePendingQueue(remainingQueue);
+        // Gabungkan kembali antrean cabang lain agar tidak pernah ikut terhapus
+        window.posSyncEngine.savePendingQueue([...otherBranchItems, ...remainingQueue]);
 
         // Unggah log error ke server secara otomatis
         if (window.clientErrorLogger) {
@@ -2816,7 +3342,7 @@ window.posSyncEngine = {
             // Tampilkan Proactive Success Banner
             window.posSyncEngine.showProactiveBanner(
                 `✅ Sinkronisasi Cloud Selesai!`,
-                `${syncedCount} data offline (pesanan, absensi, laci kas, poin member) berhasil diunggah ke database utama tanpa konflik.`,
+                `${syncedCount} data offline berhasil diunggah ke database utama dengan deteksi konflik & pembaruan poin atomik.`,
                 'success'
             );
             
@@ -2914,6 +3440,7 @@ window.posSyncEngine = {
 
         const queue = window.posSyncEngine.getPendingQueue();
         const pendingCount = queue.length;
+        const failedCount = queue.filter(q => q && q.status === 'failed').length;
         const isSyncing = window.posSyncEngine.isSyncing;
         
         // 1. Header POS Kasir
@@ -2932,6 +3459,9 @@ window.posSyncEngine = {
             } else if (!isOnline) {
                 dot.className = "w-2 h-2 rounded-full bg-rose-400 animate-pulse";
                 text.innerText = "Mode Offline";
+            } else if (failedCount > 0) {
+                dot.className = "w-2 h-2 rounded-full bg-rose-500 animate-pulse";
+                text.innerText = `${failedCount} Gagal Sync`;
             } else if (pendingCount > 0) {
                 dot.className = "w-2 h-2 rounded-full bg-amber-400 animate-pulse";
                 text.innerText = "Ada Antrean Offline";
@@ -2944,7 +3474,7 @@ window.posSyncEngine = {
         if (badge) {
             if (pendingCount > 0) {
                 badge.classList.remove('hidden');
-                badge.innerText = `${pendingCount} antrean`;
+                badge.innerText = failedCount > 0 ? `${pendingCount} (${failedCount} gagal)` : `${pendingCount} antrean`;
             } else {
                 badge.classList.add('hidden');
             }
@@ -2955,17 +3485,28 @@ window.posSyncEngine = {
             if (!isOnline || pendingCount > 0) {
                 banner.classList.remove('hidden');
                 if (bannerTitle) {
-                    bannerTitle.innerText = !isOnline ? "Mode Offline Aktif (POS Siap Digunakan)" : "Ada Transaksi Offline Menunggu Sinkron";
+                    bannerTitle.innerText = !isOnline
+                        ? "Mode Offline Aktif (POS Siap Digunakan)"
+                        : (failedCount > 0 ? "Ada Transaksi Gagal Sinkron" : "Ada Transaksi Offline Menunggu Sinkron");
                 }
                 if (bannerSub) {
-                    bannerSub.innerText = isSyncing ? "Sedang mengunggah transaksi ke cloud..." : (!isOnline ? "Transaksi tetap tersimpan di lokal & otomatis disinkronkan saat online" : "Internet telah tersambung, klik Sinkronkan untuk memperbarui data cloud");
+                    bannerSub.innerText = isSyncing
+                        ? "Sedang mengunggah transaksi ke cloud..."
+                        : (!isOnline
+                            ? "Transaksi tetap tersimpan di lokal & otomatis disinkronkan saat online"
+                            : (failedCount > 0
+                                ? `${failedCount} data melewati batas coba otomatis. Klik Sinkronkan untuk mengulang.`
+                                : "Internet telah tersambung, klik Sinkronkan untuk memperbarui data cloud"));
                 }
                 if (bannerCounter) {
-                    bannerCounter.innerText = `${pendingCount} Tertunda`;
+                    bannerCounter.innerText = failedCount > 0 ? `${pendingCount} (${failedCount} Gagal)` : `${pendingCount} Tertunda`;
                 }
             } else {
                 banner.classList.add('hidden');
             }
+        }
+        if (typeof window.updateMainstayAppBadge === 'function') {
+            window.updateMainstayAppBadge();
         }
     }
 };
@@ -3012,19 +3553,31 @@ window.pwaTriggerSync = async (source = 'auto') => {
     }
 };
 
-// 1. Probe aktif untuk mendeteksi pemulihan internet nyata pada mode PWA
+// 1. Probe aktif anti lie-fi dengan backoff agar tidak membebani baterai/jaringan
 let isPwaProbing = false;
 setInterval(async () => {
     if (window._isPrintingNow || !window.posSyncEngine || window.posSyncEngine.isSyncing) return;
     const queue = window.posSyncEngine.getPendingQueue();
     if (queue.length === 0) return;
 
+    const nowMs = Date.now();
+    const hasDueItems = queue.some(q => q && q.status !== 'failed' && Number(q.nextRetryAt || 0) <= nowMs);
+    if (!hasDueItems) return;
+
     if (navigator.onLine && !isPwaProbing) {
         isPwaProbing = true;
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 4000) : null;
         try {
-            // Probe nyata ke server untuk memverifikasi paket data benar-benar bisa lewat
-            const res = await fetch('./logo-192.png?probe=' + Date.now(), { method: 'HEAD', cache: 'no-store' });
-            if (res.ok) {
+            // Bypass cache Service Worker (x-sw-bypass & ?probe=) agar respons 200 benar-benar dari jaringan nyata
+            const res = await fetch('./logo-192.png?probe=' + Date.now(), {
+                method: 'HEAD',
+                cache: 'no-store',
+                headers: { 'x-sw-bypass': '1' },
+                ...(controller ? { signal: controller.signal } : {})
+            });
+            const fromOfflineSw = res.headers && res.headers.get('x-sw-offline') === '1';
+            if (res.ok && !fromOfflineSw) {
                 if (!window._lastDeviceOnlineStatus) {
                     window._lastDeviceOnlineStatus = true;
                     if (typeof window.perbaruiIndikatorKoneksi === 'function') {
@@ -3033,13 +3586,14 @@ setInterval(async () => {
                 }
                 window.pwaTriggerSync('heartbeat-probe');
             }
-        } catch(err) {
+        } catch (err) {
             // Masih offline nyata
         } finally {
+            if (timer) clearTimeout(timer);
             isPwaProbing = false;
         }
     }
-}, 4000);
+}, 5000);
 
 // 2. Event Listener PWA Saat Pengguna Membuka Kembali Aplikasi (Resume/Foreground)
 document.addEventListener('visibilitychange', () => {
@@ -3416,7 +3970,33 @@ window.getPreOrderOperationalConfig = () => {
     const rawRemind = Number(s.preorder_remind_before_minutes);
     const remindBeforeMinutes = Number.isFinite(rawRemind) && rawRemind >= 15 ? Math.min(240, Math.round(rawRemind)) : 60;
     const qrisAutoCancelEnabled = s.qris_auto_cancel_enabled !== false;
-    return { jamBuka, jamTutup, minLeadMinutes, qrisTimeoutMinutes, remindBeforeMinutes, qrisAutoCancelEnabled };
+    const rawMinNom = Number(s.preorder_min_nominal);
+    const minNominal = Number.isFinite(rawMinNom) && rawMinNom > 0 ? Math.round(rawMinNom) : 0;
+    const rawMinQty = Number(s.preorder_min_qty);
+    const minQty = Number.isFinite(rawMinQty) && rawMinQty > 0 ? Math.round(rawMinQty) : 0;
+    return { jamBuka, jamTutup, minLeadMinutes, qrisTimeoutMinutes, remindBeforeMinutes, qrisAutoCancelEnabled, minNominal, minQty };
+};
+
+window.validatePreOrderMinimums = (totalNominal = 0, totalQty = 0) => {
+    const cfg = window.getPreOrderOperationalConfig();
+    const nom = Math.max(0, Number(totalNominal) || 0);
+    const qty = Math.max(0, Number(totalQty) || 0);
+    const rp = (n) => (typeof window.formatRupiah === 'function' ? window.formatRupiah(n) : ('Rp ' + Number(n || 0).toLocaleString('id-ID')));
+    if (cfg.minNominal > 0 && nom < cfg.minNominal) {
+        return {
+            valid: false,
+            code: 'min_nominal',
+            reason: `Minimal pembelian Pre-Order adalah ${rp(cfg.minNominal)} (saat ini ${rp(nom)}). Tambahkan pesanan lagi untuk melanjutkan Pre-Order.`
+        };
+    }
+    if (cfg.minQty > 0 && qty < cfg.minQty) {
+        return {
+            valid: false,
+            code: 'min_qty',
+            reason: `Minimal jumlah Pre-Order adalah ${cfg.minQty} cup/item (saat ini ${qty} item). Tambahkan pesanan lagi untuk melanjutkan Pre-Order.`
+        };
+    }
+    return { valid: true, cfg };
 };
 
 window.parseHHMMToMinutes = (hhmm, fallback = 600) => {
@@ -4152,12 +4732,16 @@ window.renderLabaD3Chart = (d) => {
     const omzet = Math.max(0, d.todayOmzet || 0);
     const hpp = Math.max(0, d.todayTotalHpp || 0);
     const beban = Math.max(0, d.todayExpenses || 0);
+    const waste = Math.max(0, d.todayWasteLoss || 0);
+    const suguhan = Math.max(0, (d.todayJamuanHpp || 0) + (d.todayPriveHpp || 0));
     const laba = d.labaBersih || 0;
 
     const data = [
         { label: 'Omzet', value: omzet, color: '#2563eb', bg: '#dbeafe', desc: 'Total Penjualan Selesai' },
         { label: 'HPP Bahan', value: hpp, color: '#f59e0b', bg: '#fef3c7', desc: 'Beban Pokok Penjualan (COGS)' },
         { label: 'Biaya Ops', value: beban, color: '#ef4444', bg: '#fee2e2', desc: 'Pengeluaran Kas Operasional' },
+        ...(waste > 0 ? [{ label: 'Waste', value: waste, color: '#fb7185', bg: '#ffe4e6', desc: 'Kerugian Bahan Rusak / Terbuang' }] : []),
+        ...(suguhan > 0 ? [{ label: 'Suguhan', value: suguhan, color: '#8b5cf6', bg: '#ede9fe', desc: 'HPP Jamuan & Prive Owner' }] : []),
         { label: 'Laba Bersih', value: Math.abs(laba), color: laba >= 0 ? '#10b981' : '#f43f5e', bg: laba >= 0 ? '#d1fae5' : '#ffe4e6', isNegative: laba < 0, desc: laba >= 0 ? 'Surplus Laba' : 'Defisit Operasional' }
     ];
 
@@ -4526,6 +5110,33 @@ window.bukaModalPerhitunganLaba = () => {
                     ${expenseItemsHtml}
                 </div>
             </div>
+
+            <!-- Komponen D: Kerugian Waste -->
+            <div class="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between gap-2">
+                <span class="font-black text-slate-800 text-xs flex items-center gap-1.5">
+                    <span class="w-5 h-5 rounded-md bg-pink-100 text-pink-700 flex items-center justify-center text-[10px] font-black">D</span>
+                    Kerugian Waste / Bahan Terbuang
+                </span>
+                <span class="font-black text-rose-600 text-sm tabular-nums">- ${formatRupiah(d.todayWasteLoss || 0)}</span>
+            </div>
+
+            <!-- Komponen E & F: Suguhan / Jamuan & Prive Owner -->
+            <div class="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="font-black text-slate-800 text-xs flex items-center gap-1.5">
+                        <span class="w-5 h-5 rounded-md bg-purple-100 text-purple-700 flex items-center justify-center text-[10px] font-black">E</span>
+                        HPP Suguhan &amp; Jamuan (Complimentary)
+                    </span>
+                    <span class="font-black text-purple-700 text-sm tabular-nums">- ${formatRupiah(d.todayJamuanHpp || 0)}</span>
+                </div>
+                <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                    <span class="font-bold text-slate-600 text-[11px] flex items-center gap-1.5">
+                        <span class="w-5 h-5 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center text-[10px] font-black">F</span>
+                        HPP Prive Owner (Ambil Sendiri)
+                    </span>
+                    <span class="font-black text-slate-700 text-xs tabular-nums">- ${formatRupiah(d.todayPriveHpp || 0)}</span>
+                </div>
+            </div>
         </div>
 
         <!-- Edukasi Owner -->
@@ -4533,7 +5144,7 @@ window.bukaModalPerhitunganLaba = () => {
             <i class="fa-solid fa-circle-info text-blue-500 mt-0.5 text-xs"></i>
             <div>
                 <strong>Ketepatan & Akurasi Sistem:</strong>
-                <p class="mt-0.5">Data omzet terhitung murni dari transaksi yang telah selesai. Biaya HPP dan pengeluaran kas kecil otomatis dikurangkan, dan bahan baku direkonsiliasi dengan kuantitas cup yang terorder untuk memastikan tidak ada kebocoran atau waste.</p>
+                <p class="mt-0.5">Laba bersih dihitung dari Omzet Selesai − HPP Bahan − Kas Operasional − Waste − Suguhan/Jamuan − Prive Owner. Pesanan suguhan dikecualikan dari omzet kasir agar buku kas tetap akurat.</p>
             </div>
         </div>
     `;
@@ -7450,6 +8061,13 @@ window.scanFotoQrAbsensi = async (fileInput) => {
         statusEl.textContent = 'Membaca QR Code dari gambar...';
     }
     try {
+        if (typeof window.scanQrImageNativeFirst === 'function') {
+            const nativeDecoded = await window.scanQrImageNativeFirst(file);
+            if (nativeDecoded) {
+                await window.handleStaffQrScanned(nativeDecoded);
+                return;
+            }
+        }
         const Html5QrcodeClass = window.Html5Qrcode || (typeof window.ensureHtml5QrcodeLoaded === 'function' ? await window.ensureHtml5QrcodeLoaded() : null);
         if (!Html5QrcodeClass) throw new Error('Library QR scanner tidak tersedia.');
         if (window._absenQrScanner && window._absenQrScanner.isScanning) {
@@ -8051,6 +8669,46 @@ window.eksekusiSimpanAbsensi = async (staffAbsen, tipeAbsen, fotoBase64) => {
     const tglDatabase = `${yyyy}-${mm}-${dd}`;
     const namaHari = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'][now.getDay()];
 
+    // Deteksi koordinat GPS lokasi staf berdiri saat absen (non-blocking, maks 4.5 detik)
+    let lokasiData = null;
+    try {
+        if (typeof navigator !== 'undefined' && navigator.geolocation && typeof navigator.geolocation.getCurrentPosition === 'function') {
+            lokasiData = await new Promise((resolve) => {
+                let settled = false;
+                const done = (val) => {
+                    if (!settled) { settled = true; resolve(val); }
+                };
+                const timer = setTimeout(() => done(null), 4500);
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        clearTimeout(timer);
+                        const lat = Number(pos?.coords?.latitude);
+                        const lng = Number(pos?.coords?.longitude);
+                        const accuracy = Math.round(Number(pos?.coords?.accuracy || 0));
+                        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                            done({
+                                lat: Number(lat.toFixed(6)),
+                                lng: Number(lng.toFixed(6)),
+                                accuracy,
+                                mapsUrl: `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`,
+                                capturedAt: Date.now()
+                            });
+                        } else {
+                            done(null);
+                        }
+                    },
+                    () => {
+                        clearTimeout(timer);
+                        done(null);
+                    },
+                    { enableHighAccuracy: true, timeout: 4000, maximumAge: 15000 }
+                );
+            });
+        }
+    } catch (_) {
+        lokasiData = null;
+    }
+
     const payloadAbsen = {
         nama: staffAbsen.name || 'Karyawan',
         tipe: tipeAbsen,
@@ -8063,7 +8721,8 @@ window.eksekusiSimpanAbsensi = async (staffAbsen, tipeAbsen, fotoBase64) => {
         role: staffAbsen.tipeKaryawan || staffAbsen.role || 'Staff',
         pin: staffAbsen.pin || '',
         foto: fotoBase64 || staffAbsen.photo || staffAbsen.foto || '',
-        timestamp: now.getTime()
+        timestamp: now.getTime(),
+        ...(lokasiData ? { lokasi: lokasiData, lokasiStatus: 'detected' } : { lokasiStatus: 'unavailable' })
     };
 
     // Metadata izin pulang awal jika ada
@@ -8742,25 +9401,77 @@ const initFirebaseListeners = () => {
         }
     });
 
-    // 5G. Listener Database: Members (Untuk cek member checkout & loyalty rewards)
-    onValue(ref(db, 'members'), (snapshot) => {
-        window._membersLoaded = true;
-        const deletedCustomerKeys = JSON.parse(localStorage.getItem('mainstay_deleted_customer_keys') || '[]');
-        if (snapshot.exists() && Object.keys(snapshot.val() || {}).length > 0) {
-            const data = { ...snapshot.val() };
-            deletedCustomerKeys.forEach(k => delete data[k]);
-            window.cachedMembers = data;
-        } else {
-            window.cachedMembers = {};
+    // 5G. Listener Database: Members (Ditunda saat idle di halaman self-order agar loading awal instan)
+    window.enforceMemberPointsExpiry = (member, memberKey = '', { persist = true } = {}) => {
+        if (!member || typeof member !== 'object') return false;
+        const expiryDays = Number(window.loyaltyConfig?.expiryDays ?? 30);
+        if (!Number.isFinite(expiryDays) || expiryDays <= 0) return false;
+        const currentPts = Number(member.points || 0);
+        if (currentPts <= 0) return false;
+        const baseTs = Number(member.lastActive || member.lastTransactionAt || member.updatedAt || member.registeredAt || 0);
+        if (!Number.isFinite(baseTs) || baseTs <= 0) return false;
+        const expMs = baseTs + (expiryDays * 86400000);
+        if (Date.now() <= expMs) return false;
+
+        const resetAt = Date.now();
+        member.lastExpiredPoints = currentPts;
+        member.lastPointsResetAt = resetAt;
+        member.points = 0;
+        member.lastActive = resetAt;
+        if (persist && memberKey && typeof db !== 'undefined' && db) {
+            try {
+                update(ref(db, `members/${memberKey}`), {
+                    points: 0,
+                    lastExpiredPoints: currentPts,
+                    lastPointsResetAt: resetAt,
+                    lastActive: resetAt
+                }).catch(() => {});
+            } catch (_) {}
         }
-        globalMembers = window.cachedMembers;
-        if (typeof window.renderOwnerCustomerTable === 'function' && document.getElementById('owner-customer-tbody')) {
-            window.renderOwnerCustomerTable();
+        return true;
+    };
+
+    window.enforceAllExpiredMemberPoints = (membersMap) => {
+        if (!membersMap || typeof membersMap !== 'object') return 0;
+        const now = Date.now();
+        if (window._pointsExpiryLastSweepAt && (now - window._pointsExpiryLastSweepAt) < 15000) return 0;
+        window._pointsExpiryLastSweepAt = now;
+        let resetCount = 0;
+        Object.entries(membersMap).forEach(([k, m]) => {
+            if (window.enforceMemberPointsExpiry(m, k, { persist: true })) resetCount++;
+        });
+        if (resetCount > 0 && typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi(`${resetCount} member direset poinnya karena melewati batas masa berlaku.`, 'info', 4000);
         }
-        if (typeof window.updateOwnerMemberStats === 'function') {
-            window.updateOwnerMemberStats();
-        }
-    });
+        return resetCount;
+    };
+
+    window.ensureMembersListener = () => {
+        if (window._membersListenerInitialized) return;
+        window._membersListenerInitialized = true;
+        onValue(ref(db, 'members'), (snapshot) => {
+            window._membersLoaded = true;
+            const deletedCustomerKeys = JSON.parse(localStorage.getItem('mainstay_deleted_customer_keys') || '[]');
+            if (snapshot.exists() && Object.keys(snapshot.val() || {}).length > 0) {
+                const data = { ...snapshot.val() };
+                deletedCustomerKeys.forEach(k => delete data[k]);
+                window.cachedMembers = data;
+                // Jalankan reset otomatis poin member yang sudah kedaluwarsa sesuai expiryDays
+                if (typeof window.enforceAllExpiredMemberPoints === 'function') {
+                    window.enforceAllExpiredMemberPoints(data);
+                }
+            } else {
+                window.cachedMembers = {};
+            }
+            globalMembers = window.cachedMembers;
+            if (typeof window.renderOwnerCustomerTable === 'function' && document.getElementById('owner-customer-tbody')) {
+                window.renderOwnerCustomerTable();
+            }
+            if (typeof window.updateOwnerMemberStats === 'function') {
+                window.updateOwnerMemberStats();
+            }
+        });
+    };
 
     // 5I. Listener Database: Loyalty Rewards
     onValue(ref(db, 'loyalty_rewards'), (snapshot) => {
@@ -8797,50 +9508,106 @@ const initFirebaseListeners = () => {
     const isKasirSession = localStorage.getItem('mainstay_is_kasir_open') === 'true';
     const isMasterJump = localStorage.getItem('mainstay_master_owner_jump') === '1';
     if (savedSessionRole === 'kasir' || savedSessionRole === 'owner' || isKasirSession || isMasterJump || currentRole !== 'customer') {
+        if (typeof window.ensureMembersListener === 'function') {
+            window.ensureMembersListener();
+        }
         if (typeof window.initBackOfficeFirebaseListeners === 'function') {
             window.initBackOfficeFirebaseListeners();
+        }
+    } else {
+        // Pada tampilan self-order pelanggan, muat daftar member di waktu senggang agar tidak menghambat render menu
+        const loadMembersIdle = () => {
+            if (typeof window.ensureMembersListener === 'function') window.ensureMembersListener();
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            setTimeout(() => window.requestIdleCallback(loadMembersIdle, { timeout: 2500 }), 2000);
+        } else {
+            setTimeout(loadMembersIdle, 2500);
         }
     }
 };
 
 // Listener Back-Office (Staf, Kasir POS, Master Owner) - ditunda pada tampilan pelanggan agar loading ringan
 window.initBackOfficeFirebaseListeners = () => {
+    if (typeof window.ensureMembersListener === 'function') window.ensureMembersListener();
     if (window._backOfficeListenersInitialized) return;
     window._backOfficeListenersInitialized = true;
 
     let lastOrderCount = 0; // Tambahan untuk melacak pesanan baru
     let isInitialLoad = true; // Flag untuk mencegah toast saat load pertama
 
+    // Helper batching/debounce UI Kasir agar snapshot real-time beruntun tidak bikin tampilan lemot
+    if (typeof window.scheduleKasirUiRefresh !== 'function') {
+        window._kasirRefreshRaf = null;
+        window._kasirRefreshTimer = null;
+        window._kasirRefreshDirty = false;
+        window.scheduleKasirUiRefresh = (immediate = false) => {
+            const viewKasir = document.getElementById('view-kasir');
+            const isKasirVisible = viewKasir && !viewKasir.classList.contains('hidden') && !document.hidden;
+            if (!isKasirVisible) {
+                window._kasirRefreshDirty = true;
+                return;
+            }
+            const run = () => {
+                window._kasirRefreshTimer = null;
+                if (window._kasirRefreshRaf) cancelAnimationFrame(window._kasirRefreshRaf);
+                window._kasirRefreshRaf = requestAnimationFrame(() => {
+                    window._kasirRefreshRaf = null;
+                    window._kasirRefreshDirty = false;
+                    if (typeof window.renderKasirOrders === 'function') window.renderKasirOrders();
+                    if (typeof window.updateLiveCashDrawer === 'function') window.updateLiveCashDrawer();
+                });
+            };
+            if (immediate) {
+                if (window._kasirRefreshTimer) {
+                    clearTimeout(window._kasirRefreshTimer);
+                    window._kasirRefreshTimer = null;
+                }
+                run();
+                return;
+            }
+            if (window._kasirRefreshTimer) return;
+            window._kasirRefreshTimer = setTimeout(run, 140);
+        };
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && window._kasirRefreshDirty && currentRole === 'kasir') {
+                window.scheduleKasirUiRefresh(true);
+            }
+        });
+    }
+
     // 5B. Listener Database Orders (BOUNDED SNAPSHOT STREAM REAL-TIME)
     onValue(query(ref(db, 'orders'), limitToLast(400)), (snapshot) => {
         window._ordersLoaded = true;
         const remoteData = snapshot.exists() ? (snapshot.val() || {}) : {};
-        Object.keys(remoteData).forEach(k => {
-            if (remoteData[k] && typeof remoteData[k] === 'object') {
-                remoteData[k].firebaseKey = k;
+        const merged = { ...remoteData };
+        const idToKeyMap = new Map();
+        const fbKeyToKeyMap = new Map();
+        Object.keys(merged).forEach(k => {
+            const entry = merged[k];
+            if (entry && typeof entry === 'object') {
+                entry.firebaseKey = k;
+                fbKeyToKeyMap.set(k, k);
+                if (entry.id) idToKeyMap.set(String(entry.id), k);
+                if (entry.orderId) idToKeyMap.set(String(entry.orderId), k);
             }
         });
-        const merged = { ...remoteData };
         try {
-            const cachedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
-            if (Array.isArray(cachedOffline)) {
+            const rawOffline = localStorage.getItem('mainstay_offline_orders');
+            const cachedOffline = rawOffline && rawOffline !== '[]' ? JSON.parse(rawOffline) : null;
+            if (Array.isArray(cachedOffline) && cachedOffline.length > 0) {
                 cachedOffline.forEach(ord => {
                     if (!ord) return;
                     const ordId = String(ord.orderId || ord.id || '');
-                    const k = ord.firebaseKey || ord.orderId || ord.id;
-                    
-                    // Cari apakah sudah ada entri pesanan yang sama di remoteData
-                    const existingKey = Object.keys(merged).find(mk => {
-                        const ex = merged[mk];
-                        if (!ex) return false;
-                        return (
-                            (ordId && (ex.id === ordId || ex.orderId === ordId)) ||
-                            (ord.firebaseKey && (mk === ord.firebaseKey || ex.firebaseKey === ord.firebaseKey))
-                        );
-                    });
+                    const fbKey = ord.firebaseKey ? String(ord.firebaseKey) : '';
+                    const k = fbKey || ordId;
+
+                    // Lookup O(1) tanpa scan ulang Object.keys(merged) di dalam loop
+                    const existingKey = (ordId && idToKeyMap.get(ordId))
+                        || (fbKey && fbKeyToKeyMap.get(fbKey))
+                        || null;
 
                     if (existingKey) {
-                        // Jika sudah ada di database, gunakan data dengan update terbaru agar status tidak ter-reset
                         const existing = merged[existingKey];
                         const offTime = ord.updatedAt || ord.timestamp || 0;
                         const remTime = existing.updatedAt || existing.timestamp || 0;
@@ -8849,6 +9616,8 @@ window.initBackOfficeFirebaseListeners = () => {
                         }
                     } else if (k) {
                         merged[k] = ord;
+                        fbKeyToKeyMap.set(k, k);
+                        if (ordId) idToKeyMap.set(ordId, k);
                     }
                 });
             }
@@ -8904,9 +9673,13 @@ window.initBackOfficeFirebaseListeners = () => {
             window.bersihkanOrderanMasukDanDapurBedaHari();
         }
 
-        if (currentRole === 'kasir' && typeof window.renderKasirOrders === 'function') { 
-            window.renderKasirOrders(); 
-            window.updateLiveCashDrawer(); 
+        if (currentRole === 'kasir') {
+            if (typeof window.scheduleKasirUiRefresh === 'function') {
+                window.scheduleKasirUiRefresh(false);
+            } else if (typeof window.renderKasirOrders === 'function') {
+                window.renderKasirOrders();
+                window.updateLiveCashDrawer();
+            }
         }
         if (currentRole === 'owner' && typeof window.updateOwnerDashboard === 'function') {
             window.updateOwnerDashboard();
@@ -11177,7 +11950,7 @@ window.prosesCheckout = async () => {
         }
     }
     
-    const customerName = inputName ? inputName.trim() : 'Hamba Allah';
+    const customerName = inputName ? inputName.trim() : 'Pelanggan';
     const customerPhone = cleanPhone || '-';
 
     let coPreDate = null;
@@ -11219,6 +11992,15 @@ window.prosesCheckout = async () => {
     }
 
     const grandTotal = cart.reduce((sum, item) => sum + item.total, 0);
+    const coTotalQty = cart.reduce((sum, item) => sum + (Number(item.qty) || 1), 0);
+
+    if (isPreOrder && typeof window.validatePreOrderMinimums === 'function') {
+        const minCheck = window.validatePreOrderMinimums(grandTotal, coTotalQty);
+        if (!minCheck.valid) {
+            alert(minCheck.reason || 'Pesanan Pre-Order belum memenuhi syarat minimum.');
+            return;
+        }
+    }
 
     // Hitung potongan voucher jika ada voucher aktif
     let finalPayTotal = grandTotal;
@@ -11409,7 +12191,7 @@ window.prosesCheckout = async () => {
             if (window.cachedMembers) {
                 window.cachedMembers[standardPhone] = memberPayload;
             }
-        } else if (!isMember && standardPhone.length >= 8 && customerName && customerName.toLowerCase() !== 'hamba allah') {
+        } else if (!isMember && standardPhone.length >= 8 && customerName && !['hamba allah', 'pelanggan', 'tamu'].includes(customerName.toLowerCase())) {
             // Pelanggan mencantumkan Nama + No. WA namun TIDAK daftar member -> otomatis catat ke Non-Member
             let prevNonMember = (window.cachedNonMembers && (window.cachedNonMembers[standardPhone] || window.cachedNonMembers[cleanPhone])) || {};
             nonMemberPayload = {
@@ -12009,8 +12791,8 @@ window.syncCustomerTrackedOrdersListeners = () => {
             if (didChange) {
                 window.saveCustomerTrackedOrdersList(updatedList);
                 if (becameReady) {
-                    if (typeof window.playOrderNotificationSound === 'function') {
-                        try { window.playOrderNotificationSound(); } catch (e) {}
+                    if (typeof window.playOrderReadySound === 'function') {
+                        try { window.playOrderReadySound(); } catch (e) {}
                     }
                     if (navigator.vibrate) {
                         try { navigator.vibrate([80, 40, 80]); } catch (e) {}
@@ -12103,7 +12885,7 @@ window.pesanLagiOrder = (orderId) => {
     // Isi otomatis nama & WA dari pesanan yang diulang
     const coNameEl = document.getElementById('co-name');
     const coPhoneEl = document.getElementById('co-phone');
-    if (coNameEl && target.customerName && target.customerName !== 'Hamba Allah') {
+    if (coNameEl && target.customerName && !['hamba allah', 'pelanggan', 'tamu'].includes(String(target.customerName).toLowerCase())) {
         coNameEl.value = target.customerName;
     }
     if (coPhoneEl && target.customerPhone && target.customerPhone !== '-') {
@@ -12415,6 +13197,10 @@ window.renderCustomerOrderHub = () => {
                             <span aria-hidden="true">·</span>
                             <span class="font-semibold truncate max-w-[130px]">${safeNama}</span>
                             ${ord.nomorMeja ? `<span aria-hidden="true">·</span><span class="font-semibold">Meja ${esc(ord.nomorMeja)}</span>` : ''}
+                            ${(() => {
+                                const rm = typeof window.getOrderReceiptMeta === 'function' ? window.getOrderReceiptMeta(ord) : { kodeOjol: String(ord.kodePesananOjol || ord.pickupCode || ord.externalOrderId || '').trim() };
+                                return rm.kodeOjol ? `<span aria-hidden="true">·</span><span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9px] font-black tracking-wide uppercase">${esc(rm.kodeOjol)}</span>` : '';
+                            })()}
                         </div>
                         <p class="text-xs sm:text-sm font-black ${statusTextColor} mt-0.5">${statusText}</p>
                     </div>
@@ -12738,6 +13524,7 @@ window.checkAndAutoCancelExpiredQrisOrders = async () => {
 
 if (!window._qrisCountdownTickTimer) {
     window._qrisCountdownTickTimer = setInterval(() => {
+        if (document.hidden) return;
         const nodes = document.querySelectorAll('[data-payment-expires-at]');
         if (!nodes || nodes.length === 0) return;
         const now = Date.now();
@@ -12747,18 +13534,23 @@ if (!window._qrisCountdownTickTimer) {
             if (!exp) return;
             const isGrace = el.getAttribute('data-payment-grace') === '1';
             const rem = Math.max(0, exp - now);
-            el.textContent = (isGrace ? '+' : '') + window.formatPaymentCountdownMMSS(exp);
+            const nextTxt = (isGrace ? '+' : '') + window.formatPaymentCountdownMMSS(exp);
+            if (el.textContent !== nextTxt) el.textContent = nextTxt;
             const variant = el.getAttribute('data-payment-variant');
             if (variant === 'customer' && rem === 0 && !isGrace) {
                 shouldRerenderHub = true;
             }
-            const isUrgent = rem <= 3 * 60 * 1000;
             if (variant === 'customer' || variant === 'kasir') {
-                el.classList.toggle('bg-amber-600', isGrace);
-                el.classList.toggle('bg-rose-600', !isGrace && isUrgent);
-                el.classList.toggle('text-white', isGrace || isUrgent);
-                el.classList.toggle('bg-amber-500', !isGrace && !isUrgent);
-                el.classList.toggle('text-slate-950', !isGrace && !isUrgent);
+                const isUrgent = rem <= 3 * 60 * 1000;
+                const nextState = isGrace ? 'grace' : (isUrgent ? 'urgent' : 'normal');
+                if (el.getAttribute('data-payment-state') !== nextState) {
+                    el.setAttribute('data-payment-state', nextState);
+                    el.classList.toggle('bg-amber-600', isGrace);
+                    el.classList.toggle('bg-rose-600', !isGrace && isUrgent);
+                    el.classList.toggle('text-white', isGrace || isUrgent);
+                    el.classList.toggle('bg-amber-500', !isGrace && !isUrgent);
+                    el.classList.toggle('text-slate-950', !isGrace && !isUrgent);
+                }
             }
         });
         if (shouldRerenderHub && typeof window.renderCustomerOrderHub === 'function') {
@@ -12920,7 +13712,11 @@ window.switchRoleView = (role) => {
         if (typeof window.requestWakeLock === 'function') window.requestWakeLock();
     } else if (role === 'owner') {
         if (typeof window.matikanBGM === 'function') window.matikanBGM();
-        if (typeof window.releaseWakeLock === 'function') window.releaseWakeLock();
+        if (typeof window.mainstayWakeLock === 'object' && window.mainstayWakeLock.shouldHoldLock()) {
+            window.requestWakeLock();
+        } else if (typeof window.releaseWakeLock === 'function') {
+            window.releaseWakeLock();
+        }
     } else {
         if (typeof window.nyalakanBGM === 'function') window.nyalakanBGM();
         if (typeof window.releaseWakeLock === 'function') window.releaseWakeLock();
@@ -12942,8 +13738,9 @@ window.switchRoleView = (role) => {
         targetViewEl.classList.remove('hidden');
         if (role === 'kasir') {
             targetViewEl.classList.remove('view-kasir-anim-enter');
-            void targetViewEl.offsetWidth;
-            targetViewEl.classList.add('view-kasir-anim-enter');
+            requestAnimationFrame(() => {
+                targetViewEl.classList.add('view-kasir-anim-enter');
+            });
         }
     }
 
@@ -12974,11 +13771,15 @@ window.switchRoleView = (role) => {
             if (typeof window.updateKasirActiveProfileUI === 'function') {
                 window.updateKasirActiveProfileUI(window.activeStaff?.name || localStorage.getItem('mainstay_staff_name'));
             }
-            if (typeof window.renderKasirOrders === 'function') {
-                window.renderKasirOrders();
-            }
-            if (typeof window.updateLiveCashDrawer === 'function') {
-                window.updateLiveCashDrawer();
+            if (typeof window.scheduleKasirUiRefresh === 'function') {
+                window.scheduleKasirUiRefresh(true);
+            } else {
+                if (typeof window.renderKasirOrders === 'function') {
+                    window.renderKasirOrders();
+                }
+                if (typeof window.updateLiveCashDrawer === 'function') {
+                    window.updateLiveCashDrawer();
+                }
             }
             
             // --- PANCINGAN SUPER TOGGLE (ANTI-GAGAL) ---
@@ -13695,6 +14496,11 @@ window.parseOrderItemDetails = (item) => {
 };
 
 window.renderKasirOrders = () => {
+    const viewKasir = document.getElementById('view-kasir');
+    if (viewKasir && viewKasir.classList.contains('hidden')) {
+        window._kasirRefreshDirty = true;
+        return;
+    }
     const container = document.getElementById('kasir-orders-container');
     if (!container) return;
 
@@ -13703,25 +14509,29 @@ window.renderKasirOrders = () => {
         window.bersihkanOrderanMasukDanDapurBedaHari(false);
     }
 
-    // Pastikan orders dari offline storage juga selalu disinkronkan ke memori saat render dengan perlindungan anti-duplikasi
+    // Pastikan orders dari offline storage juga selalu disinkronkan ke memori (fast-path saat kosong)
     try {
-        const cachedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
-        if (Array.isArray(cachedOffline)) {
-            const existingCodes = new Set();
-            Object.values(globalOrders || {}).forEach(o => {
-                if (o && (o.orderId || o.id)) {
-                    existingCodes.add(String(o.orderId || o.id).toUpperCase().trim());
-                }
-            });
-            cachedOffline.forEach(ord => {
-                const code = String(ord.orderId || ord.id || '').toUpperCase().trim();
-                if (code && existingCodes.has(code)) return;
-                const k = ord.firebaseKey || ord.orderId || ord.id;
-                if (k && !globalOrders[k]) {
-                    globalOrders[k] = ord;
-                    if (code) existingCodes.add(code);
-                }
-            });
+        const rawOffline = localStorage.getItem('mainstay_offline_orders');
+        if (rawOffline && rawOffline !== '[]') {
+            const cachedOffline = JSON.parse(rawOffline);
+            if (Array.isArray(cachedOffline) && cachedOffline.length > 0) {
+                const existingCodes = new Set();
+                Object.values(globalOrders || {}).forEach(o => {
+                    if (o && (o.orderId || o.id)) {
+                        existingCodes.add(String(o.orderId || o.id).toUpperCase().trim());
+                    }
+                });
+                cachedOffline.forEach(ord => {
+                    if (!ord) return;
+                    const code = String(ord.orderId || ord.id || '').toUpperCase().trim();
+                    if (code && existingCodes.has(code)) return;
+                    const k = ord.firebaseKey || ord.orderId || ord.id;
+                    if (k && !globalOrders[k]) {
+                        globalOrders[k] = ord;
+                        if (code) existingCodes.add(code);
+                    }
+                });
+            }
         }
     } catch (e) {}
 
@@ -13876,27 +14686,33 @@ window.renderKasirOrders = () => {
     }
     window.pertamaKaliMuat = false;
 
-    // Helper deteksi jadwal pre-order (H-1 besok atau Hari H hari ini) dengan normalisasi tanggal robust
-    window.getPreOrderSchedule = (ord) => {
-        if (!ord) return { isPre: false, isHariH: false, isHMinus1: false, pickupDate: '', pickupTime: '' };
-        const isPre = Boolean(ord.isPreOrder || (ord.orderType || '').toLowerCase() === 'preorder' || (ord.tipePesanan || '').toLowerCase() === 'preorder' || (ord.channel || '').toLowerCase() === 'preorder' || (ord.status || '').toLowerCase() === 'preorder' || ord.pickupDate || ord.dispatchedFromPreOrder || (ord.metode && String(ord.metode).toLowerCase().includes('preorder')));
-        if (!isPre) return { isPre: false, isHariH: false, isHMinus1: false, pickupDate: '', pickupTime: '' };
+    // Hitung tanggal hari ini & besok sekali saja per render agar hemat alokasi Date
+    const _nowRender = new Date();
+    const _todayIsoRender = `${_nowRender.getFullYear()}-${String(_nowRender.getMonth() + 1).padStart(2, '0')}-${String(_nowRender.getDate()).padStart(2, '0')}`;
+    const _tomRender = new Date(_nowRender.getTime() + 24 * 60 * 60 * 1000);
+    const _tomorrowIsoRender = `${_tomRender.getFullYear()}-${String(_tomRender.getMonth() + 1).padStart(2, '0')}-${String(_tomRender.getDate()).padStart(2, '0')}`;
+    const _preSchedCache = new Map();
+    const _isTodayCache = new Map();
+    const _emptyPreSched = { isPre: false, isHariH: false, isHMinus1: false, pickupDate: '', pickupTime: '' };
 
+    const getOrderTodayCached = (ord) => {
+        if (!ord) return false;
+        if (_isTodayCache.has(ord)) return _isTodayCache.get(ord);
+        const val = typeof window.isOrderToday === 'function' ? window.isOrderToday(ord) : false;
+        _isTodayCache.set(ord, val);
+        return val;
+    };
+
+    const getPreSchedCached = (ord) => {
+        if (!ord) return _emptyPreSched;
+        if (_preSchedCache.has(ord)) return _preSchedCache.get(ord);
+        const isPre = Boolean(ord.isPreOrder || (ord.orderType || '').toLowerCase() === 'preorder' || (ord.tipePesanan || '').toLowerCase() === 'preorder' || (ord.channel || '').toLowerCase() === 'preorder' || (ord.status || '').toLowerCase() === 'preorder' || ord.pickupDate || ord.dispatchedFromPreOrder || (ord.metode && String(ord.metode).toLowerCase().includes('preorder')));
+        if (!isPre) {
+            _preSchedCache.set(ord, _emptyPreSched);
+            return _emptyPreSched;
+        }
         const pickupDate = String(ord.pickupDate || ord.tanggalAmbil || '').trim();
         const pickupTime = String(ord.pickupTime || ord.jamAmbil || '').trim();
-
-        const now = new Date();
-        const yyyy = now.getFullYear();
-        const mm = String(now.getMonth() + 1).padStart(2, '0');
-        const dd = String(now.getDate()).padStart(2, '0');
-        const todayStr = `${yyyy}-${mm}-${dd}`;
-
-        const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-        const tomYyyy = tomorrow.getFullYear();
-        const tomMm = String(tomorrow.getMonth() + 1).padStart(2, '0');
-        const tomDd = String(tomorrow.getDate()).padStart(2, '0');
-        const tomorrowStr = `${tomYyyy}-${tomMm}-${tomDd}`;
-
         let normalizedPickupDate = '';
         if (pickupDate) {
             if (/^\d{4}-\d{2}-\d{2}$/.test(pickupDate)) {
@@ -13908,39 +14724,65 @@ window.renderKasirOrders = () => {
                 try {
                     const parsed = new Date(pickupDate);
                     if (!isNaN(parsed.getTime())) {
-                        const py = parsed.getFullYear();
-                        const pm = String(parsed.getMonth() + 1).padStart(2, '0');
-                        const pd = String(parsed.getDate()).padStart(2, '0');
-                        normalizedPickupDate = `${py}-${pm}-${pd}`;
+                        normalizedPickupDate = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
                     } else {
                         normalizedPickupDate = pickupDate;
                     }
-                } catch(e) {
+                } catch (e) {
                     normalizedPickupDate = pickupDate;
                 }
             }
         }
-
         let isHariH = false;
         let isHMinus1 = false;
-
         if (normalizedPickupDate) {
-            if (normalizedPickupDate <= todayStr) {
-                isHariH = true;
-            } else if (normalizedPickupDate === tomorrowStr) {
-                isHMinus1 = true;
-            }
+            if (normalizedPickupDate <= _todayIsoRender) isHariH = true;
+            else if (normalizedPickupDate === _tomorrowIsoRender) isHMinus1 = true;
         } else if (ord.dispatchedFromPreOrder) {
             isHariH = true;
         }
+        const res = { isPre: true, isHariH, isHMinus1, pickupDate: normalizedPickupDate || pickupDate, pickupTime };
+        _preSchedCache.set(ord, res);
+        return res;
+    };
 
-        return {
-            isPre: true,
-            isHariH,
-            isHMinus1,
-            pickupDate: normalizedPickupDate || pickupDate,
-            pickupTime
-        };
+    // Helper global tetap diekspos untuk pemanggil eksternal di luar renderKasirOrders
+    window.getPreOrderSchedule = (ord) => {
+        if (!ord) return _emptyPreSched;
+        if (_preSchedCache.has(ord)) return _preSchedCache.get(ord);
+        const now = new Date();
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+        const tomorrowStr = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+        const isPre = Boolean(ord.isPreOrder || (ord.orderType || '').toLowerCase() === 'preorder' || (ord.tipePesanan || '').toLowerCase() === 'preorder' || (ord.channel || '').toLowerCase() === 'preorder' || (ord.status || '').toLowerCase() === 'preorder' || ord.pickupDate || ord.dispatchedFromPreOrder || (ord.metode && String(ord.metode).toLowerCase().includes('preorder')));
+        if (!isPre) return _emptyPreSched;
+        const pickupDate = String(ord.pickupDate || ord.tanggalAmbil || '').trim();
+        const pickupTime = String(ord.pickupTime || ord.jamAmbil || '').trim();
+        let normalizedPickupDate = '';
+        if (pickupDate) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(pickupDate)) {
+                normalizedPickupDate = pickupDate;
+            } else if (/^\d{1,2}[-/]\d{1,2}[-/]\d{4}$/.test(pickupDate)) {
+                const parts = pickupDate.split(/[-/]/);
+                normalizedPickupDate = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+            } else {
+                try {
+                    const parsed = new Date(pickupDate);
+                    normalizedPickupDate = !isNaN(parsed.getTime())
+                        ? `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`
+                        : pickupDate;
+                } catch (e) { normalizedPickupDate = pickupDate; }
+            }
+        }
+        let isHariH = false;
+        let isHMinus1 = false;
+        if (normalizedPickupDate) {
+            if (normalizedPickupDate <= todayStr) isHariH = true;
+            else if (normalizedPickupDate === tomorrowStr) isHMinus1 = true;
+        } else if (ord.dispatchedFromPreOrder) {
+            isHariH = true;
+        }
+        return { isPre: true, isHariH, isHMinus1, pickupDate: normalizedPickupDate || pickupDate, pickupTime };
     };
 
     if (activeKasirTab === 'riwayat') activeKasirTab = 'selesai';
@@ -13956,8 +14798,8 @@ window.renderKasirOrders = () => {
         seenOrderInBadges.add(ordCode);
 
         const st = (order.status || '').toLowerCase().trim();
-        const isToday = typeof window.isOrderToday === 'function' && window.isOrderToday(order);
-        const preSched = window.getPreOrderSchedule(order);
+        const isToday = getOrderTodayCached(order);
+        const preSched = getPreSchedCached(order);
 
         if (window.isSelesaiStatus(st)) {
             selesaiCount++;
@@ -14009,6 +14851,9 @@ window.renderKasirOrders = () => {
         }
     }
     window._prevKasirPendingCount = pendingCount;
+    if (typeof window.updateMainstayAppBadge === 'function') {
+        window.updateMainstayAppBadge(pendingCount);
+    }
 
     const badgeDapur = document.getElementById('badge-dapur');
     if (badgeDapur) {
@@ -14039,7 +14884,7 @@ window.renderKasirOrders = () => {
         if (!ord) return;
         const code = String(ord.orderId || ord.id || key).toUpperCase();
         if (seenPreBadge.has(code)) return;
-        const sched = window.getPreOrderSchedule(ord);
+        const sched = getPreSchedCached(ord);
         const st = (ord.status || '').toLowerCase().trim();
         if (sched.isPre && !window.isSelesaiStatus(st) && st !== 'batal' && st !== 'dibatalkan' && st !== 'cancelled') {
             seenPreBadge.add(code);
@@ -14100,7 +14945,7 @@ window.renderKasirOrders = () => {
     orderKeys.forEach(k => {
         const o = globalOrders[k];
         if (!o) return;
-        const sched = window.getPreOrderSchedule(o);
+        const sched = getPreSchedCached(o);
         const st = (o.status || '').toLowerCase().trim();
         if (!sched.isPre || window.isSelesaiStatus(st) || st === 'batal' || st === 'dibatalkan' || st === 'cancelled') return;
         const code = String(o.orderId || o.id || k).toUpperCase();
@@ -14164,7 +15009,6 @@ window.renderKasirOrders = () => {
     // RENDER PERINGATAN PRE-ORDER DI WADAH KHUSUS (#kasir-alert-preorder-container) TETAP TAMPIL DI SEMUA TAB TERMASUK SELESAI
     const alertPreOrderContainer = document.getElementById('kasir-alert-preorder-container');
     if (alertPreOrderContainer) {
-        alertPreOrderContainer.innerHTML = '';
         const escAl = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         let alertsHtml = '';
 
@@ -14225,12 +15069,10 @@ window.renderKasirOrders = () => {
             `;
         }
 
-        if (alertsHtml) {
+        if (alertPreOrderContainer._lastHtml !== alertsHtml) {
+            alertPreOrderContainer._lastHtml = alertsHtml;
             alertPreOrderContainer.innerHTML = alertsHtml;
-            alertPreOrderContainer.classList.remove('hidden');
-        } else {
-            alertPreOrderContainer.innerHTML = '';
-            alertPreOrderContainer.classList.add('hidden');
+            alertPreOrderContainer.classList.toggle('hidden', !alertsHtml);
         }
     }
 
@@ -14276,8 +15118,8 @@ window.renderKasirOrders = () => {
         const c = String(o.orderId || o.id || k.slice(-5)).toUpperCase();
         if (seenChannelCountCodes.has(c)) return;
         const stc = (o.status || '').toLowerCase().trim();
-        const isTodayC = typeof window.isOrderToday === 'function' && window.isOrderToday(o);
-        const preSchedC = window.getPreOrderSchedule(o);
+        const isTodayC = getOrderTodayCached(o);
+        const preSchedC = getPreSchedCached(o);
         let tabOk = false;
         if (activeKasirTab === 'pending') {
             if (window.isPendingStatus(stc) && isTodayC) tabOk = true;
@@ -14310,9 +15152,9 @@ window.renderKasirOrders = () => {
         if (activeChannelFilter !== 'all' && detectedChannelKey !== activeChannelFilter) return;
 
         const st = (order.status || '').toLowerCase().trim();
-        const isToday = typeof window.isOrderToday === 'function' && window.isOrderToday(order);
+        const isToday = getOrderTodayCached(order);
         const isDoneToday = typeof window.isSelesaiToday === 'function' ? window.isSelesaiToday(order) : isToday;
-        const preSched = window.getPreOrderSchedule(order);
+        const preSched = getPreSchedCached(order);
         let isMatch = false;
         if (activeKasirTab === 'pending') {
             if (window.isPendingStatus(st) && isToday) {
@@ -14345,18 +15187,19 @@ window.renderKasirOrders = () => {
                 const itemQty = Number(item.qty) || 1;
                 const itemPrice = Number(item.price || item.harga || 0);
                 const parsedItem = window.parseOrderItemDetails(item);
-                const combinedMods = [...parsedItem.varianList, ...parsedItem.toppingsList].filter(Boolean);
-                const modsText = combinedMods.join(' • ');
-                const customNoteText = parsedItem.customNotes.join(' • ');
+                const varianItems = (parsedItem.varianList || []).filter(Boolean);
+                const toppingItems = (parsedItem.toppingsList || []).filter(Boolean);
+                const customNoteText = (parsedItem.customNotes || []).filter(Boolean).join(' • ');
 
                 return `
                     <div class="flex justify-between items-start gap-2 text-xs py-1.5 border-b border-gray-100 last:border-0">
                         <div class="min-w-0 flex-1">
-                            <div class="font-bold text-gray-900 leading-snug break-words">
+                            <div class="font-bold text-slate-900 text-[12.5px] leading-snug break-words">
                                 <span class="text-amber-600 font-black tabular-nums mr-1">${itemQty}x</span>${escHtml(parsedItem.cleanName)}
                             </div>
-                            ${modsText ? `<div class="text-[11px] text-slate-800 font-bold mt-0.5 leading-snug break-words">${escHtml(modsText)}</div>` : ''}
-                            ${customNoteText ? `<div class="inline-block text-[11px] text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded font-bold italic mt-1 leading-snug break-words">Catatan: ${escHtml(customNoteText)}</div>` : ''}
+                            ${varianItems.length > 0 ? `<div class="mt-0.5 pl-4 text-[11px] font-semibold text-sky-700 leading-relaxed break-words"><span class="uppercase tracking-wide text-[9.5px] font-extrabold text-sky-600 mr-1">Varian:</span>${escHtml(varianItems.join(' • '))}</div>` : ''}
+                            ${toppingItems.length > 0 ? `<div class="mt-0.5 pl-4 text-[11px] font-semibold text-amber-800 leading-relaxed break-words"><span class="uppercase tracking-wide text-[9.5px] font-extrabold text-amber-700 mr-1">Tambahan:</span>+ ${escHtml(toppingItems.join(' • '))}</div>` : ''}
+                            ${customNoteText ? `<div class="mt-0.5 pl-4 text-[10.5px] font-bold italic text-rose-600 leading-relaxed break-words">Catatan: ${escHtml(customNoteText)}</div>` : ''}
                         </div>
                         <span class="text-xs font-bold text-gray-600 shrink-0 whitespace-nowrap tabular-nums">
                             ${formatRupiah(itemPrice * itemQty)}
@@ -14365,9 +15208,9 @@ window.renderKasirOrders = () => {
                 `;
             }).join('');
 
-            let custName = order.customerName || order.namaPelanggan || 'Hamba Allah';
+            let custName = order.customerName || order.namaPelanggan || 'Pelanggan';
             if (!custName || custName.trim() === '' || custName.toLowerCase().startsWith('manual pos')) {
-                custName = 'Hamba Allah';
+                custName = 'Pelanggan';
             }
             const totalNominal = Number(order.totalAmount || order.total || 0);
             const payMethod = order.paymentMethod || order.metode || 'Cash';
@@ -14574,15 +15417,18 @@ window.renderKasirOrders = () => {
                         </div>
                     </div>`;
             } else if (activeKasirTab === 'proses') {
-                // Tab Dapur: 3 Tombol (Pratinjau Struk Dapur, Struk Kasir lengkap, dan Selesai)
+                // Tab Dapur: Pratinjau Struk Dapur, Struk Kasir lengkap, Label Cup, dan Selesai
                 actionButtons = `
                     <div class="mt-3 pt-2.5 border-t border-slate-100 flex flex-col gap-2">
-                        <div class="grid grid-cols-2 gap-2">
-                            <button type="button" onclick="window.bukaStrukDapur('${key}')" class="kasir-action-btn w-full min-h-[42px] bg-amber-600 text-white px-2.5 py-2 rounded-xl text-xs font-bold flex justify-center items-center gap-1.5 whitespace-nowrap hover:bg-amber-700 shadow-sm touch-manipulation cursor-pointer">
-                                <i class="fa-solid fa-print"></i> <span>Struk Dapur</span>
+                        <div class="grid grid-cols-3 gap-1.5">
+                            <button type="button" onclick="window.bukaStrukDapur('${key}')" class="kasir-action-btn w-full min-h-[42px] bg-amber-600 text-white px-2 py-2 rounded-xl text-[11px] font-bold flex justify-center items-center gap-1 whitespace-nowrap hover:bg-amber-700 shadow-sm touch-manipulation cursor-pointer">
+                                <i class="fa-solid fa-print"></i> <span>Dapur</span>
                             </button>
-                            <button type="button" onclick="window.bukaStruk('${key}')" class="kasir-action-btn w-full min-h-[42px] bg-indigo-600 text-white px-2.5 py-2 rounded-xl text-xs font-bold flex justify-center items-center gap-1.5 whitespace-nowrap hover:bg-indigo-700 shadow-sm touch-manipulation cursor-pointer">
-                                <i class="fa-solid fa-receipt"></i> <span>Struk Kasir</span>
+                            <button type="button" onclick="window.posProFeatures && window.posProFeatures.openLabelCupModal('${key}')" class="kasir-action-btn w-full min-h-[42px] bg-slate-900 text-white px-2 py-2 rounded-xl text-[11px] font-bold flex justify-center items-center gap-1 whitespace-nowrap hover:bg-slate-800 shadow-sm touch-manipulation cursor-pointer">
+                                <i class="fa-solid fa-tag text-amber-400"></i> <span>Label Cup</span>
+                            </button>
+                            <button type="button" onclick="window.bukaStruk('${key}')" class="kasir-action-btn w-full min-h-[42px] bg-indigo-600 text-white px-2 py-2 rounded-xl text-[11px] font-bold flex justify-center items-center gap-1 whitespace-nowrap hover:bg-indigo-700 shadow-sm touch-manipulation cursor-pointer">
+                                <i class="fa-solid fa-receipt"></i> <span>Struk</span>
                             </button>
                         </div>
                         <button type="button" onclick="window.updateOrderStatus('${key}', 'selesai')" class="kasir-action-btn w-full min-h-[44px] bg-emerald-600 text-white p-2.5 rounded-xl text-xs font-black flex justify-center items-center gap-1.5 hover:bg-emerald-700 shadow-sm touch-manipulation cursor-pointer">
@@ -14590,10 +15436,10 @@ window.renderKasirOrders = () => {
                         </button>
                     </div>`;
             } else if (activeKasirTab === 'selesai') {
-                // Tab Selesai: Buka pratinjau struk sebelum cetak ulang
+                // Tab Selesai: Hanya tombol cetak ulang struk (label cup tidak diperlukan pada pesanan selesai)
                 actionButtons = `
                     <div class="mt-3 pt-2.5 border-t border-slate-100">
-                        <button type="button" onclick="window.bukaStruk('${key}')" class="kasir-action-btn bg-slate-700 text-white min-h-[42px] p-2.5 rounded-xl text-xs font-bold w-full flex justify-center items-center gap-2 hover:bg-slate-800 shadow-sm touch-manipulation cursor-pointer">
+                        <button type="button" onclick="window.bukaStruk('${key}')" class="kasir-action-btn bg-slate-700 text-white min-h-[42px] p-2.5 rounded-xl text-xs font-bold w-full flex justify-center items-center gap-1.5 hover:bg-slate-800 shadow-sm touch-manipulation cursor-pointer">
                             <i class="fa-solid fa-receipt"></i> <span>Cetak Ulang Struk</span>
                         </button>
                     </div>`;
@@ -14914,20 +15760,26 @@ window.renderKasirOrders = () => {
 window._kasirLiveTimerInterval = window._kasirLiveTimerInterval || null;
 
 window.updateKasirBrewTimers = () => {
+    const nodes = document.querySelectorAll('[data-kasir-brew-start]');
+    if (!nodes || nodes.length === 0) return;
     const now = Date.now();
-    document.querySelectorAll('[data-kasir-brew-start]').forEach(el => {
+    nodes.forEach(el => {
         const startTs = Number(el.getAttribute('data-kasir-brew-start') || now);
         const diffSec = Math.max(0, Math.floor((now - startTs) / 1000));
         const mins = Math.floor(diffSec / 60);
         const secs = diffSec % 60;
-        const clockStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-        el.textContent = `Racik ${clockStr}`;
-        if (mins >= 7) {
-            el.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-black font-mono tabular-nums';
-        } else if (mins >= 4) {
-            el.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black font-mono tabular-nums';
-        } else {
-            el.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-black font-mono tabular-nums';
+        const clockStr = `Racik ${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        if (el.textContent !== clockStr) el.textContent = clockStr;
+        const nextBucket = mins >= 7 ? 'rose' : (mins >= 4 ? 'amber' : 'emerald');
+        if (el.getAttribute('data-brew-bucket') !== nextBucket) {
+            el.setAttribute('data-brew-bucket', nextBucket);
+            if (nextBucket === 'rose') {
+                el.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-black font-mono tabular-nums';
+            } else if (nextBucket === 'amber') {
+                el.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black font-mono tabular-nums';
+            } else {
+                el.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-black font-mono tabular-nums';
+            }
         }
     });
 };
@@ -14936,6 +15788,7 @@ window.ensureKasirLiveTimerLoop = () => {
     window.updateKasirBrewTimers();
     if (window._kasirLiveTimerInterval) return;
     window._kasirLiveTimerInterval = setInterval(() => {
+        if (document.hidden) return;
         const viewKasir = document.getElementById('view-kasir');
         if (!viewKasir || viewKasir.classList.contains('hidden')) return;
         window.updateKasirBrewTimers();
@@ -15234,6 +16087,7 @@ window.updateOrderStatus = async (orderKey, newStatus, opts = {}) => {
         let actualFirebaseKey = safeKey;
         const isSelesaiNow = (typeof window.isSelesaiStatus === 'function') ? window.isSelesaiStatus(newStatus) : (newStatus === 'selesai');
         const isProsesNow = !isSelesaiNow && ((typeof window.isProsesStatus === 'function') ? window.isProsesStatus(newStatus) : (newStatus === 'proses' || newStatus === 'dapur'));
+        const wasProsesPrev = (typeof window.isProsesStatus === 'function') ? window.isProsesStatus(prevStatus) : (prevStatus === 'proses' || prevStatus === 'dapur' || prevStatus === 'masak');
         const selesaiTs = isSelesaiNow ? nowTs : null;
         const waktuSelesaiStr = isSelesaiNow ? new Date().toLocaleTimeString('id-ID') : null;
         const prosesTs = isProsesNow ? (Number(preCheckOrder?.prosesTimestamp) || nowTs) : null;
@@ -15420,6 +16274,17 @@ window.updateOrderStatus = async (orderKey, newStatus, opts = {}) => {
         if (typeof window.renderKasirOrders === 'function') window.renderKasirOrders();
         if (typeof window.updateLiveCashDrawer === 'function') window.updateLiveCashDrawer();
         if (typeof window.updateOwnerDashboard === 'function') window.updateOwnerDashboard();
+
+        // Notifikasi khusus perpindahan Dapur -> Selesai (bukan suara Orderan Masuk)
+        if (wasProsesPrev && isSelesaiNow) {
+            if (typeof window.playOrderReadySound === 'function') {
+                try { window.playOrderReadySound(); } catch (e) {}
+            }
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                const doneCode = targetOrder?.orderId || targetOrder?.id || safeKey;
+                window.tampilkanNotifikasi(`Pesanan #${doneCode} selesai & siap diambil!`, 'success', 2600);
+            }
+        }
 
         // 6. Update di Firebase Realtime Database
         const updatePayload = { status: newStatus, updatedAt: nowTs };
@@ -15822,6 +16687,40 @@ window.playOrderNotificationSound = () => {
     } catch (e) {}
 };
 window.playNotificationSound = window.playOrderNotificationSound;
+
+// Suara Khusus Pesanan Selesai / Siap Diambil (Dapur -> Selesai, TANPA suara notif-mainstay.mp3 Orderan Masuk)
+window.playOrderReadySound = () => {
+    const nowMs = Date.now();
+    if (window._lastReadySoundAt && (nowMs - window._lastReadySoundAt < 1500)) return;
+    window._lastReadySoundAt = nowMs;
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        if (ctx.state === 'suspended') ctx.resume();
+        const t = ctx.currentTime;
+        // Lonceng selesai hangat & jelas (C5 - E5 - G5 - C6)
+        const notes = [
+            { f: 523.25, d: 0.00, len: 0.28, vol: 0.20 },
+            { f: 659.25, d: 0.09, len: 0.30, vol: 0.22 },
+            { f: 783.99, d: 0.18, len: 0.34, vol: 0.24 },
+            { f: 1046.50, d: 0.27, len: 0.62, vol: 0.26 }
+        ];
+        notes.forEach(n => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(n.f, t + n.d);
+            gain.gain.setValueAtTime(0.001, t + n.d);
+            gain.gain.linearRampToValueAtTime(n.vol, t + n.d + 0.018);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + n.d + n.len);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(t + n.d);
+            osc.stop(t + n.d + n.len + 0.03);
+        });
+    } catch (e) {}
+};
 
 // Suara Khusus 1: Pesanan Pre-Order Baru Masuk Kasir (3-4 nada hangat ascending E5-G#5-B5-E6)
 window.playPreOrderNewSound = () => {
@@ -17085,6 +17984,11 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
 };
 
 window.updateLiveCashDrawer = () => {
+    const viewKasir = document.getElementById('view-kasir');
+    if (viewKasir && viewKasir.classList.contains('hidden')) {
+        window._kasirRefreshDirty = true;
+        return;
+    }
     const ringkasan = typeof window.hitungRingkasanLaciHariIni === 'function'
         ? window.hitungRingkasanLaciHariIni()
         : { totalOmzet: 0, cashSales: 0, notaCount: 0, expectedCash: 0 };
@@ -17127,10 +18031,30 @@ window.updateLiveCashDrawer = () => {
     const tahap1 = Number(milestonesData?.tahap1Bep || 0);
     const tahap2 = Number(milestonesData?.tahap2Toko || targetHarian || 0);
     const tahap3 = Number(milestonesData?.tahap3Bonus || 0);
-    const bonusNominal = Number(milestonesData?.bonusNominal || 0);
 
-    const rawTiers = Array.isArray(milestonesData?.bonusTiers) && milestonesData.bonusTiers.length > 0
+    const cfgFinKasir = typeof window.getFinanceConfig === 'function' ? window.getFinanceConfig() : {};
+    const branchFinKasir = typeof window.getMergedBranchFinanceParam === 'function'
+        ? window.getMergedBranchFinanceParam(activeBid)
+        : (cfgFinKasir.branches?.[activeBid] || {});
+    const preRawTiers = Array.isArray(milestonesData?.bonusTiers) && milestonesData.bonusTiers.length > 0
         ? milestonesData.bonusTiers
+        : (Array.isArray(s.target_milestones?.bonusTiers) && s.target_milestones.bonusTiers.length > 0
+            ? s.target_milestones.bonusTiers
+            : (Array.isArray(cfgFinKasir.branches?.[activeBid]?.bonusTiers) ? cfgFinKasir.branches[activeBid].bonusTiers : []));
+    const tierMaxBonus = preRawTiers.reduce((mx, t) => Math.max(mx, Number(t?.bonusStaff ?? t?.bonus ?? 0)), 0);
+    const bonusNominal = Number(
+        milestonesData?.bonusNominal ||
+        s.target_milestones?.bonusNominal ||
+        tierMaxBonus ||
+        s.bonus_omzet_nominal ||
+        s.bonus_nominal_harian ||
+        branchFinKasir?.nominalBonusHarian ||
+        cfgFinKasir?.defaultBonusNominalHarian ||
+        0
+    );
+
+    const rawTiers = preRawTiers.length > 0
+        ? preRawTiers
         : (typeof window.normalizeBonusTiers === 'function'
             ? window.normalizeBonusTiers([], tahap2 || targetHarian, bonusNominal, tahap3)
             : []);
@@ -17175,87 +18099,59 @@ window.updateLiveCashDrawer = () => {
                 elTargetPct.innerText = `${rawPct}%`;
                 elTargetBar.style.width = `${barPct}%`;
 
+                const activeBonusNom = activeReachedTier ? Number(activeReachedTier.bonusStaff || bonusNominal || 0) : 0;
+                const nextBonusNom = nextTier ? Number(nextTier.bonusStaff || (nextTier === highestTier ? bonusNominal : 0) || 0) : 0;
+                const targetRewardNom = nextBonusNom > 0 ? nextBonusNom : (activeBonusNom > 0 ? activeBonusNom : bonusNominal);
+                elTargetNom.innerText = targetRewardNom > 0
+                    ? `${formatRupiah(activeBarTarget)} (Dapat +${formatRupiah(targetRewardNom)})`
+                    : formatRupiah(activeBarTarget);
+                const activeBonusTxt = activeBonusNom > 0 ? ` • Bonus +${formatRupiah(activeBonusNom)}` : '';
+                const nextBonusTxt = nextBonusNom > 0 ? ` • Bonus +${formatRupiah(nextBonusNom)}` : '';
                 if (!nextTier && activeReachedTier) {
                     elTargetPct.className = 'font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 tabular-nums shrink-0';
                     elTargetBar.className = 'h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all duration-500';
-                    elTargetSisa.innerText = `Target maksimal tercapai (${activeReachedTier.label})`;
+                    elTargetSisa.innerText = `Target maksimal tercapai (${activeReachedTier.label} • ${formatRupiah(Number(activeReachedTier.minOmzet || activeBarTarget))}${activeBonusTxt})`;
                     elTargetSisa.className = 'text-[10px] font-bold text-emerald-700 leading-snug';
                 } else if (activeReachedTier) {
                     elTargetPct.className = 'font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 tabular-nums shrink-0';
                     elTargetBar.className = 'h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all duration-500';
-                    elTargetSisa.innerText = `${activeReachedTier.label} tercapai • Kurang ${formatRupiah(sisaKeNext)} ke ${nextTier.label}`;
+                    elTargetSisa.innerText = `${activeReachedTier.label} tercapai${activeBonusNom > 0 ? ` (+${formatRupiah(activeBonusNom)})` : ''} • Kurang ${formatRupiah(sisaKeNext)} ke ${nextTier.label} (${formatRupiah(activeBarTarget)}${nextBonusTxt})`;
                     elTargetSisa.className = 'text-[10px] font-bold text-emerald-700 leading-snug';
                 } else {
                     elTargetPct.className = 'font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200 tabular-nums shrink-0';
                     elTargetBar.className = 'h-full bg-gradient-to-r from-amber-400 to-orange-500 rounded-full transition-all duration-500';
-                    elTargetSisa.innerText = `Kurang ${formatRupiah(sisaKeNext)} untuk ${nextTier.label}`;
+                    elTargetSisa.innerText = `Kurang ${formatRupiah(sisaKeNext)} untuk ${nextTier.label} (${formatRupiah(activeBarTarget)}${nextBonusTxt})`;
                     elTargetSisa.className = 'text-[10px] font-bold text-slate-500 leading-snug';
-                }
-
-                if (elBonusBanner) {
-                    if (earnedBonus > 0) {
-                        elBonusBanner.classList.remove('hidden');
-                        elBonusBanner.className = 'rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]';
-                        elBonusBanner.innerHTML = `
-                            <span class="font-bold text-emerald-900 truncate"><i class="fa-solid fa-circle-check text-emerald-600 mr-1"></i>Bonus Staff (${activeReachedTier.label})</span>
-                            <span class="font-black text-emerald-700 tabular-nums shrink-0">+${formatRupiah(earnedBonus)}</span>
-                        `;
-                    } else if (Number(bonusTiers[0]?.bonusStaff || 0) > 0) {
-                        const firstTarget = bonusTiers[0];
-                        elBonusBanner.classList.remove('hidden');
-                        elBonusBanner.className = 'rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]';
-                        elBonusBanner.innerHTML = `
-                            <span class="font-semibold text-slate-600 truncate">Bonus ${firstTarget.label} (${formatRupiah(firstTarget.minOmzet)})</span>
-                            <span class="font-black text-amber-700 tabular-nums shrink-0">+${formatRupiah(firstTarget.bonusStaff)}</span>
-                        `;
-                    } else {
-                        elBonusBanner.classList.add('hidden');
-                        elBonusBanner.innerHTML = '';
-                    }
                 }
             } else {
                 const rawPct = Math.round((currentOmzet / targetHarian) * 100);
                 const barPct = Math.min(100, Math.max(0, rawPct));
                 const sisa = Math.max(0, targetHarian - currentOmzet);
 
-                elTargetNom.innerText = formatRupiah(targetHarian);
+                elTargetNom.innerText = bonusNominal > 0
+                    ? `${formatRupiah(targetHarian)} (Dapat +${formatRupiah(bonusNominal)})`
+                    : formatRupiah(targetHarian);
                 elTargetPct.innerText = `${rawPct}%`;
                 elTargetBar.style.width = `${barPct}%`;
 
+                const singleBonusTxt = bonusNominal > 0 ? ` • Bonus +${formatRupiah(bonusNominal)}` : '';
                 if (tahap3 > 0 && currentOmzet >= tahap3) {
                     elTargetPct.className = 'font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 tabular-nums shrink-0';
                     elTargetBar.className = 'h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all duration-500';
-                    elTargetSisa.innerText = `Target tercapai (+${formatRupiah(currentOmzet - tahap3)})`;
+                    elTargetSisa.innerText = `Target tercapai (+${formatRupiah(currentOmzet - tahap3)})${singleBonusTxt}`;
                     elTargetSisa.className = 'text-[10px] font-bold text-emerald-700 leading-snug';
                 } else if (rawPct >= 100) {
                     elTargetPct.className = 'font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 tabular-nums shrink-0';
                     elTargetBar.className = 'h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all duration-500';
                     elTargetSisa.innerText = tahap3 > targetHarian
-                        ? `Target tercapai • Kejar +${formatRupiah(tahap3 - currentOmzet)} lagi untuk bonus`
-                        : `Target omzet hari ini tercapai (+${formatRupiah(currentOmzet - targetHarian)})`;
+                        ? `Target tercapai • Kejar +${formatRupiah(tahap3 - currentOmzet)} lagi untuk bonus${bonusNominal > 0 ? ` (+${formatRupiah(bonusNominal)})` : ''}`
+                        : `Target omzet hari ini tercapai (+${formatRupiah(currentOmzet - targetHarian)})${singleBonusTxt}`;
                     elTargetSisa.className = 'text-[10px] font-bold text-emerald-700 leading-snug';
                 } else {
                     elTargetPct.className = 'font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200 tabular-nums shrink-0';
                     elTargetBar.className = 'h-full bg-gradient-to-r from-amber-400 to-orange-500 rounded-full transition-all duration-500';
-                    elTargetSisa.innerText = `Kurang ${formatRupiah(sisa)} lagi untuk mencapai target`;
+                    elTargetSisa.innerText = `Kurang ${formatRupiah(sisa)} lagi untuk mencapai target${bonusNominal > 0 ? ` (Bonus +${formatRupiah(bonusNominal)})` : ''}`;
                     elTargetSisa.className = 'text-[10px] font-bold text-slate-500 leading-snug';
-                }
-
-                if (elBonusBanner) {
-                    if (bonusNominal > 0) {
-                        const hitBonus = tahap3 > 0 ? currentOmzet >= tahap3 : currentOmzet >= targetHarian;
-                        elBonusBanner.classList.remove('hidden');
-                        elBonusBanner.className = hitBonus
-                            ? 'rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]'
-                            : 'rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]';
-                        elBonusBanner.innerHTML = `
-                            <span class="${hitBonus ? 'font-bold text-emerald-900' : 'font-semibold text-slate-600'} truncate">${hitBonus ? '<i class="fa-solid fa-circle-check text-emerald-600 mr-1"></i>Bonus Staff Tercapai' : 'Bonus Staff Jika Tercapai'}</span>
-                            <span class="font-black ${hitBonus ? 'text-emerald-700' : 'text-amber-700'} tabular-nums shrink-0">+${formatRupiah(bonusNominal)}</span>
-                        `;
-                    } else {
-                        elBonusBanner.classList.add('hidden');
-                        elBonusBanner.innerHTML = '';
-                    }
                 }
             }
         } else {
@@ -17264,10 +18160,6 @@ window.updateLiveCashDrawer = () => {
             elTargetBar.style.width = '0%';
             elTargetSisa.innerText = 'Atur target omzet harian di Panel Master Owner';
             elTargetSisa.className = 'text-[10px] font-bold text-slate-400 leading-snug';
-            if (elBonusBanner) {
-                elBonusBanner.classList.add('hidden');
-                elBonusBanner.innerHTML = '';
-            }
         }
     }
 };
@@ -17292,9 +18184,9 @@ window.updateOwnerDashboard = () => {
     if (profitEl) {
         profitEl.innerText = formatRupiah(dataKeuangan.labaBersih);
         if (dataKeuangan.labaBersih < 0) {
-            profitEl.className = 'text-base sm:text-lg font-black text-rose-500 tabular-nums truncate';
+            profitEl.className = 'text-lg sm:text-2xl font-black text-rose-500 tracking-tight tabular-nums leading-tight mt-1.5 truncate w-full';
         } else {
-            profitEl.className = 'text-base sm:text-lg font-black text-green-600 tabular-nums truncate';
+            profitEl.className = 'text-lg sm:text-2xl font-black text-emerald-600 tracking-tight tabular-nums leading-tight mt-1.5 truncate w-full';
         }
     }
 
@@ -17489,6 +18381,12 @@ window.syncBranchDailyTargetToFinanceConfig = async (branchId, targetOmzetHarian
         cfg.syncedKasirTargets = cfg.syncedKasirTargets || {};
         const prev = cfg.syncedKasirTargets[branchId] || {};
         const val = Math.max(0, Math.round(Number(targetOmzetHarian || 0) || 0));
+        const bParamFin = typeof window.getMergedBranchFinanceParam === 'function'
+            ? window.getMergedBranchFinanceParam(branchId)
+            : null;
+        const resolvedBonus = Number(prev.bonusNominal || 0) > 0
+            ? Number(prev.bonusNominal)
+            : Number(bParamFin?.nominalBonusHarian || cfg.defaultBonusNominalHarian || 0);
         const nextPayload = {
             ...prev,
             tahap1Bep: Number(prev.tahap1Bep || 0),
@@ -17497,7 +18395,7 @@ window.syncBranchDailyTargetToFinanceConfig = async (branchId, targetOmzetHarian
             tahap3Bonus: prev.tahap3Bonus && val > 0 ? Math.max(val, Number(prev.tahap3Bonus)) : Math.round(val * 1.1),
             hariBukaBulan: Number(prev.hariBukaBulan || 26),
             targetBonusExtraPct: Number(prev.targetBonusExtraPct ?? 10),
-            bonusNominal: Number(prev.bonusNominal || 0),
+            bonusNominal: resolvedBonus,
             bonusTiers: Array.isArray(prev.bonusTiers) ? prev.bonusTiers : [],
             manualTargetOverride: val > 0,
             updatedAt: Date.now()
@@ -18139,15 +19037,15 @@ window.renderOwnerBranchesSection = () => {
         const logoUrl = b.logo || 'logo-192.png';
 
         return `
-            <div class="bg-white rounded-2xl border ${isCurrent ? 'border-indigo-400 ring-2 ring-indigo-500/15' : 'border-slate-200'} p-4 shadow-xs space-y-3 transition">
+            <div class="bg-white rounded-2xl border ${isCurrent ? 'border-indigo-400 ring-1 ring-indigo-300/60 shadow-sm' : 'border-slate-200/80 shadow-2xs'} p-3.5 sm:p-4 space-y-3 transition">
                 <!-- Header Cabang -->
-                <div class="flex items-start gap-3">
-                    <div class="w-12 h-12 rounded-2xl bg-slate-50 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0 shadow-2xs">
+                <div class="flex items-start gap-2.5">
+                    <div class="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0 shadow-2xs">
                         <img src="${escCard(logoUrl)}" alt="${escCard(b.restoName)}" class="w-full h-full object-cover" onerror="this.src='logo-192.png'">
                     </div>
                     <div class="min-w-0 flex-1">
-                        <h4 class="text-base font-black text-slate-900 leading-tight break-words">${escCard(b.restoName || 'Mainstay Drink')}</h4>
-                        <p class="text-xs font-extrabold ${b.isPusat ? 'text-amber-700' : 'text-indigo-700'} leading-snug mt-0.5 break-words">${escCard(b.name || b.id)}</p>
+                        <h4 class="text-sm font-black text-slate-900 leading-tight break-words">${escCard(b.restoName || 'Mainstay Drink')}</h4>
+                        <p class="text-[11px] font-extrabold ${b.isPusat ? 'text-amber-700' : 'text-indigo-700'} leading-snug mt-0.5 break-words">${escCard(b.name || b.id)}</p>
                         <div class="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[10px] font-bold mt-1">
                             ${b.code ? `<span class="text-slate-500 uppercase tracking-wide">${escCard(b.code)}</span><span class="text-slate-300">&middot;</span>` : ''}
                             <span class="${isInactive ? 'text-rose-600' : 'text-emerald-600'}">${isInactive ? 'Nonaktif' : 'Aktif'}</span>
@@ -18217,32 +19115,32 @@ window.renderOwnerBranchesSection = () => {
                 <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
                     <div class="flex items-center gap-1.5 flex-wrap">
                         ${!isCurrent ? `
-                            <button type="button" onclick="window.pindahCabangAktif('${escId}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0">
+                            <button type="button" onclick="window.pindahCabangAktif('${escId}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm">
                                 <i class="fa-solid fa-right-to-bracket shrink-0"></i>
                                 <span>Kelola Cabang</span>
                             </button>
                         ` : `
-                            <span class="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-black inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                            <span class="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-[11px] font-black inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                                 <i class="fa-solid fa-circle-check shrink-0"></i>
                                 <span>Aktif Sekarang</span>
                             </span>
                         `}
-                        <a href="${branchUrl}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold inline-flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0">
+                        <a href="${branchUrl}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 text-[11px] font-black inline-flex items-center gap-1.5 transition active:scale-95 whitespace-nowrap shrink-0">
                             <i class="fa-solid fa-up-right-from-square shrink-0"></i>
                             <span>Buka Web</span>
                         </a>
-                        <button type="button" onclick="window.salinLinkCabang('${escId}')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0">
+                        <button type="button" onclick="window.salinLinkCabang('${escId}')" class="px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0">
                             <i class="fa-solid fa-link shrink-0"></i>
                             <span>Salin Link</span>
                         </button>
                     </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                        <button type="button" onclick="window.bukaModalFormCabang('${escId}', true)" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-black inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0">
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button" onclick="window.bukaModalFormCabang('${escId}', true)" class="px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-black inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm">
                             <i class="fa-solid fa-pen-to-square shrink-0"></i>
                             <span>Edit</span>
                         </button>
                         ${!b.isPusat ? `
-                            <button type="button" onclick="window.hapusCabangMaster('${escId}', true)" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0">
+                            <button type="button" onclick="window.hapusCabangMaster('${escId}', true)" class="px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-black inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm">
                                 <i class="fa-solid fa-trash-can shrink-0"></i>
                                 <span>Hapus</span>
                             </button>
@@ -18652,6 +19550,22 @@ window.toggleStatusMenuTersedia = async (key) => {
 // ---------------------------------------------------------
 // MODUL 1: KATALOG MENU (/menus)
 // ---------------------------------------------------------
+window.filterKatalogOwnerList = (query = '') => {
+    const q = String(query || '').toLowerCase().trim();
+    const cards = document.querySelectorAll('#owner-menu-list .row-katalog-menu');
+    let visibleCount = 0;
+    cards.forEach(card => {
+        const hay = String(card.getAttribute('data-menu-search') || card.textContent || '').toLowerCase();
+        const show = !q || hay.includes(q);
+        card.classList.toggle('hidden', !show);
+        if (show) visibleCount += 1;
+    });
+    const emptyEl = document.getElementById('katalog-search-empty');
+    if (emptyEl) emptyEl.classList.toggle('hidden', visibleCount > 0 || cards.length === 0);
+    const countEl = document.getElementById('katalog-visible-count');
+    if (countEl) countEl.innerText = `${visibleCount} Produk`;
+};
+
 window.renderPanelMenu = () => {
     // --- NYALAKAN 3 JEMBATAN KE FORM TAMBAH MENU ---
     if(typeof window.renderSelectKategori === 'function') window.renderSelectKategori();
@@ -18659,6 +19573,17 @@ window.renderPanelMenu = () => {
     if(typeof window.renderCheckboxVarian === 'function') window.renderCheckboxVarian();
 
     let realDbMenus = { ...globalMenus };
+    const menuKeysList = Object.keys(realDbMenus).filter(k => realDbMenus[k]);
+    const totalMenusCount = menuKeysList.length;
+    const availMenusCount = menuKeysList.filter(k => realDbMenus[k].isAvailable !== false).length;
+    let totalVarianCount = 0;
+    try {
+        const mv = window.masterVarian || JSON.parse(localStorage.getItem('master_varian') || '[]');
+        totalVarianCount = Array.isArray(mv) ? mv.length : 0;
+    } catch (e) {}
+    const editingTargetName = window.editMenuKeyTarget && realDbMenus[window.editMenuKeyTarget]
+        ? String(realDbMenus[window.editMenuKeyTarget].name || 'Menu')
+        : '';
     
     // Rancang HTML List dari Database (Versi Profesional dengan Detail Badge & Penanda)
     let htmlList = Object.keys(realDbMenus).map(key => {
@@ -18793,17 +19718,18 @@ window.renderPanelMenu = () => {
             ? new Date(lastChangedTs).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + new Date(lastChangedTs).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
             : 'Belum ada perubahan tercatat';
 
+        const searchHay = String(`${m.name || ''} ${m.category || ''} ${m.description || ''}`).toLowerCase().replace(/"/g, '&quot;');
         return `
-        <div id="row-menu-${key}" class="row-katalog-menu w-full p-3.5 ${bgClass} border ${borderClass} rounded-2xl mb-3 shadow-sm space-y-2.5 transition-all duration-300 ${!isAvail ? 'opacity-80 bg-slate-50/80' : ''}">
+        <div id="row-menu-${key}" data-menu-search="${searchHay}" class="row-katalog-menu w-full p-4 ${bgClass} border ${borderClass} rounded-3xl mb-3 shadow-xs hover:shadow-md space-y-3 transition-all duration-300 ${!isAvail ? 'opacity-80 bg-slate-50/80' : ''}">
             <!-- BARIS ATAS: Gambar Menu Porsi Besar + Nama Menu, Harga, Kategori & Info Riwayat -->
             <div class="flex items-start gap-3.5">
-                <div class="w-24 h-24 sm:w-28 sm:h-28 bg-slate-100 rounded-2xl overflow-hidden shrink-0 border border-slate-200 relative shadow-2xs">
+                <div class="w-20 h-20 sm:w-24 sm:h-24 bg-slate-100 rounded-2xl overflow-hidden shrink-0 border border-slate-200 relative shadow-2xs">
                     <img src="${m.imageUrl || 'logo-192.png'}" class="w-full h-full object-cover" onerror="this.src='logo-192.png'">
                     ${!isAvail ? '<span class="absolute inset-0 bg-slate-900/60 flex items-center justify-center text-[10px] font-black text-white uppercase tracking-wider">Habis</span>' : ''}
                 </div>
                 <div class="flex-1 min-w-0 space-y-1">
                     <h4 class="text-sm sm:text-base font-black text-slate-900 leading-snug break-words">${m.name}</h4>
-                    <div class="text-xs font-bold text-slate-500 flex items-center flex-wrap gap-x-1.5 gap-y-0.5">
+                    <div class="text-xs font-bold text-slate-500 flex items-center flex-wrap gap-x-1.5 gap-y-0.5 tabular-nums">
                         ${priceHtmlDisplay}
                         <span class="text-slate-300">&bull;</span>
                         <span class="uppercase text-[11px] text-slate-600">${m.category || '-'}</span>
@@ -18853,29 +19779,58 @@ window.renderPanelMenu = () => {
 
     // Suntikkan UI Formulir & List ke dalam container
     document.getElementById('owner-inner-panels-container').innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
-            <div class="bg-gray-900 text-white p-4 flex items-center justify-between shrink-0 shadow-md relative z-10">
-                <div class="flex items-center gap-3">
-                    <button onclick="closePanel()" class="w-10 h-10 shrink-0 bg-gray-800 rounded-xl hover:bg-gray-700 transition flex items-center justify-center">
-                        <i class="fa-solid fa-arrow-left"></i>
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
+            <header class="bg-gradient-to-r from-slate-900 via-slate-900 to-blue-950 text-white shrink-0 z-10 shadow-md border-b border-white/10">
+                <div class="max-w-3xl mx-auto px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 shrink-0 bg-white/10 hover:bg-white/20 text-white active:scale-95 rounded-xl transition flex items-center justify-center cursor-pointer border border-white/10">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-sm sm:text-base font-black text-white tracking-tight leading-snug truncate">Manajemen Katalog Menu</h2>
+                            <p class="text-[11px] text-blue-200/90 font-semibold leading-snug truncate mt-0.5 tabular-nums">${availMenusCount}/${totalMenusCount} produk aktif</p>
+                        </div>
+                    </div>
+                    <button type="button" onclick="document.getElementById('katalog-form-section')?.scrollIntoView({behavior:'smooth',block:'start'}); setTimeout(()=>document.getElementById('fm-name')?.focus(),250);" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-black transition inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap shadow-sm">
+                        <i class="fa-solid fa-plus text-[10px]"></i> <span class="hidden sm:inline">Produk Baru</span>
                     </button>
-                    <div>
-                        <h2 class="font-black text-lg leading-none">Manajemen Katalog</h2>
-                        <p class="text-[10px] text-amber-400 font-bold tracking-wider">Sinkronisasi Real-time</p>
+                </div>
+                <nav class="bg-white border-b border-slate-200">
+                    <div class="max-w-3xl mx-auto px-4 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto hide-scrollbar">
+                        <button type="button" onclick="document.getElementById('katalog-form-section')?.scrollIntoView({behavior:'smooth',block:'start'})" class="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-[11px] font-black whitespace-nowrap shrink-0 cursor-pointer transition shadow-xs">Tambah / Edit</button>
+                        <button type="button" onclick="document.getElementById('katalog-list-section')?.scrollIntoView({behavior:'smooth',block:'start'})" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition">Harga &amp; Produk</button>
+                        <button type="button" onclick="document.getElementById('katalog-master-section')?.scrollIntoView({behavior:'smooth',block:'start'})" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition">Varian &amp; Topping</button>
+                        <button type="button" onclick="document.getElementById('katalog-ojol-section')?.scrollIntoView({behavior:'smooth',block:'start'})" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition">Markup Ojol</button>
+                    </div>
+                </nav>
+            </header>
+
+            <div class="flex-1 overflow-y-auto px-4 py-5 sm:px-5 hide-scrollbar">
+                <div class="max-w-3xl mx-auto">
+
+                <!-- Ringkasan Katalog -->
+                <div class="grid grid-cols-3 gap-2.5 sm:gap-3 mb-5">
+                    <div class="bg-blue-50/80 rounded-2xl p-3.5 sm:p-4 border border-blue-200/80 shadow-xs min-w-0">
+                        <p class="text-[10px] sm:text-[11px] font-black uppercase tracking-wide text-blue-700 truncate">Total Produk</p>
+                        <p class="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums leading-tight">${totalMenusCount}</p>
+                    </div>
+                    <div class="bg-emerald-50/80 rounded-2xl p-3.5 sm:p-4 border border-emerald-200/80 shadow-xs min-w-0">
+                        <p class="text-[10px] sm:text-[11px] font-black uppercase tracking-wide text-emerald-700 truncate">Siap Dijual</p>
+                        <p class="text-xl sm:text-2xl font-black text-emerald-700 mt-1 tabular-nums leading-tight">${availMenusCount}</p>
+                    </div>
+                    <div class="bg-purple-50/80 rounded-2xl p-3.5 sm:p-4 border border-purple-200/80 shadow-xs min-w-0">
+                        <p class="text-[10px] sm:text-[11px] font-black uppercase tracking-wide text-purple-700 truncate">Varian Rasa</p>
+                        <p class="text-xl sm:text-2xl font-black text-purple-700 mt-1 tabular-nums leading-tight">${totalVarianCount}</p>
                     </div>
                 </div>
-                <div class="flex items-center gap-2">
-                </div>
-            </div>
-            
-            <div class="flex-1 overflow-y-auto p-5 hide-scrollbar">
         
         <!-- ========================================== -->
         <!-- TAHAP 1: UI MASTER KATEGORI & TOPPING      -->
         <!-- ========================================== -->
-        <div class="bg-white p-5 rounded-3xl shadow-sm border border-slate-100 mb-6">
-            <h2 class="text-lg font-black text-slate-800 mb-4">
-                <i class="fa-solid fa-database text-blue-500 mr-2"></i>Data Master
+        <div id="katalog-master-section" class="bg-white p-5 rounded-3xl shadow-xs border border-slate-200/80 mb-5">
+            <h2 class="text-base font-black text-slate-900 mb-4 flex items-center gap-2">
+                <span class="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-database"></i></span>
+                <span>Data Master Kategori &amp; Topping</span>
             </h2>
             
             <!-- MASTER KATEGORI -->
@@ -18931,7 +19886,7 @@ window.renderPanelMenu = () => {
             const sampleBase = 15000;
             const previewCalc = (pct) => Math.round((sampleBase * (1 + (Number(pct || 0) / 100))) / 100) * 100;
             return `
-            <div class="bg-white p-4 sm:p-5 rounded-3xl shadow-sm border border-orange-200/80 mb-6 space-y-3.5">
+            <div id="katalog-ojol-section" class="bg-white p-4 sm:p-5 rounded-3xl shadow-xs border border-orange-200/80 mb-5 space-y-3.5">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-orange-100 pb-3">
                     <div class="flex items-center gap-2.5 min-w-0">
                         <span class="w-9 h-9 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center text-sm shrink-0">
@@ -19019,14 +19974,23 @@ window.renderPanelMenu = () => {
         })()}
         <!-- ========================================== -->
 
-        <!-- Form Insert Database -->
-        <div class="bg-white p-5 rounded-2xl border border-gray-100 mb-6 shadow-sm">
-            <h3 class="text-xs font-black mb-4 uppercase tracking-wider flex items-center gap-2 border-b border-gray-50 pb-2">
-                <i class="fa-solid fa-cloud-arrow-up text-amber-500"></i> Tambah Menu Baru
-            </h3>
-                    
-                    <input type="text" id="fm-name" placeholder="Nama Menu (Contoh: Aren Latte)" class="w-full bg-slate-50 border border-gray-200 p-3 rounded-xl mb-3 text-xs font-bold focus:outline-none focus:border-amber-500 transition">
-                    <textarea id="fm-desc" placeholder="Deskripsi Menu (Contoh: Perpaduan kopi dan gula aren asli...)" rows="2" class="w-full bg-slate-50 border border-gray-200 p-3 rounded-xl mb-3 text-xs font-medium focus:outline-none focus:border-amber-500 transition"></textarea>
+        <!-- Form Insert / Edit Produk -->
+        <div id="katalog-form-section" class="bg-white p-5 sm:p-6 rounded-3xl border ${editingTargetName ? 'border-blue-300 ring-2 ring-blue-100' : 'border-slate-200/90'} mb-6 shadow-sm space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-1">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl ${editingTargetName ? 'bg-blue-50 text-blue-600' : 'bg-amber-50 text-amber-600'} flex items-center justify-center text-sm shrink-0">
+                        <i class="fa-solid ${editingTargetName ? 'fa-pen-to-square' : 'fa-mug-hot'}"></i>
+                    </span>
+                    <div class="min-w-0">
+                        <h3 class="text-sm font-black text-slate-900 leading-tight">${editingTargetName ? `Edit Produk: ${editingTargetName}` : 'Tambah Produk Menu Baru'}</h3>
+                        <p class="text-[10px] font-medium text-slate-500">Atur nama, harga satuan, varian rasa, topping &amp; resep barista dengan rapi.</p>
+                    </div>
+                </div>
+                ${editingTargetName ? `<button type="button" onclick="window.editMenuKeyTarget=null; window.renderPanelMenu();" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black cursor-pointer">Batal Edit</button>` : `<span class="text-[10px] font-black uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">Form Produk</span>`}
+            </div>
+            <p class="text-[10px] font-black uppercase tracking-wider text-slate-400">01 &bull; Identitas Produk</p>
+                    <input type="text" id="fm-name" placeholder="Nama Menu (Contoh: Aren Latte)" class="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl mb-1 text-xs font-bold focus:outline-none focus:bg-white focus:border-amber-500 transition">
+                    <textarea id="fm-desc" placeholder="Deskripsi Menu (Contoh: Perpaduan kopi dan gula aren asli...)" rows="2" class="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl mb-1 text-xs font-medium focus:outline-none focus:bg-white focus:border-amber-500 transition"></textarea>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3">
                         <label class="flex items-center gap-2 p-3 bg-red-50 border border-red-100 rounded-xl cursor-pointer hover:bg-red-100/60 transition">
                             <input type="checkbox" id="fm-bestseller" class="w-4 h-4 text-red-500 rounded border-red-200">
@@ -19224,9 +20188,23 @@ window.renderPanelMenu = () => {
                 </div>
 
                 <!-- Database List Render -->
-                <h3 class="text-xs font-black mb-3 mt-8 uppercase tracking-wider flex items-center gap-2 border-b border-gray-50 pb-2 text-green-500"><i class="fa-solid fa-server"></i> Katalog Database Asli</h3>
+                <div id="katalog-list-section" class="mt-8 mb-3 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h3 class="text-xs font-black uppercase tracking-wider flex items-center gap-2 text-slate-900">
+                            <span class="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center"><i class="fa-solid fa-server text-[11px]"></i></span>
+                            <span>Daftar Produk &amp; Harga Satuan</span>
+                        </h3>
+                        <span id="katalog-visible-count" class="text-[10px] font-black text-slate-600 bg-white border border-slate-200 px-2.5 py-1 rounded-lg tabular-nums">${totalMenusCount} Produk</span>
+                    </div>
+                    <div class="relative">
+                        <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input type="search" id="katalog-search-input" oninput="window.filterKatalogOwnerList(this.value)" placeholder="Cari nama menu atau kategori untuk ubah harga / varian..." class="w-full min-h-[42px] bg-white border border-slate-200 rounded-2xl pl-9 pr-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-amber-500 shadow-2xs transition">
+                    </div>
+                </div>
                 <div id="owner-menu-list">
                     ${htmlList}
+                </div>
+                <p id="katalog-search-empty" class="hidden text-xs font-bold text-center text-slate-400 py-8 bg-white rounded-2xl border border-dashed border-slate-200">Menu tidak ditemukan. Coba kata kunci lain.</p>
                 </div>
             </div>
         </div>
@@ -20640,33 +21618,41 @@ window.renderPanelHRD = () => {
     `;
 
     document.getElementById('owner-inner-panels-container').innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
-            <div class="bg-slate-900 text-white p-4 flex items-center justify-between shrink-0 shadow-md">
-                <div class="flex items-center gap-3">
-                    <button onclick="closePanel()" class="w-10 h-10 shrink-0 bg-slate-800 rounded-xl hover:bg-slate-700 transition flex items-center justify-center">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div>
-                        <h2 class="font-black text-lg leading-none">HRD & Profil</h2>
-                        <p class="text-[10px] text-purple-400 font-bold tracking-wider uppercase mt-0.5">Manajemen Karyawan & Master Owner</p>
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
+            <header class="bg-gradient-to-r from-slate-900 via-slate-900 to-teal-950 text-white shrink-0 z-10 shadow-md border-b border-white/10">
+                <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-xl transition flex items-center justify-center active:scale-95 cursor-pointer border border-white/10">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-sm sm:text-base font-black text-white tracking-tight leading-snug truncate">HRD &amp; Profil</h2>
+                            <p class="text-[11px] text-teal-200/90 font-semibold leading-snug truncate mt-0.5">Manajemen karyawan &amp; akun master owner</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="window.posProFeatures && window.posProFeatures.openPayrollModal()" class="bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-black px-3 py-2 rounded-xl inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0">
+                            <i class="fa-solid fa-money-check-dollar text-teal-300 text-[11px]"></i> <span class="hidden sm:inline">Rekap Gaji</span>
+                        </button>
+                        <button onclick="window.lihatLogAbsensi()" class="bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-black px-3.5 py-2 rounded-xl inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm">
+                            <i class="fa-solid fa-clipboard-user text-[11px]"></i> <span class="hidden sm:inline">Log Absensi</span>
+                        </button>
                     </div>
                 </div>
-                <button onclick="window.lihatLogAbsensi()" class="bg-purple-600 hover:bg-purple-500 text-white text-xs font-black px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow">
-                    <i class="fa-solid fa-clipboard-user"></i> <span class="hidden sm:inline">Log Absensi Lengkap</span>
-                </button>
-            </div>
+            </header>
 
-            <div class="flex-1 overflow-y-auto p-4 sm:p-5 hide-scrollbar">
-                
+            <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-5 hide-scrollbar">
+                <div class="max-w-5xl mx-auto">
+
                 <!-- TAB SWITCHER: STAFF VS MASTER OWNER -->
-                <div class="flex bg-slate-200/90 p-1.5 rounded-2xl mb-5 shadow-inner gap-1.5">
-                    <button onclick="window.setTabHRD('staff')" class="flex-1 py-3 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 ${activeTab === 'staff' ? 'bg-white text-purple-700 shadow-md ring-1 ring-purple-200' : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'}">
-                        <i class="fa-solid fa-users text-sm"></i> Staff & Karyawan
-                        <span class="px-2 py-0.5 rounded-full text-[10px] ${activeTab === 'staff' ? 'bg-purple-100 text-purple-700 font-black' : 'bg-slate-300 text-slate-700 font-bold'}">${staffCount}</span>
+                <div class="flex bg-white border border-slate-200 p-1.5 rounded-2xl mb-5 gap-1.5 shadow-sm">
+                    <button onclick="window.setTabHRD('staff')" class="flex-1 min-w-0 py-2.5 px-3 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer ${activeTab === 'staff' ? 'bg-teal-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}">
+                        <i class="fa-solid fa-users text-xs shrink-0"></i> <span class="truncate">Staff &amp; Karyawan</span>
+                        <span class="px-1.5 py-0.5 rounded-md text-[10px] tabular-nums shrink-0 ${activeTab === 'staff' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}">${staffCount}</span>
                     </button>
-                    <button onclick="window.setTabHRD('owner')" class="flex-1 py-3 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 ${activeTab === 'owner' ? 'bg-gradient-to-r from-amber-500 to-yellow-500 text-white shadow-md' : 'text-amber-900 bg-amber-100/90 hover:bg-amber-200 border border-amber-300'}">
-                        <i class="fa-solid fa-crown text-sm ${activeTab === 'owner' ? 'text-yellow-200' : 'text-amber-600'}"></i> Master Owner
-                        <span class="px-2 py-0.5 rounded-full text-[10px] ${activeTab === 'owner' ? 'bg-white/30 text-white font-black' : 'bg-amber-200 text-amber-900 font-black'}">${ownerCount}</span>
+                    <button onclick="window.setTabHRD('owner')" class="flex-1 min-w-0 py-2.5 px-3 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer ${activeTab === 'owner' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}">
+                        <i class="fa-solid fa-crown text-xs shrink-0 ${activeTab === 'owner' ? 'text-amber-400' : 'text-amber-500'}"></i> <span class="truncate">Master Owner</span>
+                        <span class="px-1.5 py-0.5 rounded-md text-[10px] tabular-nums shrink-0 ${activeTab === 'owner' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}">${ownerCount}</span>
                     </button>
                 </div>
 
@@ -20675,13 +21661,12 @@ window.renderPanelHRD = () => {
                     ${ownerBannerStaffView}
 
                     <!-- BAR AKSI MODAL STAF + STATUS SYNC INDEXEDDB -->
-                    <div class="bg-white p-4 rounded-2xl shadow-sm border border-purple-200/80 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="bg-white p-4 sm:p-5 rounded-3xl shadow-sm border border-slate-200 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div class="min-w-0">
-                            <h3 class="text-sm font-black text-slate-800 flex items-center gap-2">
-                                <i class="fa-solid fa-users-gear text-purple-600"></i>
+                            <h3 class="text-sm font-black text-slate-900 flex items-center gap-2">
                                 <span>Manajemen Data Staf Outlet</span>
                             </h3>
-                            <p class="text-[11px] font-medium text-slate-500 mt-0.5">
+                            <p class="text-xs text-slate-500 mt-1 leading-relaxed">
                                 PIN 6-digit &amp; jadwal shift tersinkron ke IndexedDB untuk validasi login absensi.
                             </p>
                         </div>
@@ -20829,6 +21814,7 @@ window.renderPanelHRD = () => {
                         ${htmlOwnerList}
                     </div>
                 `}
+                </div>
             </div>
         </div>
     `;
@@ -22068,57 +23054,55 @@ window.renderPanelInventory = () => {
     if (!container) return;
 
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
             <!-- Header Gudang -->
-            <div class="bg-slate-900 text-white p-4 flex items-center justify-between shrink-0 shadow-md relative z-10">
-                <div class="flex items-center gap-3">
-                    <button onclick="closePanel()" class="w-10 h-10 shrink-0 bg-white/10 rounded-xl hover:bg-white/20 transition flex items-center justify-center text-white active:scale-90">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div>
-                        <h2 class="font-black text-lg leading-none">Inventaris Gudang</h2>
-                        <p class="text-[10px] text-amber-400 font-bold tracking-wider mt-0.5">Stok Bahan Baku &amp; Modal Kulakan</p>
+            <header class="bg-gradient-to-r from-slate-900 via-slate-900 to-amber-950 text-white shrink-0 z-10 shadow-md border-b border-white/10">
+                <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-xl transition flex items-center justify-center active:scale-95 cursor-pointer border border-white/10">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h2 class="text-sm sm:text-base font-black text-white tracking-tight leading-snug truncate">Inventaris Gudang</h2>
+                                ${lowCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-rose-500/25 border border-rose-400/40 text-rose-200 text-[10px] font-black shrink-0">${lowCount} menipis</span>` : `<span class="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[10px] font-black shrink-0">Aman</span>`}
+                            </div>
+                            <p class="text-[11px] text-amber-200/85 font-semibold leading-snug truncate mt-0.5">Stok bahan baku &amp; modal kulakan</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button" onclick="window.renderPanelLaporan && window.renderPanelLaporan('waste')" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-rose-500/30 text-white border border-white/15 text-xs font-bold inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap" title="Buka Tab Laporan Waste Owner">
+                            <i class="fa-solid fa-burst text-[11px] text-rose-300"></i> <span class="hidden sm:inline">Waste</span>
+                        </button>
+                        <button onclick="window.kirimNotifikasiWaOwnerStokKritis()" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shadow-sm" title="Kirim Laporan Stok / Chat WA ke Owner">
+                            <i class="fa-brands fa-whatsapp text-sm"></i> <span class="hidden sm:inline">WA Owner</span>
+                        </button>
                     </div>
                 </div>
-                <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
-                    <button type="button" onclick="window.renderPanelLaporan && window.renderPanelLaporan('waste')" class="bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black px-2.5 sm:px-3 py-1.5 rounded-xl flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer whitespace-nowrap" title="Buka Tab Laporan Waste Owner">
-                        <i class="fa-solid fa-burst text-[10px]"></i> <span class="hidden sm:inline">Laporan Waste</span><span class="sm:hidden">Waste</span>
-                    </button>
-                    <button onclick="window.kirimNotifikasiWaOwnerStokKritis()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black px-2.5 sm:px-3 py-1.5 rounded-xl flex items-center gap-1.5 shadow-sm transition active:scale-95 whitespace-nowrap" title="Kirim Laporan Stok / Chat WA ke Owner">
-                        <i class="fa-brands fa-whatsapp text-sm"></i> <span class="hidden sm:inline">WA Owner</span>
-                    </button>
-                    ${lowCount > 0 ? `
-                        <span class="bg-red-500/90 text-white text-[10px] font-black px-2.5 py-1.5 rounded-xl flex items-center gap-1 shadow-sm animate-pulse">
-                            <i class="fa-solid fa-bell"></i> ${lowCount} Menipis
-                        </span>
-                    ` : `
-                        <span class="bg-emerald-500/90 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1">
-                            <i class="fa-solid fa-check"></i> Aman
-                        </span>
-                    `}
-                </div>
-            </div>
-            
-            <div class="flex-1 overflow-y-auto p-4 hide-scrollbar">
+            </header>
+
+            <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-5 hide-scrollbar">
+                <div class="max-w-5xl mx-auto">
                 <!-- Ringkasan Aset Modal Gudang -->
-                <div class="grid grid-cols-2 gap-2.5 mb-4">
-                    <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs">
-                        <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Nilai Aset Stok</p>
-                        <p class="text-base font-black text-emerald-700 mt-0.5">Rp ${totalInventoryAssetVal.toLocaleString('id-ID')}</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
+                    <div class="bg-amber-50/80 p-4 sm:p-5 rounded-2xl border border-amber-200/80 shadow-xs min-w-0">
+                        <p class="text-[11px] font-black uppercase tracking-wide text-amber-800">Total Nilai Aset Stok</p>
+                        <p class="text-lg sm:text-xl font-black text-slate-900 mt-1 tabular-nums leading-tight">Rp ${totalInventoryAssetVal.toLocaleString('id-ID')}</p>
                     </div>
-                    <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs">
-                        <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Item Gudang / Kritis</p>
-                        <p class="text-base font-black text-slate-800 mt-0.5">${rawKeys.length} Item <span class="text-xs text-rose-600 font-bold">(${lowCount} Menipis)</span></p>
+                    <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs min-w-0">
+                        <p class="text-[11px] font-black uppercase tracking-wide text-slate-500">Item Gudang / Kritis</p>
+                        <p class="text-lg sm:text-xl font-black text-slate-900 mt-1 tabular-nums leading-tight">${rawKeys.length} Item <span class="text-xs ${lowCount > 0 ? 'text-rose-600' : 'text-emerald-600'} font-black">(${lowCount} menipis)</span></p>
                     </div>
                 </div>
 
                 <!-- Form Input / Edit Bahan Baku -->
-                <div id="fi-form-container" class="bg-white p-4 rounded-2xl border border-slate-200 mb-5 shadow-sm">
-                    <div class="flex items-center justify-between border-b border-slate-100 pb-2.5 mb-3">
-                        <h3 id="fi-form-title" class="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center">
-                            <i class="fa-solid fa-boxes-stacked text-orange-500 mr-1.5"></i> Input Stok Barang Baru
+                <div id="fi-form-container" class="bg-white p-5 rounded-3xl border border-slate-200 mb-5 shadow-sm">
+                    <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-4 flex-wrap">
+                        <h3 id="fi-form-title" class="text-sm font-black text-slate-900 flex items-center gap-2">
+                            <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center text-xs shrink-0"><i class="fa-solid fa-boxes-stacked"></i></span>
+                            <span>Input Stok Barang Baru</span>
                         </h3>
-                        <button id="fi-btn-cancel" onclick="batalEditInventory()" class="hidden text-[10px] text-red-500 font-bold hover:underline">
+                        <button id="fi-btn-cancel" onclick="batalEditInventory()" class="hidden text-xs text-red-500 font-bold hover:underline">
                             Batal Edit
                         </button>
                     </div>
@@ -22252,6 +23236,7 @@ window.renderPanelInventory = () => {
                             }).join('');
                         })()}
                     </div>
+                </div>
                 </div>
             </div>
         </div>
@@ -22563,10 +23548,17 @@ window.computeKasirSafeBranchTarget = (branchId) => {
             finalTahap2 = baseTahap2 + roll.rolloverPerHari;
             finalTahap3 = Math.round(finalTahap2 * (1 + (extraPct / 100)));
         }
+        const branchParam = typeof window.getMergedBranchFinanceParam === 'function'
+            ? window.getMergedBranchFinanceParam(branchId)
+            : {};
+        const maxSavedTierBonus = savedTiers.reduce((mx, t) => Math.max(mx, Number(t?.bonusStaff ?? t?.bonus ?? 0)), 0);
+        const resolvedBonusNominal = Number(saved.bonusNominal || 0) > 0
+            ? Number(saved.bonusNominal)
+            : (maxSavedTierBonus || Number(branchParam?.nominalBonusHarian || cfg.defaultBonusNominalHarian || 0));
         const normalizedTiers = window.normalizeBonusTiers(
             savedTiers,
             finalTahap2,
-            Number(saved.bonusNominal || 0),
+            resolvedBonusNominal,
             finalTahap3
         );
         return {
@@ -22574,7 +23566,7 @@ window.computeKasirSafeBranchTarget = (branchId) => {
             tahap1Bep: Number(saved.tahap1Bep || 0),
             tahap2Toko: finalTahap2 || Number(normalizedTiers[0]?.minOmzet || 0),
             tahap3Bonus: finalTahap3,
-            bonusNominal: Number(saved.bonusNominal || 0),
+            bonusNominal: resolvedBonusNominal,
             bonusTiers: normalizedTiers
         };
     }
@@ -22740,54 +23732,57 @@ window.renderPanelLaporan = async (initialSubView = 'laporan', initialHubTab = n
 
     // Render Panel Terpadu Keuangan & Laporan
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
-            <!-- Header -->
-            <div class="bg-slate-900 text-white p-4 flex items-center justify-between shadow-md shrink-0 z-10">
-                <div class="flex items-center gap-3 min-w-0">
-                    <button onclick="closePanel()" class="w-10 h-10 bg-slate-800 rounded-xl hover:bg-slate-700 transition flex items-center justify-center shrink-0">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div class="min-w-0">
-                        <div class="flex items-center gap-2 flex-wrap">
-                            <h2 class="font-black text-base sm:text-lg leading-none tracking-wide truncate">Keuangan &amp; Laporan Terpadu</h2>
-                            <span id="laporan-live-indicator" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 transition-all duration-300">
-                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Live Snapshot
-                            </span>
-                        </div>
-                        <div class="flex items-center gap-2 mt-1">
-                            <p id="laporan-header-scope-sub" class="text-[10px] text-blue-400 font-bold uppercase tracking-widest truncate">Laporan Laba Rugi • Pengeluaran • Kulakan • Target &amp; Gaji</p>
-                            <span class="text-slate-600 text-[9px]">•</span>
-                            <span id="laporan-sync-timestamp" class="text-[9px] text-slate-400 font-bold shrink-0">Auto-Sync</span>
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
+            <!-- Header Keuangan & Laporan -->
+            <header class="bg-gradient-to-r from-slate-950 via-slate-900 to-emerald-950 text-white shrink-0 z-10 shadow-md border-b border-white/10">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-xl transition flex items-center justify-center active:scale-95 cursor-pointer border border-white/10">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h2 class="text-sm sm:text-base font-black text-white tracking-tight leading-snug truncate">Keuangan &amp; Laporan</h2>
+                                <span id="laporan-live-indicator" class="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 shrink-0">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Live
+                                </span>
+                            </div>
+                            <div class="flex items-center gap-1.5 mt-0.5 min-w-0 flex-wrap">
+                                <p id="laporan-header-scope-sub" class="text-[11px] text-emerald-200/85 font-semibold truncate">Laba rugi, pengeluaran, kulakan &amp; gaji</p>
+                                <span class="text-white/30 text-[10px]">&middot;</span>
+                                <span id="laporan-sync-timestamp" class="text-[10px] text-slate-300 font-semibold shrink-0">Auto-Sync</span>
+                            </div>
                         </div>
                     </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button id="btn-tarik-laporan-header" onclick="window.tarikLaporanKeuangan()" title="Tarik & Sinkronkan Laporan" class="${targetSubView === 'laporan' ? '' : 'hidden'} h-9 px-3.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl inline-flex items-center gap-1.5 transition active:scale-95 text-xs font-black cursor-pointer whitespace-nowrap shadow-sm">
+                            <i class="fa-solid fa-arrows-rotate text-[11px]"></i>
+                            <span class="hidden sm:inline">Sinkronkan</span>
+                        </button>
+                    </div>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
-                    <button id="btn-tarik-laporan-header" onclick="window.tarikLaporanKeuangan()" title="Tarik & Sinkronkan Laporan" class="${targetSubView === 'laporan' ? '' : 'hidden'} h-10 px-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl border border-blue-400/40 flex items-center gap-1.5 shadow-md shadow-blue-500/25 transition active:scale-95 text-xs font-black cursor-pointer">
-                        <i class="fa-solid fa-arrows-rotate"></i>
-                        <span class="hidden sm:inline">Sync</span>
-                    </button>
+                <!-- Bar Switcher 1-Panel -->
+                <div class="bg-white border-b border-slate-200">
+                    <div class="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar">
+                        <button type="button" id="btn-unif-fin-laporan" onclick="window.switchUnifiedFinanceView('laporan')" class="px-3 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer shrink-0 ${targetSubView === 'laporan' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">
+                            <i class="fa-solid fa-chart-pie text-[11px]"></i>
+                            <span>Laporan &amp; Analisis</span>
+                        </button>
+                        <button type="button" id="btn-unif-fin-pusat" onclick="window.switchUnifiedFinanceView('pusat')" class="px-3 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer shrink-0 ${targetSubView === 'pusat' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">
+                            <i class="fa-solid fa-coins text-[11px]"></i>
+                            <span>Pusat Input</span>
+                        </button>
+                        <button type="button" id="btn-unif-fin-waste" onclick="window.switchUnifiedFinanceView('waste')" class="px-3 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer shrink-0 ${targetSubView === 'waste' ? 'bg-rose-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">
+                            <i class="fa-solid fa-burst text-[11px]"></i>
+                            <span>Laporan Waste</span>
+                        </button>
+                        <button type="button" id="btn-unif-fin-suguhan" onclick="window.switchUnifiedFinanceView('suguhan')" class="px-3 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer shrink-0 ${targetSubView === 'suguhan' ? 'bg-purple-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">
+                            <i class="fa-solid fa-mug-hot text-[11px]"></i>
+                            <span>Suguhan</span>
+                        </button>
+                    </div>
                 </div>
-            </div>
-
-            <!-- Bar Switcher 1-Panel: Laporan Analisis | Pusat Input Keuangan | Laporan Waste -->
-            <div class="bg-white border-b border-slate-200 px-3.5 py-2 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar shrink-0 z-10">
-                <button type="button" id="btn-unif-fin-laporan" onclick="window.switchUnifiedFinanceView('laporan')" class="flex-1 sm:flex-none px-3 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${targetSubView === 'laporan' ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">
-                    <i class="fa-solid fa-chart-pie"></i>
-                    <span>Laporan &amp; Analisis</span>
-                </button>
-                <button type="button" id="btn-unif-fin-pusat" onclick="window.switchUnifiedFinanceView('pusat')" class="flex-1 sm:flex-none px-3 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${targetSubView === 'pusat' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">
-                    <i class="fa-solid fa-coins"></i>
-                    <span>Pusat Input</span>
-                </button>
-                <button type="button" id="btn-unif-fin-waste" onclick="window.switchUnifiedFinanceView('waste')" class="flex-1 sm:flex-none px-3 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${targetSubView === 'waste' ? 'bg-rose-600 text-white shadow-xs' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">
-                    <i class="fa-solid fa-burst"></i>
-                    <span>Laporan Waste</span>
-                </button>
-                <button type="button" id="btn-unif-fin-suguhan" onclick="window.switchUnifiedFinanceView('suguhan')" class="flex-1 sm:flex-none px-3 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${targetSubView === 'suguhan' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">
-                    <i class="fa-solid fa-mug-hot"></i>
-                    <span>Suguhan</span>
-                </button>
-            </div>
+            </header>
 
             <!-- Sub-View 1: Laporan & Analisis -->
             <div id="laporan-subview-analisis" class="${targetSubView === 'laporan' ? 'flex' : 'hidden'} flex-1 flex-col min-h-0 overflow-hidden">
@@ -27057,40 +28052,47 @@ window.trackAppUsageVisit._isLazyStub = true;
 window.renderPanelPromo = () => {
     const container = document.getElementById('owner-inner-panels-container');
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in">
-            <!-- Header Panel -->
-            <div class="bg-gray-900 text-white p-4 flex items-center gap-3 shrink-0 shadow-md">
-                <button onclick="closePanel()" class="w-10 h-10 shrink-0 bg-gray-800 rounded-xl hover:bg-gray-700 transition flex items-center justify-center">
-                    <i class="fa-solid fa-arrow-left"></i>
-                </button>
-                <h2 class="font-black text-lg leading-none">Promo & Voucher</h2>
-            </div>
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col fade-in overflow-hidden">
+            <!-- Header Panel Promo & Voucher -->
+            <header class="bg-gradient-to-r from-rose-900 via-pink-900 to-slate-900 text-white shrink-0 z-10 shadow-md border-b border-white/10">
+                <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex items-center gap-3">
+                    <button onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-xl transition flex items-center justify-center active:scale-95 cursor-pointer border border-white/10">
+                        <i class="fa-solid fa-arrow-left text-sm"></i>
+                    </button>
+                    <div class="min-w-0 flex-1">
+                        <h2 class="text-sm sm:text-base font-black text-white tracking-tight leading-snug truncate">Promo &amp; Voucher</h2>
+                        <p class="text-[11px] text-rose-200/90 font-semibold leading-snug truncate mt-0.5">Kelola kode diskon &amp; simulasi margin aman</p>
+                    </div>
+                </div>
+            </header>
 
             <!-- Konten Master Panel Voucher -->
-            <div class="flex-1 overflow-y-auto p-4 pb-20 space-y-4">
+            <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-5 pb-20 hide-scrollbar">
+                <div class="max-w-5xl mx-auto space-y-5">
                 <!-- KALKULATOR BATAS DISKON AMAN (LINDUNGI TARGET PROFIT OWNER) -->
-                <div class="bg-white p-4 rounded-2xl border border-indigo-200 shadow-sm space-y-3">
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-2.5">
-                        <div>
-                            <h3 class="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                                <i class="fa-solid fa-shield-halved text-indigo-600"></i> Kalkulator Batas Diskon Aman
+                <div class="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+                    <div class="flex flex-wrap items-start justify-between gap-2.5 border-b border-slate-100 pb-3.5">
+                        <div class="min-w-0 flex-1">
+                            <h3 class="text-sm font-black text-slate-900 flex items-center gap-2">
+                                <span class="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center text-xs shrink-0"><i class="fa-solid fa-shield-halved"></i></span>
+                                <span>Kalkulator Batas Diskon Aman</span>
                             </h3>
-                            <p class="text-[10px] text-slate-500 font-semibold mt-0.5">Simulasi batas diskon &amp; kuota porsi voucher agar promo tidak memotong target profit bersih Master Owner.</p>
+                            <p class="text-xs text-slate-500 mt-1 leading-relaxed">Simulasi batas diskon &amp; kuota porsi voucher agar promo tidak memotong target profit bersih.</p>
                         </div>
-                        <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-black">Anti Rugi Promo</span>
+                        <span class="px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-black uppercase tracking-wide shrink-0">Anti Rugi Promo</span>
                     </div>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         <div>
-                            <label class="block text-[9px] font-black text-slate-500 uppercase mb-1">Pilih Menu Acuan</label>
-                            <select id="promo-calc-menu" onchange="window.onPromoCalcMenuChange()" class="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
+                            <label class="block text-[10px] font-black text-slate-600 uppercase tracking-wide mb-1.5">Pilih Menu Acuan</label>
+                            <select id="promo-calc-menu" onchange="window.onPromoCalcMenuChange()" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-rose-500 transition">
                                 <option value="">-- Input Harga &amp; HPP Manual --</option>
                                 ${Object.entries(globalMenus || {}).filter(([, m]) => m && Number(m.price || 0) > 0).map(([mk, m]) => `<option value="${mk}">${m.name} (Rp ${Number(m.price || 0).toLocaleString('id-ID')})</option>`).join('')}
                             </select>
                         </div>
                         <div>
-                            <label class="block text-[9px] font-black text-slate-500 uppercase mb-1">Harga Jual Menu (Rp)</label>
-                            <input type="number" id="promo-calc-price" value="18000" min="0" oninput="window.hitungBatasDiskonAmanPromo()" class="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-indigo-500">
+                            <label class="block text-[10px] font-black text-slate-600 uppercase tracking-wide mb-1.5">Harga Jual Menu (Rp)</label>
+                            <input type="number" id="promo-calc-price" value="18000" min="0" oninput="window.hitungBatasDiskonAmanPromo()" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-black text-slate-900 tabular-nums outline-none focus:bg-white focus:border-rose-500 transition">
                         </div>
                         <div>
                             <label class="block text-[9px] font-black text-emerald-700 uppercase mb-1">HPP Menu (Rp)</label>
@@ -27235,6 +28237,7 @@ window.renderPanelPromo = () => {
                             </button>
                         </div>
                     </form>
+                </div>
                 </div>
             </div>
         </div>
@@ -28061,6 +29064,66 @@ window.DEFAULT_CAROUSEL_SLIDES = [
     }
 ];
 
+window.DEFAULT_STORE_NEWS = [
+    {
+        id: 'default_news_1',
+        category: 'Menu Baru',
+        title: 'Varian Segar Pilihan Bulan Ini',
+        summary: 'Nikmati racikan minuman terbaru khas Mainstay Drink, tersedia langsung di kasir & self-order.',
+        date: 'Terbaru',
+        url: '',
+        imageUrl: '',
+        active: true
+    },
+    {
+        id: 'default_news_2',
+        category: 'Info Outlet',
+        title: 'Mainstay Drink Hadir Lebih Dekat',
+        summary: 'Kunjungi outlet kami atau pantau info pembukaan cabang baru langsung dari pengumuman ini.',
+        date: 'Info',
+        url: '',
+        imageUrl: '',
+        active: true
+    },
+    {
+        id: 'default_news_3',
+        category: 'Promo Member',
+        title: 'Kumpulkan Poin & Tukar Hadiah Menarik',
+        summary: 'Setiap transaksi tercatat otomatis. Tukarkan poin dengan minuman favorit atau voucher diskon.',
+        date: 'Promo',
+        url: '',
+        imageUrl: '',
+        active: true
+    }
+];
+
+window.DEFAULT_STORE_REVIEWS = [
+    {
+        id: 'default_rev_1',
+        name: 'Naufal Luthfi Fadhlurrohman',
+        text: 'minuman kekinian, manis pas, rasa pas, masya Allah',
+        stars: 5,
+        time: '3 minggu yang lalu',
+        active: true
+    },
+    {
+        id: 'default_rev_2',
+        name: 'Fauzi Hanif',
+        text: 'Minumannya enak bgt, ga sebanding sama harganya yg murah',
+        stars: 5,
+        time: '1 minggu yang lalu',
+        active: true
+    },
+    {
+        id: 'default_rev_3',
+        name: 'Nanik Ulifah',
+        text: 'Tempatnya nyaman gaes.. you must try it...Minuman enak, nyummy dengan harga yg murce abizz',
+        stars: 5,
+        time: '2 hari yang lalu',
+        active: true
+    }
+];
+
 window.currentCarouselIndex = 0;
 window.carouselTimer = null;
 
@@ -28507,7 +29570,9 @@ window.resolveEffectiveBranchSettings = (rawSettings) => {
             'footer_address', 'receipt_address', 'receipt_footer', 'receipt_social_handles', 'receipt_holiday_greeting',
             'receipt_margin_top', 'receipt_margin_bottom', 'receipt_margin_left', 'receipt_margin_right',
             'footer_maps_input', 'footer_maps_iframe', 'footer_maps_embed', 'footer_maps_url', 'store_review_url',
-            'social_wa', 'social_ig', 'social_tiktok', 'footer_copyright'
+            'social_wa', 'social_ig', 'social_tiktok', 'footer_copyright',
+            'store_reviews', 'store_reviews_interval_sec', 'store_reviews_customized',
+            'store_news', 'store_news_interval_sec', 'store_news_customized'
         ];
         footerKeys.forEach((k) => {
             if (ps[k] !== undefined) {
@@ -28901,7 +29966,7 @@ window.onChangePosOrderSource = (opts = {}) => {
         namaInput.setAttribute('aria-required', isSuguhan ? 'true' : 'false');
         namaInput.placeholder = isSuguhan
             ? 'Nama Tamu / Penerima Suguhan (WAJIB)...'
-            : (isOjol ? 'Nama Pelanggan / Driver' : 'Nama Pelanggan (Kosong = Hamba Allah)');
+            : (isOjol ? 'Nama Pelanggan / Driver' : 'Nama Pelanggan (Kosong = Pelanggan)');
         namaInput.classList.toggle('border-rose-400', isSuguhan);
         namaInput.classList.toggle('bg-indigo-50/40', isSuguhan);
         namaInput.classList.toggle('border-gray-200', !isSuguhan);
@@ -29711,6 +30776,14 @@ window.applyStoreSettingsToUI = (settings) => {
         window.renderCustomerCarousel(settings.carousel_slides);
     }
 
+    // 6B. Ulasan "Kata Mereka" & Vertical News Carousel
+    if (typeof window.renderUlasanPelanggan === 'function') {
+        window.renderUlasanPelanggan();
+    }
+    if (typeof window.renderStoreNewsCarousel === 'function') {
+        window.renderStoreNewsCarousel(settings.store_news, settings.store_news_interval_sec);
+    }
+
     // 7. Sinkronisasi Status Buka/Tutup & Re-render Katalog jika sedang aktif
     if (settings.isStoreOpen !== undefined && typeof window.updateVisualToggle === 'function') {
         window.updateVisualToggle(settings.isStoreOpen);
@@ -29720,8 +30793,10 @@ window.applyStoreSettingsToUI = (settings) => {
     }
 };
 
-// State editor sementara slide carousel di pengaturan owner
+// State editor sementara slide carousel & berita toko di pengaturan owner
 window._tempCarouselSlides = [];
+window._tempStoreReviews = [];
+window._tempStoreNews = [];
 
 window.syncStoreHoursText = () => {
     const hari = document.getElementById('fset-hari-operasional')?.value.trim() || 'Setiap Hari';
@@ -29740,6 +30815,16 @@ window.renderPanelSettings = () => {
     window._tempCarouselSlides = (s.carousel_slides && Array.isArray(s.carousel_slides) && s.carousel_slides.length > 0)
         ? JSON.parse(JSON.stringify(s.carousel_slides))
         : JSON.parse(JSON.stringify(window.DEFAULT_CAROUSEL_SLIDES));
+    const hasCustomReviews = s.store_reviews_customized === true || (Array.isArray(s.store_reviews) && s.store_reviews.length > 0);
+    window._tempStoreReviews = hasCustomReviews
+        ? JSON.parse(JSON.stringify(Array.isArray(s.store_reviews) ? s.store_reviews : []))
+        : JSON.parse(JSON.stringify(window.DEFAULT_STORE_REVIEWS || []));
+    const reviewsIntervalSec = Math.max(2, Math.min(15, Number(s.store_reviews_interval_sec || 3) || 3));
+    const hasCustomNews = s.store_news_customized === true || (Array.isArray(s.store_news) && s.store_news.length > 0);
+    window._tempStoreNews = hasCustomNews
+        ? JSON.parse(JSON.stringify(Array.isArray(s.store_news) ? s.store_news : []))
+        : JSON.parse(JSON.stringify(window.DEFAULT_STORE_NEWS || []));
+    const newsIntervalSec = Math.max(2, Math.min(15, Number(s.store_news_interval_sec || 4) || 4));
 
     const currentLogo = s.store_logo || 'logo-192.png';
     const storeTitle = s.store_title || 'Mainstay Drink';
@@ -29771,6 +30856,8 @@ window.renderPanelSettings = () => {
     const preOrderMinLeadMinutes = [30, 45, 60, 90, 120].includes(Number(s.preorder_min_lead_minutes)) ? Number(s.preorder_min_lead_minutes) : 60;
     const preOrderQrisTimeoutMinutes = [15, 30, 45, 60].includes(Number(s.preorder_qris_timeout_minutes)) ? Number(s.preorder_qris_timeout_minutes) : 30;
     const preOrderRemindBeforeMinutes = [30, 45, 60, 90, 120].includes(Number(s.preorder_remind_before_minutes)) ? Number(s.preorder_remind_before_minutes) : 60;
+    const preOrderMinNominal = Math.max(0, Math.round(Number(s.preorder_min_nominal) || 0));
+    const preOrderMinQty = Math.max(0, Math.round(Number(s.preorder_min_qty) || 0));
     const webhookSoundEnabled = s.webhook_merchant_sound_enabled !== false;
     const webhookGrabEnabled = s.webhook_grab_enabled !== false;
     const webhookGoFoodEnabled = s.webhook_gofood_enabled !== false;
@@ -29803,306 +30890,314 @@ window.renderPanelSettings = () => {
     const container = document.getElementById('owner-inner-panels-container');
     if (!container) return;
 
+    const fieldCls = 'w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 placeholder:text-slate-400 outline-none focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 transition';
+    const labelCls = 'block text-[11px] font-black text-slate-700 mb-1.5 leading-snug';
+    const cardCls = 'scroll-mt-36 bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-sm space-y-5';
+    const secHeadCls = 'flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100';
+    const secIconCls = 'w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-sm shrink-0 shadow-xs';
+    const toggleTrackCls = "w-11 h-6 shrink-0 bg-slate-300 rounded-full peer peer-focus:outline-none peer-checked:bg-emerald-500 peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-xs after:transition-all";
+
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
-            <!-- Header Panel Pengaturan -->
-            <div class="bg-slate-900 text-white p-4 flex items-center justify-between gap-2 shrink-0 shadow-md">
-                <div class="flex items-center gap-3 min-w-0">
-                    <button onclick="closePanel()" class="w-10 h-10 shrink-0 bg-slate-800 rounded-xl hover:bg-slate-700 transition flex items-center justify-center text-white active:scale-95">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div class="min-w-0">
-                        <h2 class="font-black text-base sm:text-lg leading-none truncate">Pengaturan Lengkap Toko</h2>
-                        <p class="text-[10px] text-amber-400 font-bold tracking-wider mt-0.5 truncate">Identitas, Logo, Jam Buka, Carousel, Footer &amp; Sosmed</p>
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
+            <!-- Header Sticky Pengaturan Toko -->
+            <header class="bg-gradient-to-r from-indigo-950 via-slate-900 to-blue-950 text-white shrink-0 z-20 shadow-lg border-b border-white/10">
+                <div class="max-w-4xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button type="button" onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-xl transition flex items-center justify-center active:scale-95 cursor-pointer border border-white/10">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-sm sm:text-base font-black text-white tracking-tight leading-snug truncate">Pengaturan Toko</h2>
+                            <p class="text-[11px] text-indigo-200/85 font-semibold leading-snug truncate mt-0.5">Identitas, operasional, banner, ulasan, berita &amp; struk</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span id="store-settings-save-indicator" class="hidden px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold items-center gap-1.5 whitespace-nowrap">
+                            <i class="fa-solid fa-circle-check text-emerald-400 text-[10px]"></i>
+                            <span>Tersimpan</span>
+                        </span>
+                        <button type="button" id="btn-save-store-top" onclick="window.simpanSemuaPengaturanToko()" class="bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 text-xs font-black px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer whitespace-nowrap">
+                            <i class="fa-solid fa-floppy-disk text-[11px]"></i> <span>Simpan</span>
+                        </button>
                     </div>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
-                    <span id="store-settings-save-indicator" class="hidden px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black items-center gap-1 whitespace-nowrap">
-                        <i class="fa-solid fa-circle-check text-emerald-400"></i>
-                        <span>Tersimpan</span>
-                    </span>
-                    <button type="button" id="btn-save-store-top" onclick="window.simpanSemuaPengaturanToko()" class="bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-black px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer whitespace-nowrap">
-                        <i class="fa-solid fa-floppy-disk"></i> <span>Simpan</span>
-                    </button>
-                </div>
-            </div>
+                <!-- Navigasi Lompat Cepat -->
+                <nav class="bg-white border-b border-slate-200">
+                    <div class="max-w-4xl mx-auto px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto hide-scrollbar">
+                        ${[
+                            ['fset-sec-ops', 'Operasional & Jadwal'],
+                            ['fset-sec-brand', 'Identitas'],
+                            ['fset-sec-banner', 'Banner'],
+                            ['fset-sec-footer', 'Lokasi & Footer'],
+                            ['fset-sec-reviews', 'Kata Mereka'],
+                            ['fset-sec-news', 'Berita & Info'],
+                            ['fset-sec-receipt', 'Struk & Thermal'],
+                            ['fset-sec-auto', 'Otomatisasi'],
+                            ['fset-sec-webhook', 'Webhook']
+                        ].map(([id, lbl]) => `
+                            <button type="button" onclick="document.getElementById('${id}')?.scrollIntoView({ behavior: 'smooth', block: 'start' })" class="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-100 text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 border border-slate-200/70 whitespace-nowrap transition cursor-pointer shrink-0">${lbl}</button>
+                        `).join('')}
+                    </div>
+                </nav>
+            </header>
 
             <!-- Konten Form Pengaturan (Scrollable) -->
-            <div class="flex-1 p-4 md:p-6 overflow-y-auto space-y-5 hide-scrollbar">
+            <div class="flex-1 overflow-y-auto hide-scrollbar">
+                <div class="max-w-4xl mx-auto w-full px-4 sm:px-6 py-5 sm:py-6 space-y-5">
 
-                <!-- 1. STATUS OPERASIONAL (BUKA / TUTUP) -->
-                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-                    <div class="flex justify-between items-center">
-                        <div>
-                            <div class="flex items-center gap-2">
-                                <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                                    <i class="fa-solid fa-store text-blue-500"></i> Status Operasional Toko
-                                </h3>
-                                <span id="toggle-toko-status-text" class="text-xs font-black uppercase ${isStoreOpen ? 'text-emerald-600' : 'text-rose-600'}">
-                                    ${isStoreOpen ? 'TOKO SEDANG BUKA' : 'TOKO SEDANG TUTUP'}
-                                </span>
-                            </div>
-                            <p class="text-[10px] font-medium text-slate-500 mt-1">Jika dimatikan, banner 'Toko Tutup' otomatis muncul dan menu pelanggan terkunci tidak bisa diakses.</p>
-                        </div>
-                        <button id="toggle-toko-btn" onclick="toggleStatusToko()" class="w-14 h-8 rounded-full transition-colors duration-300 ${isStoreOpen ? 'bg-emerald-500' : 'bg-slate-300'} relative shadow-inner flex items-center px-1 shrink-0" title="Klik untuk Buka/Tutup Kedai">
-                            <div class="w-6 h-6 shrink-0 bg-white rounded-full shadow-sm transform transition-transform duration-300 ${isStoreOpen ? 'translate-x-6' : 'translate-x-0'}"></div>
-                        </button>
-                    </div>
-                    <div class="flex items-center gap-2 pt-2.5 border-t border-slate-100 flex-wrap">
-                        <button type="button" onclick="window.setStoreOpenStatus(true)" class="px-3.5 py-1.5 rounded-xl text-xs font-black bg-emerald-100 text-emerald-800 hover:bg-emerald-200 transition flex items-center gap-1.5 shadow-2xs active:scale-95">
-                            <i class="fa-solid fa-door-open text-emerald-600"></i> Buka Kedai Sekarang
-                        </button>
-                        <button type="button" onclick="window.setStoreOpenStatus(false)" class="px-3.5 py-1.5 rounded-xl text-xs font-black bg-rose-100 text-rose-800 hover:bg-rose-200 transition flex items-center gap-1.5 shadow-2xs active:scale-95">
-                            <i class="fa-solid fa-door-closed text-rose-600"></i> Tutup Kedai Sekarang
-                        </button>
-                        <span class="text-[10px] text-slate-400 italic ml-auto">Perubahan langsung berlaku ke semua layar pelanggan & kasir</span>
-                    </div>
-
-                    <!-- TOGGLE FITUR OTOMATIS BUKA TUTUP SESUAI JADWAL -->
-                    <div class="p-3.5 bg-gradient-to-r from-indigo-50/80 to-purple-50/80 border border-indigo-200 rounded-xl flex items-center justify-between gap-3 shadow-2xs mt-3">
-                        <div class="flex items-center gap-3">
-                            <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-sm shadow-xs shrink-0">
-                                <i class="fa-solid fa-clock-rotate-left"></i>
-                            </div>
-                            <div>
-                                <div class="flex items-center gap-2">
-                                    <span class="text-xs font-black text-slate-800">Otomatis Buka & Tutup Sesuai Jadwal</span>
-                                    <span id="auto-schedule-status-badge" class="text-[9px] font-black px-2 py-0.5 rounded-full ${s.auto_schedule_active !== false ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-slate-200 text-slate-700 border border-slate-300'}">
-                                        ${s.auto_schedule_active !== false ? 'OTOMATIS AKTIF' : 'MANUAL PENUH (NONAKTIF)'}
+                <!-- 1. STATUS OPERASIONAL -->
+                <section id="fset-sec-ops" class="${cardCls}">
+                    <div class="${secHeadCls}">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-sm shrink-0 shadow-xs"><i class="fa-solid fa-store"></i></div>
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <h3 class="text-sm font-black text-slate-900">Status Operasional Toko</h3>
+                                    <span id="toggle-toko-status-text" class="text-[11px] font-black px-2.5 py-0.5 rounded-full ${isStoreOpen ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
+                                        ${isStoreOpen ? 'Sedang Buka' : 'Sedang Tutup'}
                                     </span>
                                 </div>
-                                <p class="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">
-                                    Jika diaktifkan, toko otomatis tutup saat jam tutup (${jamTutup} WIB) dan buka saat jam buka (${jamBuka} WIB). Jika dimatikan, kontrol toko sepenuhnya manual tanpa penutupan otomatis.
-                                </p>
+                                <p class="text-xs text-slate-500 mt-1 leading-relaxed">Kontrol akses pemesanan pelanggan dan layar kasir secara langsung.</p>
                             </div>
                         </div>
-                        <label class="relative inline-flex items-center cursor-pointer shrink-0">
-                            <input type="checkbox" id="fset-auto-schedule" ${s.auto_schedule_active !== false ? 'checked' : ''} onchange="window.toggleAutoScheduleToko(this.checked)" class="sr-only peer">
-                            <div class="w-11 h-6 shrink-0 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
-                        </label>
-                    </div>
-                </div>
-
-                <!-- 1B. NOTIFIKASI PWA & WAKE LOCK LAYAR -->
-                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3.5">
-                    <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                        <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                            <i class="fa-solid fa-bell text-indigo-600"></i> Notifikasi PWA &amp; Layar Selalu Menyala
-                        </h3>
-                        <span id="pwa-notif-status-badge" class="text-[9px] font-black px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">Memeriksa...</span>
+                        <button type="button" id="toggle-toko-btn" onclick="toggleStatusToko()" class="w-12 h-7 rounded-full transition-colors duration-300 ${isStoreOpen ? 'bg-emerald-500' : 'bg-slate-300'} relative flex items-center px-1 shrink-0 cursor-pointer" title="Klik untuk Buka/Tutup Kedai">
+                            <div class="w-5 h-5 shrink-0 bg-white rounded-full shadow-sm transform transition-transform duration-300 ${isStoreOpen ? 'translate-x-5' : 'translate-x-0'}"></div>
+                        </button>
                     </div>
 
-                    <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
-                        <div class="min-w-0 flex-1">
-                            <p class="text-xs font-black text-slate-800">Notifikasi Pesanan Masuk (Web Push PWA)</p>
-                            <p class="text-[10px] font-medium text-slate-500 mt-0.5 leading-snug">Munculkan notifikasi perangkat saat ada pesanan baru atau pengingat Pre-Order ketika aplikasi dibuka atau berjalan di latar belakang.</p>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                            <button type="button" id="btn-enable-pwa-push" onclick="window.mainstayPushNotif?.requestEnable()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-xl text-[10px] font-black transition cursor-pointer">
-                                Aktifkan
-                            </button>
-                            <button type="button" onclick="window.mainstayPushNotif?.sendTest()" class="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-[10px] font-black transition cursor-pointer">
-                                Tes
-                            </button>
-                        </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" onclick="window.setStoreOpenStatus(true)" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 transition flex items-center gap-1.5 active:scale-95 cursor-pointer">
+                            <i class="fa-solid fa-door-open text-emerald-600"></i> Buka Kedai Sekarang
+                        </button>
+                        <button type="button" onclick="window.setStoreOpenStatus(false)" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200/80 transition flex items-center gap-1.5 active:scale-95 cursor-pointer">
+                            <i class="fa-solid fa-door-closed text-rose-600"></i> Tutup Kedai Sekarang
+                        </button>
+                        <span class="text-[11px] text-slate-400 sm:ml-auto">Berlaku langsung ke seluruh perangkat</span>
                     </div>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div class="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                    <div class="pt-4 border-t border-slate-100 space-y-4">
+                        <div class="flex items-center justify-between gap-4">
                             <div class="min-w-0">
-                                <div class="flex items-center gap-1.5 flex-wrap">
-                                    <p class="text-xs font-black text-slate-800">Wake Lock Kasir</p>
-                                    <span id="wakelock-status-badge" class="text-[9px] font-black px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">Siaga</span>
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="text-xs font-semibold text-slate-900">Otomatis Buka &amp; Tutup Sesuai Jadwal</span>
+                                    <span id="auto-schedule-status-badge" class="text-[10px] font-medium px-2 py-0.5 rounded-md ${s.auto_schedule_active !== false ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}">
+                                        ${s.auto_schedule_active !== false ? 'Otomatis Aktif' : 'Manual Penuh'}
+                                    </span>
                                 </div>
-                                <p class="text-[10px] font-medium text-slate-500 mt-0.5">Cegah layar HP/tablet kasir mati otomatis.</p>
+                                <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">Tutup otomatis pada pukul ${jamTutup} ${zonaWaktu} dan buka kembali pada pukul ${jamBuka} ${zonaWaktu}.</p>
                             </div>
                             <label class="relative inline-flex items-center cursor-pointer shrink-0">
-                                <input type="checkbox" id="toggle-wakelock-kasir" onchange="window.mainstayWakeLock?.toggleKasir(this.checked)" class="sr-only peer">
-                                <div class="w-11 h-6 shrink-0 bg-slate-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+                                <input type="checkbox" id="fset-auto-schedule" ${s.auto_schedule_active !== false ? 'checked' : ''} onchange="window.toggleAutoScheduleToko(this.checked)" class="sr-only peer">
+                                <div class="${toggleTrackCls}"></div>
                             </label>
                         </div>
-                        <div class="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
-                            <div class="min-w-0">
-                                <p class="text-xs font-black text-slate-800">Wake Lock Owner</p>
-                                <p class="text-[10px] font-medium text-slate-500 mt-0.5">Aktifkan layar tetap menyala di dashboard Owner.</p>
+
+                        <div class="rounded-2xl bg-slate-50/70 border border-slate-200/70 p-4 space-y-3.5">
+                            <div class="flex items-center gap-2.5">
+                                <div class="w-8 h-8 rounded-xl bg-sky-100 text-sky-600 flex items-center justify-center text-xs shrink-0"><i class="fa-regular fa-clock"></i></div>
+                                <div class="min-w-0">
+                                    <h4 class="text-xs font-black text-slate-900">Jam Operasional Kedai</h4>
+                                    <p class="text-[11px] text-slate-500 leading-snug">Jadwal buka, tutup, zona waktu, dan ringkasan untuk pelanggan.</p>
+                                </div>
                             </div>
-                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
-                                <input type="checkbox" id="toggle-wakelock-owner" onchange="window.mainstayWakeLock?.toggleOwner(this.checked)" class="sr-only peer">
-                                <div class="w-11 h-6 shrink-0 bg-slate-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
-                            </label>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                <div>
+                                    <label for="fset-jam-buka" class="${labelCls}">Jam Buka</label>
+                                    <input type="time" id="fset-jam-buka" value="${jamBuka}" oninput="window.syncStoreHoursText()" class="${fieldCls} bg-white tabular-nums">
+                                </div>
+                                <div>
+                                    <label for="fset-jam-tutup" class="${labelCls}">Jam Tutup</label>
+                                    <input type="time" id="fset-jam-tutup" value="${jamTutup}" oninput="window.syncStoreHoursText()" class="${fieldCls} bg-white tabular-nums">
+                                </div>
+                                <div>
+                                    <label for="fset-zona-waktu" class="${labelCls}">Zona Waktu</label>
+                                    <select id="fset-zona-waktu" onchange="window.syncStoreHoursText()" class="${fieldCls} bg-white">
+                                        <option value="WIB" ${zonaWaktu === 'WIB' ? 'selected' : ''}>WIB (Barat)</option>
+                                        <option value="WITA" ${zonaWaktu === 'WITA' ? 'selected' : ''}>WITA (Tengah)</option>
+                                        <option value="WIT" ${zonaWaktu === 'WIT' ? 'selected' : ''}>WIT (Timur)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div>
+                                    <label for="fset-hari-operasional" class="${labelCls}">Hari Operasional</label>
+                                    <input type="text" id="fset-hari-operasional" value="${hariOperasional}" oninput="window.syncStoreHoursText()" placeholder="Setiap Hari (Senin - Minggu)" class="${fieldCls} bg-white">
+                                </div>
+                                <div>
+                                    <label for="fset-hours" class="${labelCls}">Ringkasan Jadwal (Otomatis)</label>
+                                    <input type="text" id="fset-hours" value="${storeHours}" placeholder="Setiap Hari (10:00 - 22:00 WIB)" class="${fieldCls} bg-white">
+                                </div>
+                            </div>
                         </div>
                     </div>
-                </div>
 
-                <!-- 2. IDENTITAS BRAND, LOGO & HEADER TOKO -->
-                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-                    <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2 border-b border-slate-100 pb-2">
-                        <i class="fa-solid fa-palette text-amber-500"></i> Identitas Brand, Header & Logo
-                    </h3>
+                    <!-- Notifikasi PWA & Wake Lock -->
+                    <div class="pt-4 border-t border-slate-100 space-y-3">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-semibold text-slate-800">Perangkat, Notifikasi &amp; Layar</span>
+                            <span id="pwa-notif-status-badge" class="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 whitespace-nowrap">Memeriksa...</span>
+                        </div>
 
-                    <!-- Logo Editor -->
-                    <div class="p-3.5 sm:p-4 bg-slate-50 rounded-2xl border border-slate-200/80 overflow-hidden">
-                        <label class="block text-[10px] font-black uppercase tracking-wider text-slate-700 mb-2">Logo Toko (Header, Struk & Login)</label>
-                        <div class="flex items-center gap-3 sm:gap-4 min-w-0">
-                            <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden shadow-xs shrink-0 relative group">
-                                <img id="fset-logo-preview" src="${currentLogo}" class="w-full h-full object-cover" alt="Preview Logo" onerror="this.src='logo-192.png';">
+                        <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 border border-slate-200/70 rounded-xl p-3.5">
+                            <div class="min-w-0 flex-1">
+                                <p class="text-xs font-semibold text-slate-800">Notifikasi Pesanan Masuk (Web Push)</p>
+                                <p class="text-[11px] text-slate-500 mt-0.5">Kirim notifikasi perangkat untuk pesanan baru dan pengingat Pre-Order.</p>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <button type="button" id="btn-enable-pwa-push" onclick="window.mainstayPushNotif?.requestEnable()" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-lg text-[11px] font-medium transition cursor-pointer">
+                                    Aktifkan
+                                </button>
+                                <button type="button" onclick="window.mainstayPushNotif?.sendTest()" class="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-medium transition cursor-pointer">
+                                    Tes
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div class="flex items-center justify-between gap-3 bg-slate-50/70 border border-slate-200/70 rounded-xl p-3.5">
+                                <div class="min-w-0">
+                                    <div class="flex items-center gap-2 flex-wrap">
+                                        <p class="text-xs font-semibold text-slate-800">Wake Lock Kasir</p>
+                                        <span id="wakelock-status-badge" class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-600">Siaga</span>
+                                    </div>
+                                    <p class="text-[11px] text-slate-500 mt-0.5">Layar tablet/HP kasir tetap menyala.</p>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                                    <input type="checkbox" id="toggle-wakelock-kasir" onchange="window.mainstayWakeLock?.toggleKasir(this.checked)" class="sr-only peer">
+                                    <div class="w-11 h-6 shrink-0 bg-slate-200 rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-xs after:transition-all peer-checked:bg-emerald-600"></div>
+                                </label>
+                            </div>
+                            <div class="flex items-center justify-between gap-3 bg-slate-50/70 border border-slate-200/70 rounded-xl p-3.5">
+                                <div class="min-w-0">
+                                    <p class="text-xs font-semibold text-slate-800">Wake Lock Owner</p>
+                                    <p class="text-[11px] text-slate-500 mt-0.5">Layar dashboard owner tetap menyala.</p>
+                                </div>
+                                <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                                    <input type="checkbox" id="toggle-wakelock-owner" onchange="window.mainstayWakeLock?.toggleOwner(this.checked)" class="sr-only peer">
+                                    <div class="w-11 h-6 shrink-0 bg-slate-200 rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-xs after:transition-all peer-checked:bg-slate-900"></div>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. IDENTITAS BRAND & HEADER -->
+                <section id="fset-sec-brand" class="${cardCls}">
+                    <div class="${secHeadCls}">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-sm shrink-0 shadow-xs"><i class="fa-solid fa-palette"></i></div>
+                            <div class="min-w-0 flex-1">
+                                <h3 class="text-sm font-black text-slate-900">Identitas Brand &amp; Header</h3>
+                                <p class="text-xs text-slate-500 mt-1 leading-relaxed">Logo utama, nama toko, tagline, marquee, dan bar lokasi di atas banner.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="p-4 bg-slate-50/70 rounded-xl border border-slate-200/70">
+                        <label class="${labelCls}">Logo Toko (Header, Struk &amp; Login)</label>
+                        <div class="flex items-center gap-4 min-w-0">
+                            <div class="w-16 h-16 rounded-2xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden shadow-2xs shrink-0 p-1.5">
+                                <img id="fset-logo-preview" src="${currentLogo}" class="w-full h-full object-contain" alt="Preview Logo" onerror="this.src='logo-192.png';">
                             </div>
                             <div class="flex-1 min-w-0 space-y-2">
-                                <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                                    <input type="text" id="fset-logo-url" value="${currentLogo}" placeholder="URL Logo (https://... atau logo-192.png)" class="flex-1 min-w-0 w-full bg-white border border-slate-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-amber-500" oninput="document.getElementById('fset-logo-preview').src = this.value">
-                                    <label class="bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold px-3 py-2.5 rounded-xl flex items-center gap-1.5 cursor-pointer shrink-0 transition active:scale-95 shadow-xs">
-                                        <i class="fa-solid fa-upload"></i> <span class="hidden sm:inline">Upload</span>
+                                <div class="flex items-center gap-2 min-w-0">
+                                    <input type="text" id="fset-logo-url" value="${currentLogo}" placeholder="URL logo (https://... atau logo-192.png)" class="${fieldCls} flex-1 min-w-0 bg-white" oninput="document.getElementById('fset-logo-preview').src = this.value">
+                                    <label class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 cursor-pointer shrink-0 transition active:scale-95">
+                                        <i class="fa-solid fa-upload text-[11px]"></i> <span class="hidden sm:inline">Upload</span>
                                         <input type="file" accept="image/*" class="hidden" onchange="window.handleUploadLogoToko(event)">
                                     </label>
                                 </div>
-                                <div class="flex items-center gap-2">
-                                    <button type="button" onclick="window.resetLogoTokoDefault()" class="text-[10px] text-slate-500 hover:text-amber-600 font-bold flex items-center gap-1">
-                                        <i class="fa-solid fa-rotate-left text-[9px]"></i> Reset ke Logo Bawaan
-                                    </button>
-                                </div>
+                                <button type="button" onclick="window.resetLogoTokoDefault()" class="text-[11px] text-slate-500 hover:text-slate-900 font-medium inline-flex items-center gap-1.5 cursor-pointer transition">
+                                    <i class="fa-solid fa-rotate-left text-[10px]"></i> Reset ke logo bawaan
+                                </button>
                             </div>
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Nama / Judul Toko</label>
-                            <input type="text" id="fset-title" value="${storeTitle}" placeholder="Mainstay Drink" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-amber-500">
+                            <label for="fset-title" class="${labelCls}">Nama / Judul Toko</label>
+                            <input type="text" id="fset-title" value="${storeTitle}" placeholder="Mainstay Drink" class="${fieldCls}">
                         </div>
                         <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Tagline Toko</label>
-                            <input type="text" id="fset-tagline" value="${storeTagline}" placeholder="Sistem Kasir Terpadu" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-amber-500">
+                            <label for="fset-tagline" class="${labelCls}">Tagline Toko</label>
+                            <input type="text" id="fset-tagline" value="${storeTagline}" placeholder="Sistem Kasir Terpadu" class="${fieldCls}">
                         </div>
                     </div>
 
                     <div>
-                        <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Teks Marquee Promo Berjalan</label>
-                        <input type="text" id="fset-marquee" value="${promoMarquee}" placeholder="Teks pengumuman di atas halaman pelanggan" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-amber-500">
+                        <label for="fset-marquee" class="${labelCls}">Teks Marquee Berjalan</label>
+                        <input type="text" id="fset-marquee" value="${promoMarquee}" placeholder="Teks pengumuman di atas halaman pelanggan" class="${fieldCls}">
                     </div>
 
-                    <!-- Editor Icon & Tulisan Lokasi Di Bawah Marquee & Di Atas Banner -->
-                    <div class="p-3.5 bg-rose-50/70 border border-rose-200/80 rounded-2xl space-y-2.5">
-                        <div class="flex items-center gap-2">
-                            <span class="w-6 h-6 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center text-xs shrink-0">
-                                <i class="fa-solid fa-location-dot"></i>
-                            </span>
-                            <div>
-                                <p class="text-[11px] font-black text-slate-800 leading-none">Bar Lokasi di Atas Banner Promo</p>
-                                <p class="text-[9px] text-slate-500 font-medium mt-0.5">Tampil tepat di bawah Marquee berjalan &amp; di atas Banner Pelanggan</p>
-                            </div>
+                    <div class="pt-4 border-t border-slate-100 space-y-3">
+                        <div>
+                            <p class="text-xs font-semibold text-slate-800">Bar Lokasi di Atas Banner Promo</p>
+                            <p class="text-[11px] text-slate-500 mt-0.5">Tampil tepat di bawah marquee berjalan dan di atas banner pelanggan.</p>
                         </div>
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                             <div>
-                                <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Label Kecil Lokasi</label>
-                                <input type="text" id="fset-banner-location-label" value="${bannerLocationLabel}" placeholder="Lokasi Outlet" class="w-full bg-white border border-rose-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-rose-500">
+                                <label for="fset-banner-location-label" class="${labelCls}">Label Lokasi</label>
+                                <input type="text" id="fset-banner-location-label" value="${bannerLocationLabel}" placeholder="Outlet Pusat" class="${fieldCls}">
                             </div>
                             <div class="md:col-span-2">
-                                <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Tulisan Alamat / Lokasi Banner</label>
-                                <input type="text" id="fset-banner-location" value="${bannerLocationText}" placeholder="Contoh: Jl. Menoreh Utara IX No.14, Sampangan, Semarang" class="w-full bg-white border border-rose-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-rose-500">
+                                <label for="fset-banner-location" class="${labelCls}">Teks Alamat Singkat</label>
+                                <input type="text" id="fset-banner-location" value="${bannerLocationText}" placeholder="Contoh: Jl. Menoreh Utara IX No.14, Sampangan" class="${fieldCls}">
                             </div>
                         </div>
                     </div>
-                </div>
+                </section>
 
-                <!-- 3. JAM OPERASIONAL TOKO -->
-                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-                    <div class="flex items-center justify-between border-b border-slate-100 pb-2">
-                        <div>
-                            <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                                <i class="fa-solid fa-clock text-indigo-500"></i> Jam Operasional Kedai
-                            </h3>
-                            <p class="text-[10px] text-slate-400 font-medium mt-0.5">Atur jam buka, jam tutup, dan hari operasional kedai.</p>
+                <!-- 3. BANNER PROMO & CAROUSEL -->
+                <section id="fset-sec-banner" class="${cardCls} overflow-hidden">
+                    <div class="${secHeadCls}">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-purple-100 text-purple-600 flex items-center justify-center text-sm shrink-0 shadow-xs"><i class="fa-regular fa-images"></i></div>
+                            <div class="min-w-0 flex-1">
+                                <h3 class="text-sm font-black text-slate-900">Banner Promo &amp; Carousel</h3>
+                                <p class="text-xs text-slate-500 mt-1 leading-relaxed">Atur slide sorotan menu, auto-apply voucher, dan posisi overlay logo toko.</p>
+                            </div>
                         </div>
+                        <button type="button" onclick="window.resetSlideCarouselDefault()" class="text-[11px] font-medium text-slate-500 hover:text-slate-900 border border-slate-200 px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 transition cursor-pointer shrink-0">
+                            <i class="fa-solid fa-rotate-left text-[10px]"></i> Reset
+                        </button>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-                        <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">
-                                <i class="fa-solid fa-door-open text-emerald-500 mr-1"></i> Jam Buka
-                            </label>
-                            <input type="time" id="fset-jam-buka" value="${jamBuka}" oninput="window.syncStoreHoursText()" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-indigo-500">
-                        </div>
-                        <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">
-                                <i class="fa-solid fa-door-closed text-rose-500 mr-1"></i> Jam Tutup
-                            </label>
-                            <input type="time" id="fset-jam-tutup" value="${jamTutup}" oninput="window.syncStoreHoursText()" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-indigo-500">
-                        </div>
-                        <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Zona Waktu</label>
-                            <select id="fset-zona-waktu" onchange="window.syncStoreHoursText()" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-indigo-500">
-                                <option value="WIB" ${zonaWaktu === 'WIB' ? 'selected' : ''}>WIB (Waktu Indonesia Barat)</option>
-                                <option value="WITA" ${zonaWaktu === 'WITA' ? 'selected' : ''}>WITA (Waktu Indonesia Tengah)</option>
-                                <option value="WIT" ${zonaWaktu === 'WIT' ? 'selected' : ''}>WIT (Waktu Indonesia Timur)</option>
-                            </select>
-                        </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" onclick="window.tambahSlideCarouselBaru('menu')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer">
+                            <i class="fa-solid fa-mug-hot text-amber-600 text-[10px]"></i> Sorot Menu
+                        </button>
+                        <button type="button" onclick="window.tambahSlideCarouselBaru('voucher')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer">
+                            <i class="fa-solid fa-ticket text-rose-600 text-[10px]"></i> Promo Auto-Apply
+                        </button>
+                        <button type="button" onclick="window.tambahSlideCarouselBaru('news')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer">
+                            <i class="fa-solid fa-link text-indigo-600 text-[10px]"></i> Berita / Link
+                        </button>
+                        <button type="button" onclick="window.tambahSlideCarouselBaru('custom')" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer">
+                            <i class="fa-solid fa-plus text-[10px]"></i> Slide Bebas
+                        </button>
                     </div>
 
-                    <div>
-                        <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Hari Operasional Kedai</label>
-                        <input type="text" id="fset-hari-operasional" value="${hariOperasional}" oninput="window.syncStoreHoursText()" placeholder="Contoh: Setiap Hari (Senin - Minggu)" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
-                    </div>
-
-                    <div>
-                        <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Teks Ringkasan Jadwal (Otomatis Terbentuk)</label>
-                        <input type="text" id="fset-hours" value="${storeHours}" placeholder="Contoh: Setiap Hari (10:00 - 22:00 WIB)" class="w-full bg-slate-100 border border-slate-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
-                        <p class="text-[10px] text-slate-400 mt-1">Jadwal ini ditampilkan kepada pelanggan di layar menu saat tutup dan di bagian footer.</p>
-                    </div>
-                </div>
-
-                <!-- 4. BANNER PROMO & CAROUSEL PELANGGAN -->
-                <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4 overflow-hidden">
-                    <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-100 pb-2.5">
-                        <div class="min-w-0">
-                            <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                                <i class="fa-solid fa-images text-purple-500 shrink-0"></i> Banner Promo & Carousel Pelanggan
-                            </h3>
-                            <p class="text-[10px] text-slate-400 font-medium mt-0.5">Kelola slide bebas: sorot menu, auto-apply promo voucher, berita cabang, link Maps/Web, hingga aksi lainnya.</p>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-1.5">
-                            <button type="button" onclick="window.tambahSlideCarouselBaru('menu')" class="bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-black px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition active:scale-95 cursor-pointer">
-                                <i class="fa-solid fa-mug-hot"></i> + Sorot Menu
-                            </button>
-                            <button type="button" onclick="window.tambahSlideCarouselBaru('voucher')" class="bg-rose-100 hover:bg-rose-200 text-rose-900 text-[10px] font-black px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition active:scale-95 cursor-pointer">
-                                <i class="fa-solid fa-ticket"></i> + Promo Auto-Apply
-                            </button>
-                            <button type="button" onclick="window.tambahSlideCarouselBaru('news')" class="bg-indigo-100 hover:bg-indigo-200 text-indigo-900 text-[10px] font-black px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition active:scale-95 cursor-pointer">
-                                <i class="fa-solid fa-map-location-dot"></i> + Berita / Link
-                            </button>
-                            <button type="button" onclick="window.tambahSlideCarouselBaru('custom')" class="bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-black px-3 py-1.5 rounded-xl flex items-center gap-1 shadow-xs transition active:scale-95 cursor-pointer">
-                                <i class="fa-solid fa-plus"></i> Slide Bebas
-                            </button>
-                            <button type="button" onclick="window.resetSlideCarouselDefault()" class="text-[10px] text-slate-500 hover:text-purple-600 font-bold flex items-center gap-1 border border-slate-200 px-2.5 py-1.5 rounded-xl cursor-pointer">
-                                <i class="fa-solid fa-rotate-left"></i> Reset
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Kontrol Overlay Logo Carousel (#promo-carousel-container via CSS Variables) -->
-                    <div class="p-3.5 sm:p-4 bg-gradient-to-br from-purple-50/80 via-indigo-50/40 to-white rounded-2xl border border-purple-200/80 space-y-3">
-                        <div class="flex items-center justify-between gap-2 flex-wrap">
-                            <div class="flex items-center gap-2 min-w-0">
-                                <span class="w-7 h-7 rounded-xl bg-purple-600 text-white flex items-center justify-center text-xs shrink-0 shadow-2xs">
-                                    <i class="fa-solid fa-layer-group"></i>
-                                </span>
-                                <div class="min-w-0">
-                                    <div class="flex items-center gap-1.5 flex-wrap">
-                                        <h4 class="text-xs font-black text-slate-800">Kontrol Overlay Logo di Carousel</h4>
-                                        <span id="fset-carousel-logo-status-badge" class="text-[9px] font-black px-2 py-0.5 rounded-full ${carouselLogoVisible ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-slate-200 text-slate-600 border border-slate-300'}">${carouselLogoVisible ? 'LOGO TAMPIL' : 'TERSEMBUNYI'}</span>
-                                    </div>
-                                    <p class="text-[10px] text-slate-500 font-medium">Atur visibilitas, posisi overlay, ukuran, dan transparansi logo toko pada banner carousel.</p>
+                    <!-- Kontrol Overlay Logo -->
+                    <div class="p-4 bg-slate-50/70 rounded-xl border border-slate-200/70 space-y-4">
+                        <div class="flex items-center justify-between gap-3">
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <h4 class="text-xs font-semibold text-slate-900">Overlay Logo pada Banner</h4>
+                                    <span id="fset-carousel-logo-status-badge" class="text-[10px] font-medium px-2 py-0.5 rounded-md ${carouselLogoVisible ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200/70 text-slate-600'}">${carouselLogoVisible ? 'Tampil' : 'Tersembunyi'}</span>
                                 </div>
+                                <p class="text-[11px] text-slate-500 mt-0.5">Sesuaikan letak, ukuran, dan transparansi logo toko di atas banner.</p>
                             </div>
-                            <label class="relative inline-flex items-center cursor-pointer shrink-0" title="Tampilkan atau sembunyikan logo di carousel">
+                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
                                 <input type="checkbox" id="fset-carousel-logo-visible" ${carouselLogoVisible ? 'checked' : ''} onchange="window.previewCarouselLogoOverlaySettings()" class="sr-only peer">
-                                <div class="w-11 h-6 shrink-0 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-600"></div>
+                                <div class="${toggleTrackCls}"></div>
                             </label>
                         </div>
 
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                             <div>
-                                <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Posisi Overlay Logo</label>
-                                <select id="fset-carousel-logo-position" onchange="window.previewCarouselLogoOverlaySettings()" class="w-full bg-white border border-purple-200 p-2 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-purple-500">
+                                <label for="fset-carousel-logo-position" class="${labelCls}">Posisi</label>
+                                <select id="fset-carousel-logo-position" onchange="window.previewCarouselLogoOverlaySettings()" class="${fieldCls} bg-white">
                                     <option value="top-right" ${carouselLogoPosition === 'top-right' ? 'selected' : ''}>Kanan Atas</option>
                                     <option value="top-left" ${carouselLogoPosition === 'top-left' ? 'selected' : ''}>Kiri Atas</option>
                                     <option value="top-center" ${carouselLogoPosition === 'top-center' ? 'selected' : ''}>Tengah Atas</option>
@@ -30113,19 +31208,19 @@ window.renderPanelSettings = () => {
                                 </select>
                             </div>
                             <div>
-                                <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Ukuran Responsif Logo</label>
-                                <select id="fset-carousel-logo-size" onchange="window.previewCarouselLogoOverlaySettings()" class="w-full bg-white border border-purple-200 p-2 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-purple-500">
-                                    <option value="sm" ${carouselLogoSize === 'sm' ? 'selected' : ''}>Kecil (Kompak)</option>
-                                    <option value="md" ${carouselLogoSize === 'md' ? 'selected' : ''}>Sedang (Standar)</option>
-                                    <option value="lg" ${carouselLogoSize === 'lg' ? 'selected' : ''}>Besar (Menonjol)</option>
+                                <label for="fset-carousel-logo-size" class="${labelCls}">Ukuran</label>
+                                <select id="fset-carousel-logo-size" onchange="window.previewCarouselLogoOverlaySettings()" class="${fieldCls} bg-white">
+                                    <option value="sm" ${carouselLogoSize === 'sm' ? 'selected' : ''}>Kecil</option>
+                                    <option value="md" ${carouselLogoSize === 'md' ? 'selected' : ''}>Sedang</option>
+                                    <option value="lg" ${carouselLogoSize === 'lg' ? 'selected' : ''}>Besar</option>
                                 </select>
                             </div>
                             <div>
-                                <div class="flex items-center justify-between mb-1">
-                                    <label class="text-[10px] font-black uppercase tracking-wider text-slate-600">Opasitas Logo</label>
-                                    <span id="fset-carousel-logo-opacity-val" class="text-[10px] font-black text-purple-700 tabular-nums">${carouselLogoOpacity}%</span>
+                                <div class="flex items-center justify-between mb-1.5">
+                                    <label for="fset-carousel-logo-opacity" class="text-xs font-medium text-slate-600">Opasitas</label>
+                                    <span id="fset-carousel-logo-opacity-val" class="text-xs font-semibold text-slate-900 tabular-nums">${carouselLogoOpacity}%</span>
                                 </div>
-                                <input type="range" id="fset-carousel-logo-opacity" min="20" max="100" step="2" value="${carouselLogoOpacity}" oninput="window.previewCarouselLogoOverlaySettings()" class="w-full accent-purple-600 cursor-pointer mt-1.5">
+                                <input type="range" id="fset-carousel-logo-opacity" min="20" max="100" step="2" value="${carouselLogoOpacity}" oninput="window.previewCarouselLogoOverlaySettings()" class="w-full accent-slate-900 cursor-pointer mt-2">
                             </div>
                         </div>
 
@@ -30135,625 +31230,547 @@ window.renderPanelSettings = () => {
                                 ['top-center', 'Tengah Atas'],
                                 ['top-right', 'Kanan Atas'],
                                 ['center-right', 'Tengah Kanan'],
-                                ['center', 'Pusat Tengah'],
+                                ['center', 'Pusat'],
                                 ['bottom-right', 'Kanan Bawah']
                             ].map(([pk, pl]) => `
-                                <button type="button" data-carousel-pos-btn="${pk}" onclick="window.setCarouselLogoPositionPreset('${pk}')" class="py-1.5 px-2 rounded-lg text-[10px] ${carouselLogoPosition === pk ? 'font-black bg-purple-600 text-white border-purple-600 shadow-xs' : 'font-bold bg-white text-slate-600 border-slate-200 hover:bg-purple-50'} border transition cursor-pointer">
+                                <button type="button" data-carousel-pos-btn="${pk}" onclick="window.setCarouselLogoPositionPreset('${pk}')" class="py-1.5 px-2 rounded-lg text-[11px] font-medium ${carouselLogoPosition === pk ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'} border transition cursor-pointer">
                                     ${pl}
                                 </button>
                             `).join('')}
                         </div>
 
-                        <!-- Pratinjau Mini Posisi Overlay Logo -->
                         <div>
-                            <span class="block text-[9px] font-black uppercase tracking-wider text-slate-400 mb-1">Pratinjau Live Posisi Overlay di Carousel</span>
-                            <div id="fset-carousel-logo-preview-box" class="relative w-full h-28 rounded-2xl overflow-hidden bg-gradient-to-br from-slate-900 via-amber-900 to-amber-700 border border-purple-200 shadow-inner">
+                            <span class="block text-[11px] font-medium text-slate-500 mb-1.5">Pratinjau posisi</span>
+                            <div id="fset-carousel-logo-preview-box" class="relative w-full h-28 rounded-xl overflow-hidden bg-gradient-to-br from-slate-900 via-slate-800 to-amber-900 border border-slate-200">
                                 <div style="position: absolute; top: var(--carousel-logo-top, 0.875rem); right: var(--carousel-logo-right, 1rem); bottom: var(--carousel-logo-bottom, auto); left: var(--carousel-logo-left, auto); transform: translate(var(--carousel-logo-translate-x, 0%), var(--carousel-logo-translate-y, 0%)); display: var(--carousel-logo-display, flex); opacity: var(--carousel-logo-opacity, 0.94); z-index: 10; transition: all 0.25s ease;">
                                     <img id="fset-carousel-logo-preview-img" src="${currentLogo}" alt="Preview Overlay Logo" class="w-10 h-10 object-contain rounded-full bg-white/95 p-1 shadow-md" onerror="this.onerror=null; this.src='logo-192.png';">
                                 </div>
-                                <div class="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/80 to-transparent">
-                                    <span class="inline-block px-2 py-0.5 rounded-full bg-amber-500 text-white text-[8px] font-black uppercase">Menu Andalan</span>
-                                    <p class="text-[11px] font-black text-white leading-tight mt-0.5">Contoh Teks Banner Promo Pelanggan</p>
+                                <div class="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/75 to-transparent">
+                                    <p class="text-[11px] font-semibold text-white/90">Contoh Banner Promo Pelanggan</p>
                                 </div>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Wadah Daftar Slide Carousel -->
-                    <div id="fset-carousel-list" class="space-y-4">
-                        <!-- Di-render oleh renderCarouselSlidesEditor -->
-                    </div>
-                </div>
+                    <div id="fset-carousel-list" class="space-y-4"></div>
+                </section>
 
-                <!-- 5. FOOTER, KONTAK & MEDIA SOSIAL -->
-                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-                    <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2 border-b border-slate-100 pb-2">
-                        <i class="fa-solid fa-share-nodes text-teal-500"></i> Footer, Alamat & Media Sosial Toko
-                    </h3>
+                <!-- 5. LOKASI, REVIEW & FOOTER -->
+                <section id="fset-sec-footer" class="${cardCls}">
+                    <div class="${secHeadCls}">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center text-sm shrink-0 shadow-xs"><i class="fa-solid fa-location-dot"></i></div>
+                            <div class="min-w-0 flex-1">
+                                <h3 class="text-sm font-black text-slate-900">Lokasi, Penilaian &amp; Footer</h3>
+                                <p class="text-xs text-slate-500 mt-1 leading-relaxed">Alamat outlet, peta Google Maps, tautan Google Review, dan media sosial.</p>
+                            </div>
+                        </div>
+                    </div>
 
                     <div>
-                        <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Alamat Lengkap Toko</label>
-                        <textarea id="fset-footer-address" rows="2" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-teal-500" placeholder="Alamat kedai...">${footerAddress}</textarea>
+                        <label for="fset-footer-address" class="${labelCls}">Alamat Lengkap Toko</label>
+                        <textarea id="fset-footer-address" rows="2" class="${fieldCls}" placeholder="Alamat kedai...">${footerAddress}</textarea>
                     </div>
 
-                    <!-- PENGATURAN GOOGLE MAPS FOOTER (LOKASI & EMBED MAPS INTERAKTIF) -->
-                    <div class="p-4 bg-gradient-to-br from-indigo-50/70 via-blue-50/40 to-white rounded-2xl border-2 border-indigo-200 shadow-xs space-y-3">
+                    <div class="p-4 bg-slate-50/70 rounded-xl border border-slate-200/70 space-y-3">
                         <div class="flex items-center justify-between flex-wrap gap-2">
-                            <div class="flex items-center gap-2.5">
-                                <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-sm shadow-xs shrink-0">
-                                    <i class="fa-solid fa-map-location-dot"></i>
-                                </div>
-                                <div>
-                                    <h4 class="text-xs font-black text-indigo-950 uppercase tracking-wide">Peta Google Maps Toko (Footer)</h4>
-                                    <p class="text-[10px] text-indigo-700 font-bold">Mendukung link share, embed iframe, koordinat GPS, atau nama/alamat toko</p>
-                                </div>
+                            <div>
+                                <h4 class="text-xs font-semibold text-slate-900">Peta Google Maps</h4>
+                                <p class="text-[11px] text-slate-500 mt-0.5">Mendukung link share, kode iframe, koordinat GPS, atau alamat toko.</p>
                             </div>
-                            <a id="btn-test-maps-ext" href="${footerMapsUrl}" target="_blank" class="px-2.5 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-300 rounded-xl text-[10px] font-black flex items-center gap-1.5 shadow-2xs transition active:scale-95">
-                                <i class="fa-solid fa-arrow-up-right-from-square"></i> Tes Buka Maps
+                            <a id="btn-test-maps-ext" href="${footerMapsUrl}" target="_blank" class="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 transition">
+                                <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i> Buka Maps
                             </a>
                         </div>
 
-                        <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-700 mb-1">
-                                Input Link / Iframe / Alamat / Koordinat Google Maps
-                            </label>
-                            <textarea id="fset-maps-input" rows="2" placeholder="Tempelkan link Google Maps, kode iframe <iframe src=...>, koordinat, atau alamat toko..." oninput="window.previewSettingMapsLive(this.value)" class="w-full bg-white border border-indigo-200 p-2.5 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-400 transition">${footerMapsInput}</textarea>
-                        </div>
+                        <textarea id="fset-maps-input" rows="2" placeholder="Tempelkan link Google Maps, iframe, koordinat, atau alamat..." oninput="window.previewSettingMapsLive(this.value)" class="${fieldCls} bg-white">${footerMapsInput}</textarea>
 
-                        <!-- Tombol Preset Cepat -->
                         <div class="flex items-center gap-2 flex-wrap">
-                            <span class="text-[10px] font-black text-slate-400 uppercase tracking-wider">Opsi Cepat:</span>
-                            <button type="button" onclick="window.setPresetMaps('default')" class="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[10px] font-black transition active:scale-95 shadow-2xs">
-                                <i class="fa-solid fa-location-crosshairs text-indigo-600 mr-1"></i> Lokasi Mainstay Drink
+                            <button type="button" onclick="window.setPresetMaps('default')" class="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-medium transition cursor-pointer">
+                                Lokasi Mainstay Drink
                             </button>
-                            <button type="button" onclick="window.setPresetMaps('address')" class="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[10px] font-black transition active:scale-95 shadow-2xs">
-                                <i class="fa-solid fa-house text-emerald-600 mr-1"></i> Pakai Alamat Toko di Atas
+                            <button type="button" onclick="window.setPresetMaps('address')" class="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-medium transition cursor-pointer">
+                                Pakai alamat di atas
                             </button>
                         </div>
 
-                        <!-- Pratinjau Live Frame Peta -->
-                        <div>
-                            <div class="flex items-center justify-between mb-1">
-                                <span class="text-[10px] font-black uppercase tracking-wider text-slate-500">Pratinjau Live Frame Peta (Tampilan di Footer):</span>
-                                <span class="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full"><i class="fa-solid fa-circle-check mr-1"></i>Tersinkron Otomatis</span>
-                            </div>
-                            <div class="w-full h-40 rounded-xl overflow-hidden border border-indigo-200 bg-slate-100 relative shadow-inner">
-                                <iframe id="fset-preview-maps-frame" src="${embedPreviewUrl}" class="w-full h-full border-0" loading="lazy"></iframe>
-                            </div>
+                        <div class="w-full h-40 rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                            <iframe id="fset-preview-maps-frame" src="${embedPreviewUrl}" class="w-full h-full border-0" loading="lazy"></iframe>
                         </div>
 
-                        <!-- Link Rate / Penilaian Pelanggan (Google Review) -->
-                        <div class="pt-2 border-t border-indigo-200/70 space-y-1.5">
+                        <div class="pt-3 border-t border-slate-200/70 space-y-1.5">
                             <div class="flex items-center justify-between gap-2 flex-wrap">
-                                <label for="fset-store-review-url" class="text-[10px] font-black uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
-                                    <i class="fa-solid fa-star text-amber-500"></i> Link Rate / Penilaian Pelanggan (Google Review)
+                                <label for="fset-store-review-url" class="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                                    <i class="fa-solid fa-star text-amber-500 text-[11px]"></i> Link Rate / Penilaian Pelanggan
                                 </label>
-                                <a id="btn-test-review-ext" href="${/^https?:\/\//i.test(storeReviewUrl) ? storeReviewUrl.replace(/"/g, '&quot;') : '#'}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-[10px] font-black flex items-center gap-1 transition active:scale-95 ${/^https?:\/\//i.test(storeReviewUrl) ? '' : 'opacity-40 pointer-events-none'}">
-                                    <i class="fa-solid fa-arrow-up-right-from-square"></i> Tes Buka
+                                <a id="btn-test-review-ext" href="${/^https?:\/\//i.test(storeReviewUrl) ? storeReviewUrl.replace(/"/g, '&quot;') : '#'}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition ${/^https?:\/\//i.test(storeReviewUrl) ? '' : 'opacity-40 pointer-events-none'}">
+                                    <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i> Tes Buka
                                 </a>
                             </div>
-                            <input type="url" id="fset-store-review-url" value="${storeReviewUrl.replace(/"/g, '&quot;')}" placeholder="https://g.page/.../review atau link penilaian lainnya" oninput="window.previewSettingReviewUrlLive?.(this.value)" class="w-full bg-white border border-amber-200 p-2.5 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-300 transition">
-                            <p class="text-[9.5px] text-slate-500 font-medium">Ditampilkan pada tombol <strong>Beri Penilaian Pesanan Anda</strong> saat pesanan pelanggan siap diambil/selesai. Kosongkan jika ingin menyembunyikan tombol.</p>
+                            <input type="url" id="fset-store-review-url" value="${storeReviewUrl.replace(/"/g, '&quot;')}" placeholder="https://g.page/.../review" oninput="window.previewSettingReviewUrlLive?.(this.value)" class="${fieldCls} bg-white">
+                            <p class="text-[11px] text-slate-500">Muncul pada tombol beri penilaian saat pesanan siap diambil. Kosongkan untuk menyembunyikan.</p>
                         </div>
 
-                        <!-- Input cadangan untuk kompatibilitas -->
                         <input type="hidden" id="fset-maps-url" value="${footerMapsUrl}">
                         <input type="hidden" id="fset-maps-iframe" value="${footerMapsIframe}">
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1 flex items-center gap-1">
-                                <i class="fa-brands fa-whatsapp text-emerald-500"></i> WhatsApp Toko / CS
-                            </label>
-                            <input type="text" id="fset-social-wa" value="${socialWa}" placeholder="08xxxxxxxxxx" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-teal-500">
+                            <label for="fset-social-wa" class="${labelCls} flex items-center gap-1.5"><i class="fa-brands fa-whatsapp text-emerald-600"></i> WhatsApp Toko</label>
+                            <input type="text" id="fset-social-wa" value="${socialWa}" placeholder="08xxxxxxxxxx" class="${fieldCls}">
                         </div>
                         <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1 flex items-center gap-1">
-                                <i class="fa-brands fa-instagram text-pink-500"></i> Akun Instagram
-                            </label>
-                            <input type="text" id="fset-social-ig" value="${socialIg}" placeholder="@mainstay.drink" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-teal-500">
+                            <label for="fset-social-ig" class="${labelCls} flex items-center gap-1.5"><i class="fa-brands fa-instagram text-pink-600"></i> Instagram</label>
+                            <input type="text" id="fset-social-ig" value="${socialIg}" placeholder="@mainstay.drink" class="${fieldCls}">
                         </div>
                         <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1 flex items-center gap-1">
-                                <i class="fa-brands fa-tiktok text-slate-800"></i> Akun TikTok
-                            </label>
-                            <input type="text" id="fset-social-tiktok" value="${socialTiktok}" placeholder="@mainstaydrink" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-teal-500">
+                            <label for="fset-social-tiktok" class="${labelCls} flex items-center gap-1.5"><i class="fa-brands fa-tiktok text-slate-800"></i> TikTok</label>
+                            <input type="text" id="fset-social-tiktok" value="${socialTiktok}" placeholder="@mainstaydrink" class="${fieldCls}">
                         </div>
                     </div>
 
                     <div>
-                        <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Teks Hak Cipta Footer</label>
-                        <input type="text" id="fset-copyright" value="${footerCopyright}" placeholder="&copy; 2026 Mainstay Drink." class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-teal-500">
+                        <label for="fset-copyright" class="${labelCls}">Teks Hak Cipta Footer</label>
+                        <input type="text" id="fset-copyright" value="${footerCopyright}" placeholder="&copy; 2026 Mainstay Drink." class="${fieldCls}">
                     </div>
-                </div>
+                </section>
 
-                <!-- 6. FITUR CERDAS POS KASIR, STRUK & NOTIFIKASI GUDANG (PILIHAN COCOK) -->
-                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-                    <h3 class="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2 border-b border-slate-100 pb-2">
-                        <i class="fa-solid fa-sliders text-emerald-600"></i> Konfigurasi Notifikasi Gudang, Struk & PIN
-                    </h3>
-
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <!-- Nomor WhatsApp Owner Khusus Gudang -->
-                        <div class="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-1.5">
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
-                                <i class="fa-brands fa-whatsapp text-emerald-600 text-sm"></i> Nomor WhatsApp Owner (Laporan Gudang)
-                            </label>
-                            <input type="text" id="fset-wa-owner" value="${waOwner}" placeholder="08xxxxxxxxxx" class="w-full bg-white border border-emerald-300 p-2 rounded-lg text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-400">
-                            <p class="text-[9px] text-emerald-700 font-medium">Nomor ini yang langsung menerima pesan saat tombol 'WA Owner' di Stok Gudang ditekan.</p>
-                        </div>
-
-                        <!-- PIN Darurat Keamanan -->
-                        <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                                <i class="fa-solid fa-shield-halved text-slate-700"></i> PIN Master / Darurat
-                            </label>
-                            <input type="number" id="fset-pin" value="${emergencyPin}" placeholder="Masukkan 6 Digit PIN" class="w-full bg-white border border-slate-300 p-2 rounded-lg text-xs font-bold tracking-widest text-slate-800 outline-none focus:ring-2 focus:ring-slate-400">
-                            <p class="text-[9px] text-slate-500 font-medium">Digunakan untuk otorisasi keamanan atau reset jika staf lupa PIN.</p>
-                        </div>
-                    </div>
-
-                    <!-- PENGATURAN LOGO & ALAMAT STRUK THERMAL KASIR -->
-                    <div class="p-4 bg-gradient-to-br from-blue-50/70 to-slate-50 border border-blue-200 rounded-2xl space-y-3">
-                        <div class="flex items-center gap-2 border-b border-blue-200/80 pb-2">
-                            <i class="fa-solid fa-receipt text-blue-600 text-sm"></i>
-                            <h4 class="text-xs font-black uppercase tracking-wider text-slate-800">Kustomisasi Logo & Alamat Struk Kasir Thermal</h4>
-                        </div>
-                        
-                        <!-- Upload Logo Struk Thermal -->
-                        <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-700 mb-1.5">
-                                Upload Logo Khusus Struk Thermal (Monokrom / Hitam Putih)
-                            </label>
-                            <div class="flex items-center gap-3">
-                                <div class="w-14 h-14 bg-white rounded-xl border border-slate-300 p-1 flex items-center justify-center shrink-0 shadow-inner">
-                                    <img id="fset-receipt-logo-preview" src="${receiptLogo}" class="max-w-full max-h-full object-contain grayscale" onerror="this.src='logo-192.png'">
-                                </div>
-                                <div class="flex-1 space-y-1.5">
-                                    <input type="file" id="fset-receipt-logo-file" accept="image/*" onchange="window.handleUploadReceiptLogo(this)" class="block w-full text-[11px] text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-[10px] file:font-black file:bg-blue-600 file:text-white hover:file:bg-blue-700 cursor-pointer">
-                                    <input type="hidden" id="fset-receipt-logo-url" value="${receiptLogo}">
-                                    <button type="button" onclick="window.resetReceiptLogoDefault()" class="text-[9px] font-bold text-slate-500 hover:text-blue-600 flex items-center gap-1 cursor-pointer">
-                                        <i class="fa-solid fa-rotate-left"></i> Gunakan Logo Utama Toko
-                                    </button>
-                                </div>
+                <!-- 5A. ULASAN PELANGGAN (KATA MEREKA) -->
+                <section id="fset-sec-reviews" class="${cardCls}">
+                    <div class="${secHeadCls}">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center text-sm shrink-0 shadow-xs"><i class="fa-solid fa-star"></i></div>
+                            <div class="min-w-0 flex-1">
+                                <h3 class="text-sm font-black text-slate-900">Kata Mereka (Ulasan Pelanggan)</h3>
+                                <p class="text-xs text-slate-500 mt-1 leading-relaxed">Kelola ulasan pilihan pelanggan yang tampil bergeser otomatis di bawah daftar menu.</p>
                             </div>
                         </div>
+                        <button type="button" onclick="window.addStoreReviewItem()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0">
+                            <i class="fa-solid fa-plus text-[10px]"></i> Tambah Ulasan
+                        </button>
+                    </div>
 
-                        <!-- Alamat Toko di Struk Thermal -->
-                        <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-700 mb-1">
-                                Alamat Toko Khusus di Struk Kasir Thermal
-                            </label>
-                            <input type="text" id="fset-receipt-address" value="${receiptAddress}" placeholder="Jl. Menoreh Utara IX No.14, Sampangan, Semarang" class="w-full bg-white border border-slate-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-blue-500">
-                            <p class="text-[9px] text-slate-400 mt-1">Dicetak di bawah nama toko pada struk kasir thermal, struk tutup shift, dan struk inventaris gudang.</p>
+                    <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 border border-slate-200/70 rounded-xl px-4 py-3">
+                        <label for="fset-reviews-interval-sec" class="text-xs font-medium text-slate-700">Jeda geser otomatis ulasan</label>
+                        <div class="flex items-center gap-2">
+                            <input type="number" id="fset-reviews-interval-sec" value="${reviewsIntervalSec}" min="2" max="15" step="1" class="w-16 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-900 text-center tabular-nums outline-none focus:border-slate-900">
+                            <span class="text-xs text-slate-500">detik</span>
                         </div>
                     </div>
 
-                    <!-- KUSTOMISASI FOOTER STRUK LENGKAP (FOOTER MESSAGE, SOCIAL MEDIA HANDLES & HOLIDAY GREETING) -->
-                    <div class="p-4 bg-gradient-to-br from-emerald-50/70 via-white to-slate-50 border border-emerald-200 rounded-2xl space-y-3.5">
-                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/70 pb-2">
-                            <div class="flex items-center gap-2">
-                                <i class="fa-solid fa-pen-ruler text-emerald-600 text-sm"></i>
-                                <h4 class="text-xs font-black uppercase tracking-wider text-slate-800">Kustomisasi Footer Struk Belanja</h4>
+                    <div id="fset-store-reviews-editor-list" class="space-y-3"></div>
+                </section>
+
+                <!-- 5B. INFO & BERITA TERBARU -->
+                <section id="fset-sec-news" class="${cardCls}">
+                    <div class="${secHeadCls}">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center text-sm shrink-0 shadow-xs"><i class="fa-regular fa-newspaper"></i></div>
+                            <div class="min-w-0 flex-1">
+                                <h3 class="text-sm font-black text-slate-900">Info &amp; Berita Terbaru</h3>
+                                <p class="text-xs text-slate-500 mt-1 leading-relaxed">Carousel vertikal di antara ulasan &ldquo;Kata Mereka&rdquo; dan Footer pelanggan. Bisa digeser manual maupun otomatis.</p>
                             </div>
-                            <span class="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">Otomatis di Semua Struk Cetak</span>
                         </div>
+                        <button type="button" onclick="window.addStoreNewsItem()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0">
+                            <i class="fa-solid fa-plus text-[10px]"></i> Tambah Berita
+                        </button>
+                    </div>
 
+                    <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 border border-slate-200/70 rounded-xl px-4 py-3">
+                        <label for="fset-news-interval-sec" class="text-xs font-medium text-slate-700">Jeda scroll otomatis ke atas</label>
+                        <div class="flex items-center gap-2">
+                            <input type="number" id="fset-news-interval-sec" value="${newsIntervalSec}" min="2" max="15" step="1" class="w-16 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-900 text-center tabular-nums outline-none focus:border-slate-900">
+                            <span class="text-xs text-slate-500">detik</span>
+                        </div>
+                    </div>
+
+                    <div id="fset-store-news-editor-list" class="space-y-3"></div>
+                </section>
+
+                <!-- 6. NOTIFIKASI GUDANG, PIN & STRUK THERMAL -->
+                <section id="fset-sec-receipt" class="${cardCls}">
+                    <div class="${secHeadCls}">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-teal-100 text-teal-600 flex items-center justify-center text-sm shrink-0 shadow-xs"><i class="fa-solid fa-receipt"></i></div>
+                            <div class="min-w-0 flex-1">
+                                <h3 class="text-sm font-black text-slate-900">Keamanan, Struk &amp; Printer Thermal</h3>
+                                <p class="text-xs text-slate-500 mt-1 leading-relaxed">Nomor WA gudang, PIN master, logo &amp; footer struk, serta margin kertas 58mm/80mm.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-700 mb-1">
-                                Footer Message (Pesan Promosi / Penutup Struk)
-                            </label>
-                            <textarea id="fset-receipt-footer" rows="2" oninput="window.updateReceiptFooterLivePreview()" class="w-full bg-white border border-slate-200 p-2.5 rounded-xl text-xs font-mono text-slate-800 outline-none focus:border-emerald-500" placeholder="Terima kasih atas kunjungan Anda!&#10;Tunjukkan struk ini untuk promo berikutnya.">${escAttr(receiptFooter)}</textarea>
-                            <p class="text-[9px] text-slate-500 mt-1">Pesan utama atau teks promosi di bagian bawah seluruh struk kasir &amp; pre-order.</p>
+                            <label for="fset-wa-owner" class="${labelCls}">WhatsApp Owner (Laporan Gudang)</label>
+                            <input type="text" id="fset-wa-owner" value="${waOwner}" placeholder="08xxxxxxxxxx" class="${fieldCls}">
+                            <p class="text-[11px] text-slate-400 mt-1">Penerima pesan saat tombol WA Owner di Stok Gudang ditekan.</p>
                         </div>
+                        <div>
+                            <label for="fset-pin" class="${labelCls}">PIN Master / Darurat</label>
+                            <input type="number" id="fset-pin" value="${emergencyPin}" placeholder="Masukkan 6 digit PIN" class="${fieldCls} tracking-widest tabular-nums">
+                            <p class="text-[11px] text-slate-400 mt-1">Digunakan untuk otorisasi keamanan atau reset jika staf lupa PIN.</p>
+                        </div>
+                    </div>
 
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div class="pt-4 border-t border-slate-100 space-y-4">
+                        <h4 class="text-xs font-semibold text-slate-800">Identitas Struk Kasir Thermal</h4>
+                        <div class="flex items-center gap-3.5 p-3.5 bg-slate-50/70 rounded-xl border border-slate-200/70">
+                            <div class="w-14 h-14 bg-white rounded-xl border border-slate-200 p-1.5 flex items-center justify-center shrink-0">
+                                <img id="fset-receipt-logo-preview" src="${receiptLogo}" class="max-w-full max-h-full object-contain grayscale" onerror="this.src='logo-192.png'">
+                            </div>
+                            <div class="flex-1 min-w-0 space-y-1.5">
+                                <input type="file" id="fset-receipt-logo-file" accept="image/*" onchange="window.handleUploadReceiptLogo(this)" class="block w-full text-[11px] text-slate-500 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[11px] file:font-medium file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer">
+                                <input type="hidden" id="fset-receipt-logo-url" value="${receiptLogo}">
+                                <button type="button" onclick="window.resetReceiptLogoDefault()" class="text-[11px] font-medium text-slate-500 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer">
+                                    <i class="fa-solid fa-rotate-left text-[10px]"></i> Gunakan logo utama toko
+                                </button>
+                            </div>
+                        </div>
+                        <div>
+                            <label for="fset-receipt-address" class="${labelCls}">Alamat di Struk Thermal</label>
+                            <input type="text" id="fset-receipt-address" value="${receiptAddress}" placeholder="Jl. Menoreh Utara IX No.14, Sampangan, Semarang" class="${fieldCls}">
+                        </div>
+                    </div>
+
+                    <div class="pt-4 border-t border-slate-100 space-y-3.5">
+                        <h4 class="text-xs font-semibold text-slate-800">Footer Struk Belanja</h4>
+                        <div>
+                            <label for="fset-receipt-footer" class="${labelCls}">Pesan Penutup / Promosi Struk</label>
+                            <textarea id="fset-receipt-footer" rows="2" oninput="window.updateReceiptFooterLivePreview()" class="${fieldCls} font-mono" placeholder="Terima kasih atas kunjungan Anda!&#10;Tunjukkan struk ini untuk promo berikutnya.">${escAttr(receiptFooter)}</textarea>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
-                                <div class="flex items-center justify-between gap-2 mb-1">
-                                    <label class="block text-[10px] font-black uppercase tracking-wider text-slate-700">
-                                        Social Media Handles
-                                    </label>
-                                    <button type="button" onclick="window.autoFillReceiptSocialHandles()" class="text-[9px] font-black text-emerald-700 hover:text-emerald-800 bg-emerald-100 hover:bg-emerald-200 px-2 py-0.5 rounded-md transition cursor-pointer">
-                                        Isi dari Sosmed Toko
-                                    </button>
+                                <div class="flex items-center justify-between gap-2 mb-1.5">
+                                    <label for="fset-receipt-social" class="text-xs font-medium text-slate-600">Media Sosial Struk</label>
+                                    <button type="button" onclick="window.autoFillReceiptSocialHandles()" class="text-[11px] font-medium text-slate-600 hover:text-slate-900 underline underline-offset-2 cursor-pointer">Isi dari sosmed toko</button>
                                 </div>
-                                <input type="text" id="fset-receipt-social" value="${escAttr(receiptSocialHandles)}" oninput="window.updateReceiptFooterLivePreview()" placeholder="IG: @mainstay.drink | TikTok: @mainstaydrink" class="w-full bg-white border border-slate-200 p-2.5 rounded-xl text-xs font-mono text-slate-800 outline-none focus:border-emerald-500">
-                                <p class="text-[9px] text-slate-500 mt-1">Akun Instagram, TikTok, atau WhatsApp yang tercetak otomatis di footer struk.</p>
+                                <input type="text" id="fset-receipt-social" value="${escAttr(receiptSocialHandles)}" oninput="window.updateReceiptFooterLivePreview()" placeholder="IG: @mainstay.drink | TikTok: @mainstaydrink" class="${fieldCls} font-mono">
                             </div>
-
                             <div>
-                                <label class="block text-[10px] font-black uppercase tracking-wider text-slate-700 mb-1">
-                                    Holiday Greeting (Ucapan Libur / Hari Raya)
-                                </label>
-                                <input type="text" id="fset-receipt-holiday" value="${escAttr(receiptHolidayGreeting)}" oninput="window.updateReceiptFooterLivePreview()" placeholder="Contoh: Selamat Hari Raya / Happy Weekend!" class="w-full bg-white border border-slate-200 p-2.5 rounded-xl text-xs font-mono text-slate-800 outline-none focus:border-emerald-500">
-                                <p class="text-[9px] text-slate-500 mt-1">Ucapan khusus hari besar atau promo musiman (kosongkan jika tidak aktif).</p>
+                                <label for="fset-receipt-holiday" class="${labelCls}">Ucapan Khusus / Hari Raya</label>
+                                <input type="text" id="fset-receipt-holiday" value="${escAttr(receiptHolidayGreeting)}" oninput="window.updateReceiptFooterLivePreview()" placeholder="Selamat Hari Raya / Happy Weekend!" class="${fieldCls} font-mono">
                             </div>
                         </div>
-
-                        <div class="p-3 bg-white border border-dashed border-slate-300 rounded-xl text-center">
-                            <span class="block text-[9px] font-black uppercase tracking-wider text-slate-400 mb-1">Pratinjau Kertas Thermal (Footer)</span>
+                        <div class="p-3.5 bg-slate-50/80 border border-dashed border-slate-300 rounded-xl text-center">
+                            <span class="block text-[10px] font-medium text-slate-400 mb-1">Pratinjau footer kertas thermal</span>
                             <p id="fset-receipt-footer-live-preview" class="text-[11px] font-mono text-slate-700 whitespace-pre-line leading-relaxed">${escAttr(previewCombinedReceiptFooter)}</p>
                         </div>
                     </div>
 
-                    <!-- PRESISI MARGIN CETAK PRINTER THERMAL (ATAS, BAWAH, KIRI, KANAN) -->
-                    <div class="p-4 bg-gradient-to-br from-slate-50 via-white to-amber-50/40 border border-slate-200 rounded-2xl space-y-3.5">
-                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2">
-                            <div class="flex items-center gap-2">
-                                <i class="fa-solid fa-ruler-combined text-amber-600 text-sm"></i>
-                                <h4 class="text-xs font-black uppercase tracking-wider text-slate-800">Presisi Margin Cetak Printer Thermal (mm)</h4>
-                            </div>
-                            <span class="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-200">Anti Terpotong 58mm / 80mm</span>
-                        </div>
-                        <p class="text-[10px] text-slate-500 font-medium leading-relaxed">Atur jarak tepi (atas, bawah, kiri, kanan) dalam satuan milimeter agar hasil cetak struk pada printer thermal tidak terpotong di bagian sisi maupun ujung kertas.</p>
-
-                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div class="pt-4 border-t border-slate-100 space-y-3.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                                <label class="block text-[10px] font-black uppercase text-slate-700 mb-1">Atas (Top mm)</label>
-                                <input type="number" id="fset-margin-top" min="0" max="25" step="0.5" value="${thermalMargins.top}" oninput="window.updateThermalMarginLivePreview()" class="w-full bg-white border border-slate-300 p-2 rounded-xl text-xs font-black text-slate-900 text-center tabular-nums outline-none focus:border-amber-500">
-                            </div>
-                            <div>
-                                <label class="block text-[10px] font-black uppercase text-slate-700 mb-1">Bawah (Bottom mm)</label>
-                                <input type="number" id="fset-margin-bottom" min="0" max="30" step="0.5" value="${thermalMargins.bottom}" oninput="window.updateThermalMarginLivePreview()" class="w-full bg-white border border-slate-300 p-2 rounded-xl text-xs font-black text-slate-900 text-center tabular-nums outline-none focus:border-amber-500">
-                            </div>
-                            <div>
-                                <label class="block text-[10px] font-black uppercase text-slate-700 mb-1">Kiri (Left mm)</label>
-                                <input type="number" id="fset-margin-left" min="0" max="15" step="0.5" value="${thermalMargins.left}" oninput="window.updateThermalMarginLivePreview()" class="w-full bg-white border border-slate-300 p-2 rounded-xl text-xs font-black text-slate-900 text-center tabular-nums outline-none focus:border-amber-500">
-                            </div>
-                            <div>
-                                <label class="block text-[10px] font-black uppercase text-slate-700 mb-1">Kanan (Right mm)</label>
-                                <input type="number" id="fset-margin-right" min="0" max="15" step="0.5" value="${thermalMargins.right}" oninput="window.updateThermalMarginLivePreview()" class="w-full bg-white border border-slate-300 p-2 rounded-xl text-xs font-black text-slate-900 text-center tabular-nums outline-none focus:border-amber-500">
+                                <h4 class="text-xs font-semibold text-slate-800">Margin Cetak Printer Thermal (mm)</h4>
+                                <p class="text-[11px] text-slate-500 mt-0.5">Jaga jarak tepi agar hasil cetak 58mm &amp; 80mm tidak terpotong.</p>
                             </div>
                         </div>
-
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            <div>
+                                <label for="fset-margin-top" class="${labelCls}">Atas (mm)</label>
+                                <input type="number" id="fset-margin-top" min="0" max="25" step="0.5" value="${thermalMargins.top}" oninput="window.updateThermalMarginLivePreview()" class="${fieldCls} text-center tabular-nums">
+                            </div>
+                            <div>
+                                <label for="fset-margin-bottom" class="${labelCls}">Bawah (mm)</label>
+                                <input type="number" id="fset-margin-bottom" min="0" max="30" step="0.5" value="${thermalMargins.bottom}" oninput="window.updateThermalMarginLivePreview()" class="${fieldCls} text-center tabular-nums">
+                            </div>
+                            <div>
+                                <label for="fset-margin-left" class="${labelCls}">Kiri (mm)</label>
+                                <input type="number" id="fset-margin-left" min="0" max="15" step="0.5" value="${thermalMargins.left}" oninput="window.updateThermalMarginLivePreview()" class="${fieldCls} text-center tabular-nums">
+                            </div>
+                            <div>
+                                <label for="fset-margin-right" class="${labelCls}">Kanan (mm)</label>
+                                <input type="number" id="fset-margin-right" min="0" max="15" step="0.5" value="${thermalMargins.right}" oninput="window.updateThermalMarginLivePreview()" class="${fieldCls} text-center tabular-nums">
+                            </div>
+                        </div>
                         <div class="flex flex-wrap items-center gap-1.5">
-                            <span class="text-[9px] font-black uppercase text-slate-400 mr-1">Preset Cepat:</span>
-                            <button type="button" onclick="window.setPresetThermalMargins(1, 1, 2, 1)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black transition cursor-pointer">Rapat (1/2/1/1 mm)</button>
-                            <button type="button" onclick="window.setPresetThermalMargins(2, 2, 4, 2)" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-black transition cursor-pointer">Standar (2/4/2/2 mm)</button>
-                            <button type="button" onclick="window.setPresetThermalMargins(3, 3, 6, 3)" class="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[10px] font-black transition cursor-pointer">Aman Anti-Potong (3/6/3/3 mm)</button>
+                            <button type="button" onclick="window.setPresetThermalMargins(1, 1, 2, 1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer">Rapat (1/2/1/1)</button>
+                            <button type="button" onclick="window.setPresetThermalMargins(2, 2, 4, 2)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer">Standar (2/4/2/2)</button>
+                            <button type="button" onclick="window.setPresetThermalMargins(3, 3, 6, 3)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer">Aman (3/6/3/3)</button>
                         </div>
-
-                        <div class="p-3 bg-slate-100 border border-slate-200 rounded-xl flex flex-col items-center gap-1.5">
-                            <span id="fset-thermal-margin-preview-label" class="text-[9.5px] font-black text-slate-600 tabular-nums">Atas: ${thermalMargins.top}mm • Bawah: ${thermalMargins.bottom}mm • Kiri: ${thermalMargins.left}mm • Kanan: ${thermalMargins.right}mm</span>
-                            <div class="w-full max-w-[230px] bg-white border border-slate-300 shadow-2xs rounded-md overflow-hidden">
+                        <div class="p-3.5 bg-slate-50/80 border border-slate-200/70 rounded-xl flex flex-col items-center gap-2">
+                            <span id="fset-thermal-margin-preview-label" class="text-[11px] font-medium text-slate-600 tabular-nums">Atas: ${thermalMargins.top}mm &bull; Bawah: ${thermalMargins.bottom}mm &bull; Kiri: ${thermalMargins.left}mm &bull; Kanan: ${thermalMargins.right}mm</span>
+                            <div class="w-full max-w-[230px] bg-white border border-slate-300 rounded-md overflow-hidden shadow-2xs">
                                 <div id="fset-thermal-margin-preview-paper" style="padding: ${thermalMargins.top}mm ${thermalMargins.right}mm ${thermalMargins.bottom}mm ${thermalMargins.left}mm; box-sizing: border-box;" class="font-mono text-[9px] text-slate-800 transition-all">
-                                    <div class="border border-dashed border-amber-400 bg-amber-50/40 p-1.5 text-center space-y-0.5">
-                                        <div class="font-black text-slate-900">AREA CETAK STRUK</div>
+                                    <div class="border border-dashed border-slate-300 bg-slate-50 p-1.5 text-center space-y-0.5">
+                                        <div class="font-bold text-slate-900">AREA CETAK STRUK</div>
                                         <div class="flex justify-between text-[8px]"><span>1x Es Teh Jumbo</span><span>Rp 6.000</span></div>
-                                        <div class="flex justify-between text-[8px] font-black border-t border-dashed border-slate-300 pt-0.5"><span>TOTAL</span><span>Rp 6.000</span></div>
+                                        <div class="flex justify-between text-[8px] font-bold border-t border-dashed border-slate-300 pt-0.5"><span>TOTAL</span><span>Rp 6.000</span></div>
                                     </div>
                                 </div>
                             </div>
                         </div>
                     </div>
-                </div>
+                </section>
 
-                <!-- 7. JADWAL PENGIRIMAN LAPORAN HARIAN OTOMATIS (23:59 WIB) KE WHATSAPP OWNER -->
-                <div class="bg-gradient-to-br from-emerald-50/90 via-teal-50/70 to-white p-5 rounded-2xl border-2 border-emerald-300 shadow-sm space-y-4">
-                    <div class="flex justify-between items-start gap-3">
-                        <div class="flex items-start gap-3">
-                            <div class="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center text-lg shadow-md shrink-0">
-                                <i class="fa-brands fa-whatsapp"></i>
+                <!-- 7. OTOMATISASI, TARGET & ATURAN PEMBAYARAN -->
+                <section id="fset-sec-auto" class="${cardCls}">
+                    <div class="${secHeadCls}">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-violet-100 text-violet-600 flex items-center justify-center text-sm shrink-0 shadow-xs"><i class="fa-solid fa-sliders"></i></div>
+                            <div class="min-w-0 flex-1">
+                                <h3 class="text-sm font-black text-slate-900">Laporan Otomatis, Target &amp; Aturan Order</h3>
+                                <p class="text-xs text-slate-500 mt-1 leading-relaxed">Rekap harian WA/PDF, target omzet kasir, validasi QRIS, dan jadwal Pre-Order.</p>
                             </div>
-                            <div>
-                                <div class="flex items-center gap-2">
-                                    <h3 class="text-xs font-black uppercase tracking-wider text-emerald-950 flex items-center gap-2">
-                                        Pengiriman Laporan Otomatis (23:59 WIB)
-                                    </h3>
-                                    <span class="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-600 text-white uppercase tracking-wider">
-                                        Background Task
-                                    </span>
+                        </div>
+                    </div>
+
+                    <!-- Laporan WA 23:59 -->
+                    <div class="space-y-3">
+                        <div class="flex items-start justify-between gap-4">
+                            <div class="min-w-0">
+                                <h4 class="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                                    <i class="fa-brands fa-whatsapp text-emerald-600"></i> Laporan Harian Otomatis (23:59 WIB)
+                                </h4>
+                                <p class="text-[11px] text-slate-500 mt-0.5">Rekap omzet, stok kritis, dan absensi staf otomatis ke WhatsApp Owner.</p>
+                            </div>
+                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                                <input type="checkbox" id="fset-auto-daily-report" class="sr-only peer" ${isAutoReportActive ? 'checked' : ''}>
+                                <div class="w-11 h-6 shrink-0 bg-slate-200 rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-xs after:transition-all peer-checked:bg-emerald-600"></div>
+                            </label>
+                        </div>
+                        <div class="p-3 bg-slate-50/70 border border-slate-200/70 rounded-xl flex items-center justify-between gap-3 text-xs">
+                            <span class="font-medium text-slate-700" id="setting-auto-report-countdown">Menghitung jadwal otomatis berikutnya...</span>
+                            <span class="text-[11px] font-mono text-slate-500 shrink-0">23:59 WIB</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" onclick="window.bukaModalPreviewLaporanHarian()" class="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer">
+                                <i class="fa-regular fa-eye text-[11px]"></i> Preview Laporan
+                            </button>
+                            <button type="button" onclick="window.eksekusiKirimLaporanHarianOtomatis({ isManual: true })" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer">
+                                <i class="fa-brands fa-whatsapp"></i> Tes Kirim Sekarang
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="pt-4 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-5">
+                        <div class="space-y-2">
+                            <h4 class="text-xs font-semibold text-slate-900">Target Omzet Harian</h4>
+                            <p class="text-[11px] text-slate-500">Tampil sebagai progres pencapaian di dashboard kasir.</p>
+                            <input type="number" id="fset-target-omzet-harian" value="${targetOmzetHarian}" placeholder="Contoh: 1500000" min="0" class="${fieldCls} tabular-nums font-semibold">
+                        </div>
+
+                        <div class="space-y-3">
+                            <div class="flex items-start justify-between gap-3">
+                                <div class="min-w-0">
+                                    <h4 class="text-xs font-semibold text-slate-900">Laporan PDF ke Email Owner</h4>
+                                    <p class="text-[11px] text-slate-500 mt-0.5">Alternatif rekap harian dan bulanan via email.</p>
                                 </div>
-                                <p class="text-[10px] font-medium text-emerald-800 mt-0.5">
-                                    Sistem merekap omzet harian, kontrol stok gudang kritis, dan absensi staf secara otomatis setiap pukul 23:59 WIB, lalu menyajikannya untuk dikirim ke WhatsApp Owner.
-                                </p>
+                                <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                                    <input type="checkbox" id="fset-auto-pdf-report" class="sr-only peer" ${autoPdfReport ? 'checked' : ''}>
+                                    <div class="w-10 h-5 shrink-0 bg-slate-200 rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:shadow-xs after:transition-all peer-checked:bg-slate-900"></div>
+                                </label>
                             </div>
-                        </div>
-                        <label class="relative inline-flex items-center cursor-pointer shrink-0" title="Aktifkan/Nonaktifkan Jadwal Laporan Otomatis 23:59">
-                            <input type="checkbox" id="fset-auto-daily-report" class="sr-only peer" ${isAutoReportActive ? 'checked' : ''}>
-                            <div class="w-11 h-6 shrink-0 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
-                        </label>
-                    </div>
-
-                    <!-- Countdown & Status Banner -->
-                    <div class="p-3 bg-white/95 border border-emerald-200 rounded-xl flex items-center justify-between gap-3 text-xs shadow-2xs">
-                        <div class="flex items-center gap-2">
-                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping"></span>
-                            <span class="font-bold text-slate-800" id="setting-auto-report-countdown">
-                                Menghitung jadwal otomatis berikutnya...
-                            </span>
-                        </div>
-                        <span class="text-[10px] font-mono text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md font-black shrink-0">
-                            Setiap 23:59 WIB
-                        </span>
-                    </div>
-
-                    <!-- Tombol Aksi Uji Coba (Test & Preview) -->
-                    <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-emerald-200">
-                        <button type="button" onclick="window.bukaModalPreviewLaporanHarian()" class="px-3.5 py-2 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-black transition flex items-center gap-1.5 shadow-2xs active:scale-95">
-                            <i class="fa-regular fa-eye"></i> Preview Teks Laporan Hari Ini
-                        </button>
-                        <button type="button" onclick="window.eksekusiKirimLaporanHarianOtomatis({ isManual: true })" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition flex items-center gap-1.5 shadow-md shadow-emerald-600/25 active:scale-95">
-                            <i class="fa-brands fa-whatsapp text-sm"></i> Test Kirim Laporan Sekarang
-                        </button>
-                    </div>
-                </div>
-
-                <!-- 8. TARGET OMZET HARIAN & LAPORAN KEUANGAN PDF KE EMAIL OWNER -->
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <!-- Target Omzet Harian -->
-                    <div class="bg-white p-5 rounded-2xl border-2 border-amber-200 shadow-xs space-y-3">
-                        <div class="flex items-center gap-2.5 border-b border-amber-100 pb-2">
-                            <div class="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center text-sm shadow-xs shrink-0">
-                                <i class="fa-solid fa-bullseye"></i>
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <input type="email" id="fset-owner-email" value="${ownerEmail}" placeholder="owner@mainstaydrink.com" class="${fieldCls} sm:col-span-2">
+                                <select id="fset-pdf-report-freq" class="${fieldCls}">
+                                    <option value="harian" ${pdfReportFreq === 'harian' ? 'selected' : ''}>Harian</option>
+                                    <option value="bulanan" ${pdfReportFreq === 'bulanan' ? 'selected' : ''}>Bulanan</option>
+                                    <option value="harian_bulanan" ${pdfReportFreq === 'harian_bulanan' ? 'selected' : ''}>Keduanya</option>
+                                </select>
                             </div>
-                            <div>
-                                <h3 class="text-xs font-black uppercase tracking-wider text-slate-800">Target Omzet Harian</h3>
-                                <p class="text-[10px] text-slate-500 font-medium">Tampil sebagai progres pencapaian di Dashboard Kasir</p>
+                            <div class="flex flex-wrap gap-2">
+                                <button type="button" onclick="window.kirimLaporanPDFKeEmail('hari-ini')" class="flex-1 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer">
+                                    <i class="fa-solid fa-file-pdf text-rose-500"></i> PDF Harian
+                                </button>
+                                <button type="button" onclick="window.kirimLaporanPDFKeEmail('bulan-ini')" class="flex-1 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer">
+                                    <i class="fa-solid fa-paper-plane text-[10px]"></i> PDF Bulanan
+                                </button>
                             </div>
-                        </div>
-                        <div>
-                            <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Nominal Target Omzet Harian (Rp)</label>
-                            <input type="number" id="fset-target-omzet-harian" value="${targetOmzetHarian}" placeholder="Contoh: 1500000" min="0" class="w-full bg-amber-50/50 border border-amber-300 p-2.5 rounded-xl text-sm font-black text-slate-800 outline-none focus:border-amber-500">
-                            <p class="text-[9px] text-slate-400 mt-1 font-medium">Kasir dapat memantau persentase & sisa target harian secara real-time di dashboard kasir.</p>
                         </div>
                     </div>
 
-                    <!-- Pengaturan Email Owner & Laporan PDF -->
-                    <div class="bg-white p-5 rounded-2xl border-2 border-indigo-200 shadow-xs space-y-3">
-                        <div class="flex items-center justify-between gap-2 border-b border-indigo-100 pb-2">
-                            <div class="flex items-center gap-2.5">
-                                <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-sm shadow-xs shrink-0">
-                                    <i class="fa-solid fa-envelope-open-text"></i>
-                                </div>
-                                <div>
-                                    <h3 class="text-xs font-black uppercase tracking-wider text-slate-800">Email Laporan PDF Owner</h3>
-                                    <p class="text-[10px] text-slate-500 font-medium">Alternatif WhatsApp untuk laporan harian & bulanan</p>
-                                </div>
+                    <div class="pt-4 border-t border-slate-100 space-y-4">
+                        <div class="flex items-start justify-between gap-4">
+                            <div class="min-w-0">
+                                <h4 class="text-xs font-semibold text-slate-900">Validasi QRIS &amp; Batal Otomatis</h4>
+                                <p class="text-[11px] text-slate-500 mt-0.5">Pesanan non-tunai yang belum diverifikasi melewati batas waktu akan dibatalkan otomatis.</p>
                             </div>
-                            <label class="relative inline-flex items-center cursor-pointer shrink-0" title="Aktifkan pengingat/ekspor PDF ke email otomatis">
-                                <input type="checkbox" id="fset-auto-pdf-report" class="sr-only peer" ${autoPdfReport ? 'checked' : ''}>
-                                <div class="w-10 h-5 bg-slate-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                                <input type="checkbox" id="fset-qris-auto-cancel-enabled" class="sr-only peer" ${qrisAutoCancelEnabled ? 'checked' : ''}>
+                                <div class="w-10 h-5 shrink-0 bg-slate-200 rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:shadow-xs after:transition-all peer-checked:bg-rose-600"></div>
                             </label>
                         </div>
 
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <div class="sm:col-span-2">
-                                <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Alamat Email Owner</label>
-                                <input type="email" id="fset-owner-email" value="${ownerEmail}" placeholder="owner@mainstaydrink.com" class="w-full bg-slate-50 border border-slate-200 p-2 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
-                            </div>
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
                             <div>
-                                <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Periode Auto</label>
-                                <select id="fset-pdf-report-freq" class="w-full bg-slate-50 border border-slate-200 p-2 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
-                                    <option value="harian" ${pdfReportFreq === 'harian' ? 'selected' : ''}>Harian</option>
-                                    <option value="bulanan" ${pdfReportFreq === 'bulanan' ? 'selected' : ''}>Bulanan</option>
-                                    <option value="harian_bulanan" ${pdfReportFreq === 'harian_bulanan' ? 'selected' : ''}>Harian & Bulanan</option>
+                                <label for="fset-qris-auto-cancel-minutes" class="${labelCls}">Batas Bayar QRIS</label>
+                                <select id="fset-qris-auto-cancel-minutes" class="${fieldCls}">
+                                    <option value="10" ${qrisAutoCancelMinutes === 10 ? 'selected' : ''}>10 Menit</option>
+                                    <option value="15" ${qrisAutoCancelMinutes === 15 ? 'selected' : ''}>15 Menit</option>
+                                    <option value="20" ${qrisAutoCancelMinutes === 20 ? 'selected' : ''}>20 Menit</option>
+                                    <option value="30" ${qrisAutoCancelMinutes === 30 ? 'selected' : ''}>30 Menit</option>
                                 </select>
                             </div>
-                        </div>
-
-                        <div class="flex flex-wrap gap-2 pt-1">
-                            <button type="button" onclick="window.kirimLaporanPDFKeEmail('hari-ini')" class="flex-1 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-[10px] font-black transition flex items-center justify-center gap-1.5 active:scale-95">
-                                <i class="fa-solid fa-file-pdf text-rose-600"></i> PDF Harian ke Email
-                            </button>
-                            <button type="button" onclick="window.kirimLaporanPDFKeEmail('bulan-ini')" class="flex-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-black transition flex items-center justify-center gap-1.5 active:scale-95 shadow-xs">
-                                <i class="fa-solid fa-paper-plane"></i> PDF Bulanan ke Email
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Validasi QRIS & Batas Batal Otomatis -->
-                <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3">
-                    <div class="flex items-start justify-between gap-3">
-                        <div class="min-w-0">
-                            <h4 class="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
-                                <i class="fa-solid fa-qrcode text-rose-600"></i>
-                                <span>Validasi QRIS &amp; Batas Batal Otomatis</span>
-                            </h4>
-                            <p class="text-[11px] text-slate-500 mt-0.5 leading-snug">Pesanan self-order QRIS/non-tunai menunggu verifikasi kasir. Jika melewati batas waktu tanpa verifikasi, sistem otomatis membatalkan &amp; mencatat ke Log Audit.</p>
-                        </div>
-                        <label class="relative inline-flex items-center cursor-pointer shrink-0" title="Aktifkan batal otomatis pesanan QRIS kedaluwarsa">
-                            <input type="checkbox" id="fset-qris-auto-cancel-enabled" class="sr-only peer" ${qrisAutoCancelEnabled ? 'checked' : ''}>
-                            <div class="w-10 h-5 bg-slate-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-rose-600"></div>
-                        </label>
-                    </div>
-                    <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                        <label for="fset-qris-auto-cancel-minutes" class="text-[11px] font-black text-slate-700">Batas Waktu Pembayaran QRIS:</label>
-                        <select id="fset-qris-auto-cancel-minutes" class="bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-rose-500">
-                            <option value="10" ${qrisAutoCancelMinutes === 10 ? 'selected' : ''}>10 Menit</option>
-                            <option value="15" ${qrisAutoCancelMinutes === 15 ? 'selected' : ''}>15 Menit (Standar)</option>
-                            <option value="20" ${qrisAutoCancelMinutes === 20 ? 'selected' : ''}>20 Menit</option>
-                            <option value="30" ${qrisAutoCancelMinutes === 30 ? 'selected' : ''}>30 Menit</option>
-                        </select>
-                    </div>
-                    <div class="pt-3 border-t border-slate-100 space-y-2.5">
-                        <div class="text-[11px] font-black text-slate-800 flex items-center gap-1.5">
-                            <i class="fa-solid fa-clock-rotate-left text-amber-600"></i>
-                            <span>Aturan Operasional Pre-Order</span>
-                        </div>
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <label class="flex flex-col gap-1 text-[10px] font-black text-slate-600">
-                                <span>Min. Jeda Hari Ini</span>
-                                <select id="fset-preorder-min-lead" class="bg-slate-50 border border-slate-200 px-2.5 py-2 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-amber-500">
+                            <div>
+                                <label for="fset-preorder-min-lead" class="${labelCls}">Min. Jeda PO</label>
+                                <select id="fset-preorder-min-lead" class="${fieldCls}">
                                     <option value="30" ${preOrderMinLeadMinutes === 30 ? 'selected' : ''}>30 Menit</option>
                                     <option value="45" ${preOrderMinLeadMinutes === 45 ? 'selected' : ''}>45 Menit</option>
                                     <option value="60" ${preOrderMinLeadMinutes === 60 ? 'selected' : ''}>60 Menit</option>
                                     <option value="90" ${preOrderMinLeadMinutes === 90 ? 'selected' : ''}>90 Menit</option>
                                     <option value="120" ${preOrderMinLeadMinutes === 120 ? 'selected' : ''}>120 Menit</option>
                                 </select>
-                            </label>
-                            <label class="flex flex-col gap-1 text-[10px] font-black text-slate-600">
-                                <span>Batas Bayar QRIS PO</span>
-                                <select id="fset-preorder-qris-timeout" class="bg-slate-50 border border-slate-200 px-2.5 py-2 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-amber-500">
+                            </div>
+                            <div>
+                                <label for="fset-preorder-qris-timeout" class="${labelCls}">Batas QRIS PO</label>
+                                <select id="fset-preorder-qris-timeout" class="${fieldCls}">
                                     <option value="15" ${preOrderQrisTimeoutMinutes === 15 ? 'selected' : ''}>15 Menit</option>
                                     <option value="30" ${preOrderQrisTimeoutMinutes === 30 ? 'selected' : ''}>30 Menit</option>
                                     <option value="45" ${preOrderQrisTimeoutMinutes === 45 ? 'selected' : ''}>45 Menit</option>
                                     <option value="60" ${preOrderQrisTimeoutMinutes === 60 ? 'selected' : ''}>60 Menit</option>
                                 </select>
-                            </label>
-                            <label class="flex flex-col gap-1 text-[10px] font-black text-slate-600">
-                                <span>Pengingat Jelang Ambil</span>
-                                <select id="fset-preorder-remind-before" class="bg-slate-50 border border-slate-200 px-2.5 py-2 rounded-xl text-xs font-black text-slate-800 outline-none focus:border-amber-500">
+                            </div>
+                            <div>
+                                <label for="fset-preorder-remind-before" class="${labelCls}">Pengingat Ambil</label>
+                                <select id="fset-preorder-remind-before" class="${fieldCls}">
                                     <option value="30" ${preOrderRemindBeforeMinutes === 30 ? 'selected' : ''}>30 Menit</option>
                                     <option value="45" ${preOrderRemindBeforeMinutes === 45 ? 'selected' : ''}>45 Menit</option>
                                     <option value="60" ${preOrderRemindBeforeMinutes === 60 ? 'selected' : ''}>60 Menit</option>
                                     <option value="90" ${preOrderRemindBeforeMinutes === 90 ? 'selected' : ''}>90 Menit</option>
                                     <option value="120" ${preOrderRemindBeforeMinutes === 120 ? 'selected' : ''}>120 Menit</option>
                                 </select>
-                            </label>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Integrasi Webhook Universal (GrabFood, GoFood, ShopeeFood) -->
-                <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div class="flex items-center gap-2.5 min-w-0">
-                            <span class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
-                                <i class="fa-solid fa-plug-circle-bolt text-sm"></i>
-                            </span>
-                            <div class="min-w-0">
-                                <h4 class="text-xs sm:text-sm font-black text-slate-900 leading-tight">Integrasi Webhook Merchant Online</h4>
-                                <p class="text-[10.5px] font-semibold text-slate-500 leading-snug">Gabungkan pesanan GrabFood, GoFood &amp; ShopeeFood via aggregator resmi ke 1 antrean Kasir.</p>
                             </div>
                         </div>
-                        <span id="webhook-server-status-badge" class="px-2.5 py-1 rounded-full text-[10px] font-black bg-slate-100 text-slate-600 border border-slate-200 shrink-0 whitespace-nowrap">
-                            Memeriksa server...
-                        </span>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
+                            <div>
+                                <label for="fset-preorder-min-nominal" class="${labelCls}">Min. Nominal PO (Rp) <span class="font-normal text-slate-400">(0 = tanpa batas)</span></label>
+                                <input type="number" id="fset-preorder-min-nominal" min="0" step="1000" value="${preOrderMinNominal}" placeholder="0" class="${fieldCls} tabular-nums">
+                            </div>
+                            <div>
+                                <label for="fset-preorder-min-qty" class="${labelCls}">Min. Jumlah Cup PO <span class="font-normal text-slate-400">(0 = tanpa batas)</span></label>
+                                <input type="number" id="fset-preorder-min-qty" min="0" step="1" value="${preOrderMinQty}" placeholder="0" class="${fieldCls} tabular-nums">
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 8. INTEGRASI WEBHOOK MERCHANT ONLINE -->
+                <section id="fset-sec-webhook" class="${cardCls}">
+                    <div class="${secHeadCls}">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-cyan-100 text-cyan-600 flex items-center justify-center text-sm shrink-0 shadow-xs"><i class="fa-solid fa-plug-circle-bolt"></i></div>
+                            <div class="min-w-0 flex-1">
+                                <h3 class="text-sm font-black text-slate-900">Webhook Merchant Online</h3>
+                                <p class="text-xs text-slate-500 mt-1 leading-relaxed">Terima pesanan GrabFood, GoFood, dan ShopeeFood dalam satu antrean kasir.</p>
+                            </div>
+                        </div>
+                        <span id="webhook-server-status-badge" class="px-2.5 py-1 rounded-lg text-[10px] font-medium bg-slate-100 text-slate-600 shrink-0 whitespace-nowrap">Memeriksa server...</span>
                     </div>
 
-                    <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                        <div class="flex items-center justify-between gap-2 text-[10px] font-black uppercase tracking-wider text-slate-500">
-                            <span>URL Endpoint Webhook Universal (POST)</span>
-                            <button type="button" onclick="window.salinUrlWebhookMerchant()" class="text-emerald-700 hover:text-emerald-800 normal-case font-black flex items-center gap-1 cursor-pointer">
-                                <i class="fa-solid fa-copy text-[10px]"></i> Salin URL
+                    <div class="bg-slate-50/70 border border-slate-200/70 rounded-xl p-3.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2 text-xs">
+                            <span class="font-medium text-slate-600">URL Endpoint (POST)</span>
+                            <button type="button" onclick="window.salinUrlWebhookMerchant()" class="text-slate-700 hover:text-slate-900 font-medium inline-flex items-center gap-1 cursor-pointer">
+                                <i class="fa-solid fa-copy text-[10px]"></i> Salin
                             </button>
                         </div>
-                        <input id="fset-webhook-endpoint-url" type="text" readonly value="${webhookEndpointUrl}" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-[11px] font-mono font-bold text-slate-800 outline-none select-all">
-                        <p class="text-[10px] text-slate-500 leading-snug">
-                            Header autentikasi: <code class="bg-slate-200/70 px-1 rounded font-mono text-[9.5px]">X-Webhook-Secret</code> atau <code class="bg-slate-200/70 px-1 rounded font-mono text-[9.5px]">X-Webhook-Signature: sha256=...</code> (atur <code class="bg-slate-200/70 px-1 rounded font-mono text-[9.5px]">MERCHANT_WEBHOOK_SECRET</code> di server).
+                        <input id="fset-webhook-endpoint-url" type="text" readonly value="${webhookEndpointUrl}" class="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-[11px] font-mono text-slate-800 outline-none select-all">
+                        <p class="text-[11px] text-slate-500 leading-snug">
+                            Header autentikasi: <code class="bg-slate-200/70 px-1 rounded font-mono text-[10px]">X-Webhook-Secret</code> atau <code class="bg-slate-200/70 px-1 rounded font-mono text-[10px]">X-Webhook-Signature: sha256=...</code>.
                         </p>
                     </div>
 
-                    <div class="flex items-center justify-between gap-3 pt-1">
-                        <span class="text-[11px] font-black text-slate-800">Aktifkan Lonceng Khusus Tiap Kanal</span>
+                    <div class="flex items-center justify-between gap-3">
+                        <span class="text-xs font-semibold text-slate-800">Lonceng Khusus Tiap Kanal</span>
                         <label class="relative inline-flex items-center cursor-pointer shrink-0">
                             <input type="checkbox" id="fset-webhook-sound-enabled" ${webhookSoundEnabled ? 'checked' : ''} class="sr-only peer">
-                            <div class="w-10 h-5 bg-slate-300 rounded-full peer peer-checked:bg-emerald-600 peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all after:shadow-xs"></div>
+                            <div class="w-10 h-5 shrink-0 bg-slate-200 rounded-full peer peer-checked:bg-emerald-600 peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all after:shadow-xs"></div>
                         </label>
                     </div>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <div class="rounded-xl border border-emerald-900/20 bg-emerald-950/5 p-2.5 flex flex-col gap-2">
-                            <div class="flex items-center justify-between gap-1">
-                                <label class="flex items-center gap-1.5 text-[11px] font-black text-[#064e3b] cursor-pointer">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div class="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 flex flex-col gap-2.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <label class="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                                     <input type="checkbox" id="fset-webhook-grab" ${webhookGrabEnabled ? 'checked' : ''} class="accent-[#064e3b] w-3.5 h-3.5">
                                     <span>GrabFood</span>
                                 </label>
-                                <button type="button" onclick="window.playMerchantOrderSound('grab', true)" class="px-2 py-1 rounded-lg bg-[#064e3b] hover:bg-emerald-950 text-white text-[9.5px] font-black cursor-pointer" title="Tes suara lonceng GrabFood">
-                                    <i class="fa-solid fa-bell"></i> Tes
-                                </button>
+                                <button type="button" onclick="window.playMerchantOrderSound('grab', true)" class="px-2 py-1 rounded-lg bg-[#064e3b] text-white text-[10px] font-medium cursor-pointer">Tes</button>
                             </div>
-                            <button type="button" onclick="window.simulasiWebhookMerchant('grab')" class="w-full py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-[#064e3b]/30 text-[#064e3b] text-[10px] font-black cursor-pointer transition active:scale-95">
-                                Simulasi Order
-                            </button>
+                            <button type="button" onclick="window.simulasiWebhookMerchant('grab')" class="w-full py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer transition">Simulasi Order</button>
                         </div>
 
-                        <div class="rounded-xl border border-green-500/30 bg-green-50 p-2.5 flex flex-col gap-2">
-                            <div class="flex items-center justify-between gap-1">
-                                <label class="flex items-center gap-1.5 text-[11px] font-black text-green-900 cursor-pointer">
+                        <div class="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 flex flex-col gap-2.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <label class="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                                     <input type="checkbox" id="fset-webhook-gofood" ${webhookGoFoodEnabled ? 'checked' : ''} class="accent-green-600 w-3.5 h-3.5">
                                     <span>GoFood</span>
                                 </label>
-                                <button type="button" onclick="window.playMerchantOrderSound('gofood', true)" class="px-2 py-1 rounded-lg bg-[#22c55e] hover:bg-green-600 text-slate-950 text-[9.5px] font-black cursor-pointer" title="Tes suara lonceng GoFood">
-                                    <i class="fa-solid fa-bell"></i> Tes
-                                </button>
+                                <button type="button" onclick="window.playMerchantOrderSound('gofood', true)" class="px-2 py-1 rounded-lg bg-[#22c55e] text-slate-950 text-[10px] font-semibold cursor-pointer">Tes</button>
                             </div>
-                            <button type="button" onclick="window.simulasiWebhookMerchant('gofood')" class="w-full py-1.5 rounded-lg bg-white hover:bg-green-100 border border-green-500/40 text-green-900 text-[10px] font-black cursor-pointer transition active:scale-95">
-                                Simulasi Order
-                            </button>
+                            <button type="button" onclick="window.simulasiWebhookMerchant('gofood')" class="w-full py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer transition">Simulasi Order</button>
                         </div>
 
-                        <div class="rounded-xl border border-orange-400/40 bg-orange-50 p-2.5 flex flex-col gap-2">
-                            <div class="flex items-center justify-between gap-1">
-                                <label class="flex items-center gap-1.5 text-[11px] font-black text-orange-900 cursor-pointer">
+                        <div class="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 flex flex-col gap-2.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <label class="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                                     <input type="checkbox" id="fset-webhook-shopee" ${webhookShopeeEnabled ? 'checked' : ''} class="accent-orange-500 w-3.5 h-3.5">
                                     <span>ShopeeFood</span>
                                 </label>
-                                <button type="button" onclick="window.playMerchantOrderSound('shopee', true)" class="px-2 py-1 rounded-lg bg-[#f97316] hover:bg-orange-600 text-white text-[9.5px] font-black cursor-pointer" title="Tes suara lonceng ShopeeFood">
-                                    <i class="fa-solid fa-bell"></i> Tes
-                                </button>
+                                <button type="button" onclick="window.playMerchantOrderSound('shopee', true)" class="px-2 py-1 rounded-lg bg-[#f97316] text-white text-[10px] font-medium cursor-pointer">Tes</button>
                             </div>
-                            <button type="button" onclick="window.simulasiWebhookMerchant('shopee')" class="w-full py-1.5 rounded-lg bg-white hover:bg-orange-100 border border-orange-400/50 text-orange-900 text-[10px] font-black cursor-pointer transition active:scale-95">
-                                Simulasi Order
-                            </button>
+                            <button type="button" onclick="window.simulasiWebhookMerchant('shopee')" class="w-full py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer transition">Simulasi Order</button>
                         </div>
                     </div>
 
-                    <details class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[10px]">
-                        <summary class="font-black text-slate-700 cursor-pointer select-none">Uji Paste Payload JSON (Gratis, Langsung Masuk Antrean)</summary>
-                        <div class="mt-2 space-y-2">
-                            <textarea id="webhook-paste-json-input" rows="6" class="w-full bg-slate-900 text-emerald-300 border border-slate-700 rounded-lg p-2.5 text-[10px] leading-relaxed font-mono outline-none focus:border-emerald-400" placeholder='{"channel":"grab","externalOrderId":"GF-882910","pickupCode":"A12","customerName":"Budi","items":[{"name":"Es Kopi Susu","qty":2,"price":22000}],"total":44000,"notes":"Less ice"}'></textarea>
+                    <details class="bg-slate-50/70 border border-slate-200/70 rounded-xl px-3.5 py-2.5 text-xs">
+                        <summary class="font-medium text-slate-700 cursor-pointer select-none">Uji paste payload JSON</summary>
+                        <div class="mt-3 space-y-2.5">
+                            <textarea id="webhook-paste-json-input" rows="5" class="w-full bg-slate-900 text-emerald-300 border border-slate-700 rounded-lg p-3 text-[11px] leading-relaxed font-mono outline-none" placeholder='{"channel":"grab","externalOrderId":"GF-882910","pickupCode":"A12","customerName":"Budi","items":[{"name":"Es Kopi Susu","qty":2,"price":22000}],"total":44000,"notes":"Less ice"}'></textarea>
                             <div class="flex flex-wrap items-center gap-2">
-                                <button type="button" onclick="window.ujiPasteWebhookJson(false)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[10px] font-black cursor-pointer transition active:scale-95">
-                                    Validasi Format
-                                </button>
-                                <button type="button" onclick="window.ujiPasteWebhookJson(true)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black cursor-pointer transition active:scale-95">
-                                    Validasi &amp; Kirim ke Kasir
-                                </button>
+                                <button type="button" onclick="window.ujiPasteWebhookJson(false)" class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-medium cursor-pointer">Validasi Format</button>
+                                <button type="button" onclick="window.ujiPasteWebhookJson(true)" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-medium cursor-pointer">Validasi &amp; Kirim ke Kasir</button>
                             </div>
-                            <div id="webhook-paste-json-result" class="hidden text-[10px] rounded-lg px-2.5 py-2 border"></div>
+                            <div id="webhook-paste-json-result" class="hidden text-[11px] rounded-lg px-3 py-2 border"></div>
                         </div>
                     </details>
 
-                    <details class="bg-emerald-50/70 border border-emerald-200 rounded-xl px-3 py-2 text-[10px]">
-                        <summary class="font-black text-emerald-900 cursor-pointer select-none">Bridge Webhook Gratis (Google Apps Script — untuk GitHub Pages / elmusaqi.github.io)</summary>
-                        <div class="mt-2 space-y-2 text-emerald-900/90 leading-snug">
-                            <p>Karena GitHub Pages bersifat statis (tidak bisa menjalankan endpoint <code>/api/webhooks/*</code>), Anda dapat memakai <strong>Google Apps Script Web App</strong> (<strong>gratis selamanya</strong>) sebagai penerima webhook lalu meneruskannya otomatis ke antrean Firebase POS.</p>
-                            <button type="button" onclick="window.salinGasWebhookScript()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-black cursor-pointer transition active:scale-95">
-                                <i class="fa-solid fa-copy"></i> Salin Script Code.gs (Gratis)
+                    <details class="bg-slate-50/70 border border-slate-200/70 rounded-xl px-3.5 py-2.5 text-xs">
+                        <summary class="font-medium text-slate-700 cursor-pointer select-none">Bridge gratis Google Apps Script (untuk hosting statis)</summary>
+                        <div class="mt-3 space-y-2 text-[11px] text-slate-600 leading-relaxed">
+                            <p>Gunakan <strong>Google Apps Script Web App</strong> sebagai penerima webhook gratis yang meneruskan pesanan ke Firebase POS.</p>
+                            <button type="button" onclick="window.salinGasWebhookScript()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-medium cursor-pointer">
+                                <i class="fa-solid fa-copy text-[10px]"></i> Salin Script Code.gs
                             </button>
-                            <ol class="list-decimal list-inside space-y-0.5 text-[9.5px] text-emerald-900/80">
-                                <li>Buka <strong>script.google.com</strong> → Project Baru → tempel kode hasil salinan.</li>
-                                <li>Ganti <code>WEBHOOK_SECRET</code> dengan kode rahasia pilihan Anda.</li>
-                                <li>Klik <strong>Deploy → New deployment → Web app</strong> (Execute as: <em>Me</em>, Access: <em>Anyone</em>).</li>
-                                <li>Tempel URL <code>/exec</code> ke platform/aggregator/n8n/Make/Zapier gratis Anda.</li>
+                            <ol class="list-decimal list-inside space-y-0.5 text-slate-500">
+                                <li>Buka <strong>script.google.com</strong> &rarr; Project Baru &rarr; tempel kode.</li>
+                                <li>Ganti <code>WEBHOOK_SECRET</code> dengan kode rahasia Anda.</li>
+                                <li>Deploy sebagai Web app (Execute as: <em>Me</em>, Access: <em>Anyone</em>).</li>
+                                <li>Tempel URL <code>/exec</code> ke platform aggregator Anda.</li>
                             </ol>
                         </div>
                     </details>
 
-                    <div class="bg-white border border-slate-200 rounded-xl p-2.5 space-y-1.5">
+                    <div class="pt-2 space-y-2">
                         <div class="flex items-center justify-between gap-2">
-                            <span class="text-[10px] font-black uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                                <i class="fa-solid fa-clock-rotate-left text-emerald-600"></i>
-                                Riwayat Order Webhook Terbaru
-                            </span>
-                            <button type="button" onclick="window.renderRecentWebhookLogs()" class="text-[9.5px] font-black text-emerald-700 hover:underline cursor-pointer">Muat Ulang</button>
+                            <span class="text-xs font-semibold text-slate-700">Riwayat order webhook terbaru</span>
+                            <button type="button" onclick="window.renderRecentWebhookLogs()" class="text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer">Muat ulang</button>
                         </div>
-                        <div id="webhook-recent-logs-list" class="space-y-1 text-[10px] text-slate-500">
-                            Memuat riwayat dari memori...
-                        </div>
+                        <div id="webhook-recent-logs-list" class="space-y-1 text-[11px] text-slate-500">Memuat riwayat dari memori...</div>
                     </div>
-                </div>
+                </section>
 
-                <!-- Tombol Simpan Utama -->
-                <div class="pt-2 pb-6 space-y-2">
-                    <div id="store-settings-bottom-status" class="hidden px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black flex items-center justify-center gap-2">
+                <!-- Tombol Simpan Bawah -->
+                <div class="pt-2 pb-10 space-y-3">
+                    <div id="store-settings-bottom-status" class="hidden px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-xs font-medium flex items-center justify-center gap-2">
                         <i class="fa-solid fa-circle-check text-emerald-600"></i>
                         <span id="store-settings-bottom-status-text">Pengaturan toko tersimpan &amp; aktif.</span>
                     </div>
-                    <button type="button" id="btn-save-store-bottom" onclick="window.simpanSemuaPengaturanToko()" class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white py-3.5 rounded-2xl font-black text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer">
-                        <i class="fa-solid fa-floppy-disk text-base"></i> <span>Simpan Semua Pengaturan Toko</span>
+                    <button type="button" id="btn-save-store-bottom" onclick="window.simpanSemuaPengaturanToko()" class="w-full bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white py-3.5 rounded-2xl font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer">
+                        <i class="fa-solid fa-floppy-disk"></i> <span>Simpan Semua Pengaturan Toko</span>
                     </button>
                 </div>
 
+                </div>
             </div>
         </div>
     `;
 
     window.renderCarouselSlidesEditor();
+    if (typeof window.renderStoreReviewsEditor === 'function') window.renderStoreReviewsEditor();
+    if (typeof window.renderStoreNewsEditor === 'function') window.renderStoreNewsEditor();
     setTimeout(() => {
         if (typeof window.perbaruiUIElemenCountdown2359 === 'function') {
             window.perbaruiUIElemenCountdown2359();
@@ -31735,6 +32752,38 @@ window.simpanSemuaPengaturanToko = async () => {
         carousel_logo_size: document.getElementById('fset-carousel-logo-size')?.value || window.storeSettings?.carousel_logo_size || 'md',
         carousel_logo_opacity: Math.max(20, Math.min(100, Number(document.getElementById('fset-carousel-logo-opacity')?.value ?? window.storeSettings?.carousel_logo_opacity ?? 94) || 94)),
         carousel_slides: window._tempCarouselSlides || [],
+        store_reviews: Array.isArray(window._tempStoreReviews)
+            ? window._tempStoreReviews
+                .filter(r => r && String(r.name || '').trim() && String(r.text || '').trim())
+                .map(r => ({
+                    id: String(r.id || ('rev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6))),
+                    name: String(r.name || '').trim().slice(0, 80),
+                    text: String(r.text || '').trim().slice(0, 320),
+                    stars: Math.max(1, Math.min(5, Math.round(Number(r.stars ?? 5) || 5))),
+                    time: String(r.time || '').trim().slice(0, 48),
+                    active: r.active !== false
+                }))
+            : [],
+        store_reviews_interval_sec: Math.max(2, Math.min(15, Number(document.getElementById('fset-reviews-interval-sec')?.value || 3) || 3)),
+        store_reviews_customized: true,
+        store_news: Array.isArray(window._tempStoreNews)
+            ? window._tempStoreNews
+                .filter(n => n && String(n.title || '').trim())
+                .map(n => ({
+                    id: String(n.id || ('news_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6))),
+                    category: String(n.category || 'Info').trim().slice(0, 32),
+                    title: String(n.title || '').trim().slice(0, 120),
+                    summary: String(n.summary || '').trim().slice(0, 220),
+                    date: String(n.date || '').trim().slice(0, 32),
+                    linkType: ['none', 'menu', 'promo', 'preorder', 'member', 'external'].includes(String(n.linkType || '')) ? String(n.linkType) : (String(n.url || '').startsWith('#menu:') ? 'menu' : (String(n.url || '').startsWith('#promo:') ? 'promo' : (String(n.url || '').startsWith('#action:preorder') ? 'preorder' : (String(n.url || '').startsWith('#action:member') ? 'member' : (/^https?:\/\//i.test(String(n.url || '').trim()) ? 'external' : 'none'))))),
+                    linkTarget: String(n.linkTarget || '').trim().slice(0, 160),
+                    url: /^(https?:\/\/|#menu:|#promo:|#action:)/i.test(String(n.url || '').trim()) ? String(n.url).trim() : '',
+                    imageUrl: /^https?:\/\/|^data:image\/|^\/|^\.\//i.test(String(n.imageUrl || '').trim()) ? String(n.imageUrl).trim() : '',
+                    active: n.active !== false
+                }))
+            : [],
+        store_news_interval_sec: Math.max(2, Math.min(15, Number(document.getElementById('fset-news-interval-sec')?.value || 4) || 4)),
+        store_news_customized: true,
         isStoreOpen: isStoreOpen,
         auto_schedule_active: document.getElementById('fset-auto-schedule') ? document.getElementById('fset-auto-schedule').checked : (window.storeSettings?.auto_schedule_active !== false),
         auto_daily_report_wa: document.getElementById('fset-auto-daily-report') ? document.getElementById('fset-auto-daily-report').checked : (window.storeSettings?.auto_daily_report_wa !== false),
@@ -31743,6 +32792,8 @@ window.simpanSemuaPengaturanToko = async () => {
         preorder_min_lead_minutes: Math.max(15, Math.min(360, Number(document.getElementById('fset-preorder-min-lead')?.value ?? window.storeSettings?.preorder_min_lead_minutes ?? 60) || 60)),
         preorder_qris_timeout_minutes: Math.max(5, Math.min(180, Number(document.getElementById('fset-preorder-qris-timeout')?.value ?? window.storeSettings?.preorder_qris_timeout_minutes ?? 30) || 30)),
         preorder_remind_before_minutes: Math.max(15, Math.min(240, Number(document.getElementById('fset-preorder-remind-before')?.value ?? window.storeSettings?.preorder_remind_before_minutes ?? 60) || 60)),
+        preorder_min_nominal: Math.max(0, Math.round(Number(document.getElementById('fset-preorder-min-nominal')?.value ?? window.storeSettings?.preorder_min_nominal ?? 0) || 0)),
+        preorder_min_qty: Math.max(0, Math.round(Number(document.getElementById('fset-preorder-min-qty')?.value ?? window.storeSettings?.preorder_min_qty ?? 0) || 0)),
         webhook_merchant_sound_enabled: document.getElementById('fset-webhook-sound-enabled') ? document.getElementById('fset-webhook-sound-enabled').checked : (window.storeSettings?.webhook_merchant_sound_enabled !== false),
         webhook_grab_enabled: document.getElementById('fset-webhook-grab') ? document.getElementById('fset-webhook-grab').checked : (window.storeSettings?.webhook_grab_enabled !== false),
         webhook_gofood_enabled: document.getElementById('fset-webhook-gofood') ? document.getElementById('fset-webhook-gofood').checked : (window.storeSettings?.webhook_gofood_enabled !== false),
@@ -31755,12 +32806,16 @@ window.simpanSemuaPengaturanToko = async () => {
     const prevPreLead = Number(prevSettingsSnap.preorder_min_lead_minutes) || 60;
     const prevPreTimeout = Number(prevSettingsSnap.preorder_qris_timeout_minutes) || 30;
     const prevPreRemind = Number(prevSettingsSnap.preorder_remind_before_minutes) || 60;
+    const prevPreMinNom = Math.max(0, Math.round(Number(prevSettingsSnap.preorder_min_nominal) || 0));
+    const prevPreMinQty = Math.max(0, Math.round(Number(prevSettingsSnap.preorder_min_qty) || 0));
     const qrisAutoCancelUpdated = (
         prevQrisEnabled !== payload.qris_auto_cancel_enabled ||
         prevQrisMinutes !== payload.qris_auto_cancel_minutes ||
         prevPreLead !== payload.preorder_min_lead_minutes ||
         prevPreTimeout !== payload.preorder_qris_timeout_minutes ||
-        prevPreRemind !== payload.preorder_remind_before_minutes
+        prevPreRemind !== payload.preorder_remind_before_minutes ||
+        prevPreMinNom !== payload.preorder_min_nominal ||
+        prevPreMinQty !== payload.preorder_min_qty
     );
     const prevThermalMargins = typeof window.getThermalReceiptMargins === 'function' ? window.getThermalReceiptMargins(prevSettingsSnap) : { top: 2, right: 2, bottom: 4, left: 2 };
     const receiptFooterUpdated = (
@@ -31832,7 +32887,13 @@ window.simpanSemuaPengaturanToko = async () => {
             payload.receipt_margin_top !== baseMargins.top ||
             payload.receipt_margin_bottom !== baseMargins.bottom ||
             payload.receipt_margin_left !== baseMargins.left ||
-            payload.receipt_margin_right !== baseMargins.right
+            payload.receipt_margin_right !== baseMargins.right ||
+            JSON.stringify(payload.store_reviews || []) !== JSON.stringify(baseS.store_reviews || []) ||
+            Number(payload.store_reviews_interval_sec || 3) !== Number(baseS.store_reviews_interval_sec || 3) ||
+            Boolean(payload.store_reviews_customized) !== Boolean(baseS.store_reviews_customized) ||
+            JSON.stringify(payload.store_news || []) !== JSON.stringify(baseS.store_news || []) ||
+            Number(payload.store_news_interval_sec || 4) !== Number(baseS.store_news_interval_sec || 4) ||
+            Boolean(payload.store_news_customized) !== Boolean(baseS.store_news_customized)
         );
         payload.branch_custom_footer = wasCustomFooter || footerChanged;
     }
@@ -31893,8 +32954,8 @@ window.simpanSemuaPengaturanToko = async () => {
             targetType: 'store_settings',
             targetKey: 'qris_auto_cancel',
             targetName: 'Batas Batal Otomatis QRIS',
-            beforeVal: `${prevQrisEnabled ? 'Aktif' : 'Nonaktif'} • ${prevQrisMinutes} mnt • PO(${prevPreLead}/${prevPreTimeout}/${prevPreRemind})`,
-            afterVal: `${payload.qris_auto_cancel_enabled ? 'Aktif' : 'Nonaktif'} • ${payload.qris_auto_cancel_minutes} mnt • PO(${payload.preorder_min_lead_minutes}/${payload.preorder_qris_timeout_minutes}/${payload.preorder_remind_before_minutes})`,
+            beforeVal: `${prevQrisEnabled ? 'Aktif' : 'Nonaktif'} • ${prevQrisMinutes} mnt • PO(${prevPreLead}/${prevPreTimeout}/${prevPreRemind}, min Rp${prevPreMinNom}/${prevPreMinQty} cup)`,
+            afterVal: `${payload.qris_auto_cancel_enabled ? 'Aktif' : 'Nonaktif'} • ${payload.qris_auto_cancel_minutes} mnt • PO(${payload.preorder_min_lead_minutes}/${payload.preorder_qris_timeout_minutes}/${payload.preorder_remind_before_minutes}, min Rp${payload.preorder_min_nominal}/${payload.preorder_min_qty} cup)`,
             summary: `Memperbarui pengaturan validasi QRIS, batas batal otomatis, dan aturan operasional Pre-Order.`
         });
     }
@@ -32394,6 +33455,9 @@ window.klaimRewardKeKeranjang = (rewardId, rewardNama, rewardPoints) => {
 
 // 5. PUBLIC REWARDS CATALOG & STAMP MODAL HELPERS
 window.bukaModalKatalogLoyalty = (tab = 'catalog') => {
+    if (typeof window.ensureMembersListener === 'function') {
+        window.ensureMembersListener();
+    }
     const modal = document.getElementById('modal-stamp');
     if (modal) {
         modal.classList.remove('hidden');
@@ -32963,12 +34027,18 @@ window.cekStampMember = async () => {
     const expiryDays = Number(window.loyaltyConfig?.expiryDays ?? 365);
     let expiryLabel = 'Aktif Selamanya';
     if (expiryDays > 0) {
+        if (typeof window.enforceMemberPointsExpiry === 'function') {
+            const mKey = member.key || member.id || (typeof memberPhone === 'string' ? memberPhone : '');
+            window.enforceMemberPointsExpiry(member, mKey, { persist: true });
+        }
         const baseTs = Number(member.lastActive || member.registeredAt || Date.now());
         const expDate = new Date(baseTs + (expiryDays * 86400000));
         const dd = String(expDate.getDate()).padStart(2, '0');
         const mm = String(expDate.getMonth() + 1).padStart(2, '0');
         const yyyy = expDate.getFullYear();
-        expiryLabel = `Exp: ${dd}/${mm}/${yyyy}`;
+        expiryLabel = Number(member.lastExpiredPoints || 0) > 0 && Number(member.points || 0) === 0
+            ? `Reset ${dd}/${mm}/${yyyy}`
+            : `Exp: ${dd}/${mm}/${yyyy}`;
     }
 
     const storeSettingsObj = window.storeSettings || window.defaultStoreSettings || {};
@@ -33576,25 +34646,132 @@ window.bukaKartuMemberFullscreenLandscape = () => {
 
     const logoEl = document.getElementById('fs-member-logo');
     const storeEl = document.getElementById('fs-member-store');
+    const tierLabelEl = document.getElementById('fs-member-tier-label');
+    const ownerLabelEl = document.getElementById('fs-member-owner-label');
     const nameEl = document.getElementById('fs-member-name');
     const phoneEl = document.getElementById('fs-member-phone');
+    const statsRowEl = document.getElementById('fs-member-stats-row');
+    const ptsLabelEl = document.getElementById('fs-member-points-label');
     const ptsEl = document.getElementById('fs-member-points');
+    const dividerEl = document.getElementById('fs-member-divider');
+    const statusLabelEl = document.getElementById('fs-member-status-label');
     const statusEl = document.getElementById('fs-member-status');
+    const idCodeEl = document.getElementById('fs-member-id-code');
+    const innerFrameEl = document.getElementById('fs-member-inner-frame');
     const qrEl = document.getElementById('fs-member-qr-img');
 
-    const fsStrip = document.querySelector('#member-fullscreen-card-inner > div:first-child');
-    if (fsStrip && data.tierTheme?.stripGradient) {
-        fsStrip.style.background = data.tierTheme.stripGradient;
+    const themeKey = String(data.tierThemeKey || data.tierTheme?.id || data.tierId || '').toLowerCase();
+    const labelStr = String(data.tierTheme?.label || data.tierName || '').toLowerCase();
+    const configuredBg = String(data.tierTheme?.cardGradient || data.tierTheme?.stripGradient || '').trim();
+
+    // Deteksi kecerahan gradien agar warna teks otomatis kontras tinggi
+    const detectBrightGradient = (bgStr) => {
+        const hexes = String(bgStr || '').match(/#[0-9a-f]{6}/gi) || [];
+        if (hexes.length === 0) return false;
+        let lumSum = 0;
+        hexes.forEach(h => {
+            const r = parseInt(h.slice(1, 3), 16) / 255;
+            const g = parseInt(h.slice(3, 5), 16) / 255;
+            const b = parseInt(h.slice(5, 7), 16) / 255;
+            lumSum += (0.2126 * r + 0.7152 * g + 0.0722 * b);
+        });
+        return (lumSum / hexes.length) > 0.48;
+    };
+
+    const isGoldTheme = themeKey.includes('gold') || labelStr.includes('gold') || labelStr.includes('classic');
+    const isEmeraldTheme = themeKey.includes('emerald') || labelStr.includes('emerald');
+    const isIndigoTheme = themeKey.includes('indigo') || labelStr.includes('indigo') || labelStr.includes('royal');
+    const isObsidianTheme = themeKey.includes('obsidian') || labelStr.includes('obsidian') || labelStr.includes('legend');
+
+    const fallbackBg = isEmeraldTheme
+        ? 'linear-gradient(135deg, #10b981 0%, #059669 55%, #065f46 100%)'
+        : isIndigoTheme
+            ? 'linear-gradient(135deg, #6366f1 0%, #4338ca 55%, #312e81 100%)'
+            : isObsidianTheme
+                ? 'linear-gradient(135deg, #1e293b 0%, #0f172a 60%, #78350f 100%)'
+                : 'linear-gradient(135deg, #f5cf73 0%, #d99b26 55%, #b87b14 100%)';
+
+    const cardBg = configuredBg || fallbackBg;
+    const useDarkInk = isGoldTheme ? true : (isEmeraldTheme || isIndigoTheme || isObsidianTheme ? false : detectBrightGradient(cardBg));
+
+    let primaryInk = '#ffffff';
+    let secondaryInk = 'rgba(255, 255, 255, 0.88)';
+    let mutedInk = 'rgba(255, 255, 255, 0.68)';
+    let accentColor = '#ffffff';
+    let hairlineColor = 'rgba(255, 255, 255, 0.24)';
+    let pendingColor = '#fde68a';
+    let backdropBg = 'radial-gradient(circle at 50% 42%, rgba(217, 155, 38, 0.24) 0%, rgba(15, 23, 42, 0.92) 52%, rgba(5, 8, 15, 0.98) 100%)';
+
+    if (useDarkInk) {
+        primaryInk = '#1f1404';
+        secondaryInk = '#3d2807';
+        mutedInk = 'rgba(31, 20, 4, 0.64)';
+        accentColor = '#3f2905';
+        hairlineColor = 'rgba(31, 20, 4, 0.20)';
+        pendingColor = '#7c2d12';
+        backdropBg = 'radial-gradient(circle at 50% 42%, rgba(245, 207, 115, 0.28) 0%, rgba(15, 23, 42, 0.92) 52%, rgba(5, 8, 15, 0.98) 100%)';
+    } else if (isEmeraldTheme) {
+        accentColor = '#d1fae5';
+        mutedInk = 'rgba(236, 253, 245, 0.74)';
+        hairlineColor = 'rgba(255, 255, 255, 0.24)';
+        backdropBg = 'radial-gradient(circle at 50% 42%, rgba(16, 185, 129, 0.28) 0%, rgba(6, 24, 20, 0.92) 52%, rgba(4, 10, 9, 0.98) 100%)';
+    } else if (isIndigoTheme) {
+        accentColor = '#e0e7ff';
+        mutedInk = 'rgba(238, 242, 255, 0.74)';
+        hairlineColor = 'rgba(255, 255, 255, 0.24)';
+        backdropBg = 'radial-gradient(circle at 50% 42%, rgba(99, 102, 241, 0.28) 0%, rgba(14, 16, 40, 0.92) 52%, rgba(5, 6, 16, 0.98) 100%)';
+    } else if (isObsidianTheme) {
+        accentColor = '#fcd34d';
+        mutedInk = 'rgba(241, 245, 249, 0.68)';
+        hairlineColor = 'rgba(255, 255, 255, 0.18)';
+        backdropBg = 'radial-gradient(circle at 50% 42%, rgba(245, 158, 11, 0.20) 0%, rgba(10, 14, 22, 0.94) 52%, rgba(3, 5, 10, 0.99) 100%)';
     }
 
+    if (card) {
+        card.style.background = cardBg;
+        card.style.color = primaryInk;
+    }
+    if (innerFrameEl) innerFrameEl.style.borderColor = hairlineColor;
+    if (statsRowEl) statsRowEl.style.borderTopColor = hairlineColor;
+    if (dividerEl) dividerEl.style.backgroundColor = hairlineColor;
+    modal.style.background = backdropBg;
+
+    const rawPhoneDigits = String(data.phone || '').replace(/\D/g, '');
+    const formattedPhone = rawPhoneDigits.length >= 9
+        ? rawPhoneDigits.replace(/(\d{4})(\d{4})(\d+)/, '$1 $2 $3')
+        : String(data.phone || '');
+
     if (logoEl) logoEl.src = logoUrl;
-    if (storeEl) storeEl.innerText = String(storeName).toUpperCase();
-    if (nameEl) nameEl.innerText = data.name;
-    if (phoneEl) phoneEl.innerText = data.phone;
-    if (ptsEl) ptsEl.innerText = `${Number(data.points || 0).toLocaleString('id-ID')} poin`;
+    if (storeEl) {
+        storeEl.innerText = String(storeName).toUpperCase();
+        storeEl.style.color = primaryInk;
+    }
+    if (tierLabelEl) {
+        tierLabelEl.innerText = `Member Card · ${data.tierName || 'Classic'}`;
+        tierLabelEl.style.color = accentColor;
+    }
+    if (ownerLabelEl) ownerLabelEl.style.color = mutedInk;
+    if (nameEl) {
+        nameEl.innerText = data.name;
+        nameEl.style.color = primaryInk;
+    }
+    if (phoneEl) {
+        phoneEl.innerText = formattedPhone;
+        phoneEl.style.color = secondaryInk;
+    }
+    if (ptsLabelEl) ptsLabelEl.style.color = mutedInk;
+    if (ptsEl) {
+        ptsEl.innerText = `${Number(data.points || 0).toLocaleString('id-ID')} poin`;
+        ptsEl.style.color = primaryInk;
+    }
+    if (statusLabelEl) statusLabelEl.style.color = mutedInk;
     if (statusEl) {
-        statusEl.innerText = data.isPendingAcc ? 'Menunggu ACC (1x24 Jam)' : `${data.tierName || 'Classic'} • Aktif`;
-        statusEl.className = data.isPendingAcc ? 'text-[10.5px] sm:text-xs font-black text-amber-700 mt-0.5' : 'text-[10.5px] sm:text-xs font-black text-amber-800 mt-0.5';
+        statusEl.innerText = data.isPendingAcc ? 'Menunggu ACC (1x24 Jam)' : `${data.tierName || 'Classic'} · Aktif`;
+        statusEl.style.color = data.isPendingAcc ? pendingColor : accentColor;
+    }
+    if (idCodeEl) {
+        idCodeEl.innerText = `ID · ${(rawPhoneDigits.slice(-4) || '0000')}`;
+        idCodeEl.style.color = mutedInk;
     }
     if (qrEl && (data.qrThumbUrl || data.qrUrl)) qrEl.src = data.qrThumbUrl || data.qrUrl;
 
@@ -33914,60 +35091,61 @@ window.renderPanelMember = () => {
     if (!container) return;
 
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
-            <!-- Header Panel -->
-            <div class="bg-slate-900 text-white p-3.5 sm:p-4 flex items-center justify-between gap-2.5 shrink-0 shadow-md">
-                <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                    <button onclick="closePanel()" class="w-10 h-10 shrink-0 bg-slate-800 hover:bg-slate-700 transition rounded-xl flex items-center justify-center">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div class="min-w-0">
-                        <h2 class="font-black text-base sm:text-lg leading-tight flex items-center gap-1.5 truncate">
-                            <i class="fa-solid fa-crown text-amber-400 shrink-0"></i> <span class="truncate">Member & Points</span>
-                        </h2>
-                        <p class="text-[9.5px] sm:text-[10px] text-amber-400 font-bold tracking-wider uppercase mt-0.5 truncate">Pelanggan, Points &amp; Katalog Reward</p>
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
+            <!-- Header Panel Member & Points -->
+            <header class="bg-gradient-to-r from-purple-950 via-indigo-950 to-slate-900 text-white shrink-0 z-10 shadow-md border-b border-white/10">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 shrink-0 bg-white/10 hover:bg-white/20 text-white transition rounded-xl flex items-center justify-center active:scale-95 cursor-pointer border border-white/10">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-sm sm:text-base font-black text-white tracking-tight leading-snug truncate">Member &amp; Poin</h2>
+                            <p class="text-[11px] text-purple-200/90 font-semibold leading-snug truncate mt-0.5">Pelanggan, poin loyalti &amp; katalog hadiah</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                        <button onclick="window.resetAtauMuatDataContohMember()" class="bg-white/10 hover:bg-white/20 text-white border border-white/15 font-bold text-xs w-9 h-9 sm:w-auto sm:h-auto sm:px-3 sm:py-2 rounded-xl flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer" title="Muat Ulang Contoh Data Lengkap Member & Points">
+                            <i class="fa-solid fa-arrows-rotate text-[11px]"></i> <span class="hidden md:inline">Contoh</span>
+                        </button>
+                        <button id="btn-top-settings" onclick="window.switchOwnerCustomerTab('settings')" class="bg-white/10 hover:bg-white/20 text-white border border-white/15 font-bold text-xs w-9 h-9 sm:w-auto sm:h-auto sm:px-3 sm:py-2 rounded-xl flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer" title="Pengaturan Points">
+                            <i class="fa-solid fa-sliders text-[11px]"></i> <span class="hidden sm:inline">Pengaturan</span>
+                        </button>
+                        <button id="btn-top-add-reward" onclick="window.bukaModalRewardTier()" class="hidden bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shadow-sm">
+                            <i class="fa-solid fa-plus text-[10px]"></i> <span class="hidden sm:inline">Tambah Hadiah</span>
+                        </button>
+                        <button id="btn-top-add-customer" onclick="window.bukaModalTambahCustomer()" class="bg-purple-500 hover:bg-purple-400 text-white font-black text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shadow-sm">
+                            <i class="fa-solid fa-user-plus text-[10px]"></i> <span class="hidden sm:inline">Tambah</span>
+                        </button>
                     </div>
                 </div>
-                <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                    <button onclick="window.resetAtauMuatDataContohMember()" class="bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-xs w-9 h-9 sm:w-auto sm:h-auto sm:px-2.5 sm:py-2 rounded-xl flex items-center justify-center gap-1.5 border border-slate-700 shadow transition active:scale-95" title="Muat Ulang Contoh Data Lengkap Member & Points">
-                        <i class="fa-solid fa-arrows-rotate text-[11px]"></i> <span class="hidden md:inline">Data Contoh</span>
-                    </button>
-                    <button id="btn-top-settings" onclick="window.switchOwnerCustomerTab('settings')" class="bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs w-9 h-9 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2 rounded-xl flex items-center justify-center gap-1.5 shadow transition active:scale-95" title="Pengaturan Points">
-                        <i class="fa-solid fa-sliders"></i> <span class="hidden sm:inline">Pengaturan</span>
-                    </button>
-                    <button id="btn-top-add-reward" onclick="window.bukaModalRewardTier()" class="hidden bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs px-3 sm:px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow transition active:scale-95">
-                        <i class="fa-solid fa-plus"></i> <span class="hidden sm:inline">Tambah Hadiah</span>
-                    </button>
-                    <button id="btn-top-add-customer" onclick="window.bukaModalTambahCustomer()" class="bg-amber-500 hover:bg-amber-600 text-slate-900 font-black text-xs px-3 sm:px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow transition active:scale-95">
-                        <i class="fa-solid fa-user-plus"></i> <span class="hidden sm:inline">Tambah Pelanggan</span>
-                    </button>
-                </div>
-            </div>
+            </header>
 
             <!-- Konten Utama Panel -->
-            <div class="flex-1 overflow-y-auto p-3.5 sm:p-5 hide-scrollbar">
-                
+            <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-5 hide-scrollbar">
+                <div class="max-w-6xl mx-auto">
+
                 <!-- KPI STATS CARDS -->
-                <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 mb-4 sm:mb-5" id="owner-customer-stats-grid">
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5" id="owner-customer-stats-grid">
                     <!-- Dirender dinamis oleh updateOwnerMemberStats() -->
                 </div>
 
-                <!-- TAB SELECTOR: MEMBERS VS NON-MEMBERS VS REWARD TIERS VS PENGATURAN -->
-                <div class="grid grid-cols-2 sm:grid-cols-4 bg-slate-200/90 p-1.5 rounded-2xl mb-4 shadow-inner gap-1.5">
-                    <button onclick="window.switchOwnerCustomerTab('members')" id="tab-btn-owner-members" class="min-w-0 px-2 py-2.5 rounded-xl font-black text-[11px] sm:text-xs transition flex items-center justify-center gap-1.5">
-                        <i class="fa-solid fa-crown text-amber-500 shrink-0"></i> <span class="truncate">Member & Points</span>
-                        <span id="badge-count-members" class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 shrink-0">0</span>
+                <!-- TAB SELECTOR -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 bg-white border border-slate-200 p-1.5 rounded-2xl mb-5 gap-1.5 shadow-sm">
+                    <button onclick="window.switchOwnerCustomerTab('members')" id="tab-btn-owner-members" class="min-w-0 px-3 py-2.5 rounded-xl font-black text-xs transition flex items-center justify-center gap-1.5 cursor-pointer">
+                        <i class="fa-solid fa-crown text-[11px] shrink-0"></i> <span class="truncate">Member &amp; Poin</span>
+                        <span id="badge-count-members" class="px-1.5 py-0.5 rounded-md text-[10px] font-black bg-purple-100 text-purple-700 shrink-0 tabular-nums">0</span>
                     </button>
-                    <button onclick="window.switchOwnerCustomerTab('non_members')" id="tab-btn-owner-non_members" class="min-w-0 px-2 py-2.5 rounded-xl font-bold text-[11px] sm:text-xs transition flex items-center justify-center gap-1.5 text-slate-600 hover:text-slate-900 hover:bg-white/50">
-                        <i class="fa-solid fa-user-group text-sky-500 shrink-0"></i> <span class="truncate">Non-Member</span>
-                        <span id="badge-count-non_members" class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-300 text-slate-700 shrink-0">0</span>
+                    <button onclick="window.switchOwnerCustomerTab('non_members')" id="tab-btn-owner-non_members" class="min-w-0 px-3 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer">
+                        <i class="fa-solid fa-user-group text-[11px] shrink-0"></i> <span class="truncate">Non-Member</span>
+                        <span id="badge-count-non_members" class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 shrink-0 tabular-nums">0</span>
                     </button>
-                    <button onclick="window.switchOwnerCustomerTab('loyalty_rewards')" id="tab-btn-owner-loyalty_rewards" class="min-w-0 px-2 py-2.5 rounded-xl font-bold text-[11px] sm:text-xs transition flex items-center justify-center gap-1.5 text-slate-600 hover:text-slate-900 hover:bg-white/50">
-                        <i class="fa-solid fa-gift text-emerald-500 shrink-0"></i> <span class="truncate">Katalog Hadiah</span>
-                        <span id="badge-count-loyalty_rewards" class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 shrink-0">0</span>
+                    <button onclick="window.switchOwnerCustomerTab('loyalty_rewards')" id="tab-btn-owner-loyalty_rewards" class="min-w-0 px-3 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer">
+                        <i class="fa-solid fa-gift text-[11px] shrink-0"></i> <span class="truncate">Katalog Hadiah</span>
+                        <span id="badge-count-loyalty_rewards" class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 shrink-0 tabular-nums">0</span>
                     </button>
-                    <button onclick="window.switchOwnerCustomerTab('settings')" id="tab-btn-owner-settings" class="min-w-0 px-2 py-2.5 rounded-xl font-bold text-[11px] sm:text-xs transition flex items-center justify-center gap-1.5 text-slate-600 hover:text-slate-900 hover:bg-white/50">
-                        <i class="fa-solid fa-sliders text-indigo-500 shrink-0"></i> <span class="truncate">Pengaturan</span>
+                    <button onclick="window.switchOwnerCustomerTab('settings')" id="tab-btn-owner-settings" class="min-w-0 px-3 py-2.5 rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer">
+                        <i class="fa-solid fa-sliders text-[11px] shrink-0"></i> <span class="truncate">Pengaturan</span>
                     </button>
                 </div>
 
@@ -34305,6 +35483,7 @@ window.renderPanelMember = () => {
                             </button>
                         </div>
                     </div>
+                </div>
                 </div>
 
             </div>
@@ -37623,7 +38802,7 @@ window.mainstayBackupEngine = {
 
             if (driveSaved) {
                 this.clearDriveFailure();
-            } else if (source === 'daily_schedule' && (target === 'drive' || target === 'both') && driveError && !driveNeedsReauth) {
+            } else if ((source === 'daily_schedule' || source === 'auto_shift_close') && (target === 'drive' || target === 'both') && driveError && !driveNeedsReauth) {
                 this.recordDriveFailure(driveError, { source, target });
             }
 
@@ -37666,7 +38845,18 @@ window.mainstayBackupEngine = {
             if (typeof window.renderPanelDatabase === 'function' && document.getElementById('db-backup-history-list')) {
                 window.renderPanelDatabase();
             }
-            return { backupId, cloudSaved, localSaved, driveSaved, driveError, snapshot };
+            return {
+                backupId,
+                cloudSaved,
+                localSaved,
+                driveSaved,
+                driveError,
+                driveNeedsReauth,
+                uploadedFileName,
+                uploadedPackInfo,
+                timestamp: Date.now(),
+                snapshot
+            };
         } catch (err) {
             this.updateSyncLog(activeLogId, {
                 timestamp: Date.now(),
@@ -37683,6 +38873,12 @@ window.mainstayBackupEngine = {
             }
             if (typeof window.renderGoogleDriveBackupSection === 'function') {
                 window.renderGoogleDriveBackupSection();
+            }
+            if (typeof window.renderShiftCloseDriveStatusCard === 'function') {
+                window.renderShiftCloseDriveStatusCard();
+            }
+            if (typeof window.renderShiftSyncControlCard === 'function' && document.getElementById('db-shift-automation-card')) {
+                window.renderShiftSyncControlCard();
             }
         }
     },
@@ -38678,49 +39874,52 @@ window.renderPanelDatabase = async () => {
     };
 
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
-            <div class="bg-gray-900 text-white p-4 flex items-center justify-between gap-3 shrink-0 shadow-md">
-                <div class="flex items-center gap-3 min-w-0">
-                    <button onclick="closePanel()" class="w-10 h-10 shrink-0 bg-gray-800 rounded-xl hover:bg-gray-700 transition flex items-center justify-center">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div class="min-w-0">
-                        <h2 class="font-black text-base sm:text-lg leading-none truncate">Database & Backup Otomatis</h2>
-                        <p class="text-[10px] text-amber-400 font-bold tracking-wider truncate mt-0.5">Jadwal Harian • Google Drive • Cloud Storage</p>
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
+            <header class="bg-gradient-to-r from-slate-950 via-sky-950 to-indigo-950 text-white shrink-0 z-10 shadow-md border-b border-white/10">
+                <div class="max-w-4xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-xl transition flex items-center justify-center active:scale-95 cursor-pointer border border-white/10">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-sm sm:text-base font-black text-white tracking-tight leading-snug truncate">Database &amp; Backup Otomatis</h2>
+                            <p class="text-[11px] text-sky-200/90 font-semibold leading-snug truncate mt-0.5">Jadwal harian, Google Drive &amp; penyimpanan cloud</p>
+                        </div>
                     </div>
+                    <button type="button" onclick="window.mainstayBackupEngine.saveBackup({ source: 'manual', target: 'all', interactiveDrive: true })" class="px-3.5 py-2 bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 rounded-xl text-xs font-black transition inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap shadow-sm">
+                        <i class="fa-solid fa-cloud-arrow-up text-[11px]"></i> <span class="hidden sm:inline">Backup Sekarang</span><span class="sm:hidden">Backup</span>
+                    </button>
                 </div>
-                <button type="button" onclick="window.mainstayBackupEngine.saveBackup({ source: 'manual', target: 'all', interactiveDrive: true })" class="px-3 sm:px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white rounded-xl text-xs font-black transition shadow-sm flex items-center gap-1.5 cursor-pointer shrink-0">
-                    <i class="fa-solid fa-cloud-arrow-up"></i> <span class="hidden sm:inline">Backup Sekarang</span><span class="sm:hidden">Backup</span>
-                </button>
-            </div>
+            </header>
 
-            <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 hide-scrollbar">
+            <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-5 hide-scrollbar">
+                <div class="max-w-4xl mx-auto space-y-5">
                 <!-- NOTIFIKASI KEGAGALAN BACKUP GOOGLE DRIVE (DENGAN TOMBOL RETRY LANGSUNG) -->
                 <div id="db-backup-failure-banner" class="hidden"></div>
 
                 <!-- DASBOR STATUS REAL-TIME BACKUP JOBS & SYNC HEALTH -->
-                <div id="db-jobs-dashboard" class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3"></div>
+                <div id="db-jobs-dashboard" class="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm space-y-3"></div>
 
                 <!-- TABEL LOG RIWAYAT SINKRONISASI GOOGLE DRIVE (5 PERCOBAAN TERAKHIR) -->
-                <div id="db-sync-log-card" class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-2.5"></div>
+                <div id="db-sync-log-card" class="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm space-y-2.5"></div>
 
                 <!-- Jadwal Backup Harian Otomatis (Google Drive / Cloud Storage) -->
-                <div class="bg-white p-4 rounded-2xl border border-indigo-200/80 shadow-xs space-y-3.5">
+                <div class="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm space-y-4">
                     <div class="flex items-center justify-between gap-3">
-                        <div class="flex items-center gap-3 min-w-0">
-                            <div class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-lg shrink-0">
+                        <div class="flex items-center gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-sm shrink-0">
                                 <i class="fa-solid fa-calendar-check"></i>
                             </div>
-                            <div class="min-w-0">
-                                <h3 class="text-xs font-black text-slate-900 uppercase tracking-wider">Jadwal Backup Harian Otomatis</h3>
-                                <p class="text-[10px] font-bold text-slate-500 mt-0.5">
-                                    Jadwal aktif: <span class="text-indigo-700">${sched.enabled ? `Setiap hari ${sched.time} (${dailyTargetStr})` : 'Nonaktif'}</span>
+                            <div class="min-w-0 flex-1">
+                                <h3 class="text-sm font-black text-slate-900">Jadwal Backup Harian Otomatis</h3>
+                                <p class="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                                    Jadwal aktif: <span class="font-bold text-indigo-700">${sched.enabled ? `Setiap hari ${sched.time} (${dailyTargetStr})` : 'Nonaktif'}</span>
                                 </p>
                             </div>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer shrink-0">
                             <input id="db-sched-enabled" type="checkbox" ${sched.enabled ? 'checked' : ''} onchange="window.mainstayBackupEngine.saveScheduleFromUI()" class="sr-only peer">
-                            <div class="w-11 h-6 shrink-0 bg-slate-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+                            <div class="w-11 h-6 shrink-0 bg-slate-300 rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-xs after:transition-all peer-checked:bg-emerald-500"></div>
                         </label>
                     </div>
 
@@ -38831,6 +40030,9 @@ window.renderPanelDatabase = async () => {
                     </div>
                 </div>
 
+                <!-- Penyimpanan Offline & Kuota PWA -->
+                <div id="pwa-storage-quota-card"></div>
+
                 <!-- Riwayat Backup Cloud & Lokal -->
                 <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-2.5">
                     <div class="flex items-center justify-between">
@@ -38854,6 +40056,7 @@ window.renderPanelDatabase = async () => {
                         <i class="fa-solid fa-broom mr-1"></i> Hapus Semua Pesanan
                     </button>
                 </div>
+                </div>
             </div>
         </div>
     `;
@@ -38866,6 +40069,9 @@ window.renderPanelDatabase = async () => {
         window.renderUnifiedGoogleAuthCard();
     }
     window.renderGoogleDriveBackupSection();
+    if (typeof window.pwaStorageManager === 'object' && typeof window.pwaStorageManager.renderCard === 'function') {
+        window.pwaStorageManager.renderCard('pwa-storage-quota-card');
+    }
     if (typeof window.renderShiftSyncControlCard === 'function') {
         window.renderShiftSyncControlCard();
     }
@@ -39500,9 +40706,15 @@ window.cetakStruk = (orderKey) => {
         </div>
 
         <div style="font-family: monospace; font-size: 10px;">
-            ID: ${order.orderId || order.id || orderKey.slice(-6).toUpperCase()}<br>
-            Tgl: ${order.timestamp ? new Date(order.timestamp).toLocaleString('id-ID') : (order.waktu || '-')}<br>
-            Pelanggan: ${order.customerName || order.namaPelanggan || 'Umum'}
+            ID: ${escKitchenHtml(order.orderId || order.id || orderKey.slice(-6).toUpperCase())}<br>
+            Tgl: ${escKitchenHtml(order.timestamp ? new Date(order.timestamp).toLocaleString('id-ID') : (order.waktu || '-'))}<br>
+            Pelanggan: ${escKitchenHtml(order.customerName || order.namaPelanggan || 'Umum')}
+            ${(() => {
+                const rm = typeof window.getOrderReceiptMeta === 'function'
+                    ? window.getOrderReceiptMeta(order)
+                    : { meja: String(order.nomorMeja || order.table || order.meja || '').trim(), kodeOjol: String(order.kodePesananOjol || order.pickupCode || order.externalOrderId || '').trim() };
+                return `${rm.meja ? `<br>Meja: <b>${escKitchenHtml(rm.meja)}</b>` : ''}${rm.kodeOjol ? `<br>Kode Ojol: <b>${escKitchenHtml(rm.kodeOjol)}</b>` : ''}`;
+            })()}
         </div>
         <div style="border-top: 1px dashed #000; padding-top: 5px; margin-top: 5px; font-family: monospace;">
             ${itemsHtml}
@@ -39955,43 +41167,43 @@ window.renderPanelAktivitasOwner = (presetCat = null) => {
         : 'min-h-[36px] px-3 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition cursor-pointer shrink-0 whitespace-nowrap';
 
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
-            <div class="bg-slate-900 text-white p-4 flex items-center justify-between shadow-md shrink-0 z-10">
-                <div class="flex items-center gap-3 min-w-0">
-                    <button type="button" onclick="closePanel()" class="w-10 h-10 bg-slate-800 rounded-xl hover:bg-slate-700 transition flex items-center justify-center shrink-0 cursor-pointer">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div class="min-w-0">
-                        <h2 class="font-black text-base sm:text-lg leading-none tracking-wide truncate">Log Aktivitas &amp; Audit Sistem</h2>
-                        <p class="text-[10px] text-amber-400 font-bold uppercase tracking-widest mt-1 truncate">Pantau Stok Manual, Waste Kasir, Edit Harga &amp; Pembatalan Order (Retensi 30 Hari)</p>
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
+            <header class="bg-gradient-to-r from-slate-950 via-slate-900 to-slate-800 text-white shrink-0 z-10 shadow-md border-b border-white/10">
+                <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button type="button" onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 bg-white/10 hover:bg-white/20 text-white rounded-xl transition flex items-center justify-center shrink-0 cursor-pointer active:scale-95 border border-white/10">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-sm sm:text-base font-black text-white tracking-tight leading-snug truncate">Log Aktivitas &amp; Audit</h2>
+                            <p class="text-[11px] text-slate-300 font-semibold leading-snug truncate mt-0.5">Stok manual, waste, edit harga &amp; pembatalan (retensi 30 hari)</p>
+                        </div>
                     </div>
+                    <button type="button" onclick="window.exportActivityLogsCSV()" class="h-9 px-3.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl font-black text-xs inline-flex items-center gap-1.5 transition active:scale-95 shrink-0 cursor-pointer whitespace-nowrap shadow-sm">
+                        <i class="fa-solid fa-file-csv text-[11px]"></i>
+                        <span class="hidden sm:inline">Export CSV</span>
+                    </button>
                 </div>
-                <button type="button" onclick="window.exportActivityLogsCSV()" class="h-10 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-xs inline-flex items-center gap-1.5 shadow-sm transition active:scale-95 shrink-0 cursor-pointer">
-                    <i class="fa-solid fa-file-csv"></i>
-                    <span class="hidden sm:inline">Export CSV</span>
-                </button>
-            </div>
+            </header>
 
-            <div class="flex-1 overflow-y-auto p-3.5 sm:p-5 hide-scrollbar">
+            <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-5 hide-scrollbar">
                 <div id="content-tab-aktivitas" class="space-y-4 max-w-5xl mx-auto">
-                    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-                        <div class="flex items-center justify-between gap-2 flex-wrap">
-                            <div>
-                                <h4 class="text-sm font-black text-slate-900 flex items-center gap-2">
-                                    <i class="fa-solid fa-clock-rotate-left text-blue-600"></i> Jejak Audit Operasional Real-Time
-                                </h4>
-                                <p class="text-[11px] text-slate-500 font-medium mt-0.5">Filter berdasarkan staff, kategori aksi, shift kerja, atau rentang tanggal</p>
+                    <div class="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm space-y-3.5">
+                        <div class="flex items-center justify-between gap-2.5 flex-wrap">
+                            <div class="min-w-0 flex-1">
+                                <h4 class="text-sm font-black text-slate-900">Jejak Audit Operasional</h4>
+                                <p class="text-xs text-slate-500 mt-0.5 leading-relaxed">Filter berdasarkan staff, kategori aksi, shift kerja, atau rentang tanggal.</p>
                             </div>
-                            <div class="flex items-center gap-2">
-                                <span id="aktivitas-total-badge" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-black tabular-nums">0 Aktivitas</span>
-                                <button type="button" onclick="window.resetFilterAktivitasLog()" class="min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-black transition cursor-pointer">Reset Filter</button>
+                            <div class="flex items-center gap-2 shrink-0 flex-wrap">
+                                <span id="aktivitas-total-badge" class="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-black tabular-nums">0 Aktivitas</span>
+                                <button type="button" onclick="window.resetFilterAktivitasLog()" class="min-h-[34px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer">Reset Filter</button>
                             </div>
                         </div>
 
-                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                             <div class="relative sm:col-span-2">
                                 <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                <input type="text" id="aktivitas-search-input" oninput="window.renderTabAktivitas()" placeholder="Cari nama staff, menu, ID order, atau detail aksi..." class="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 outline-none focus:border-blue-500">
+                                <input type="text" id="aktivitas-search-input" oninput="window.renderTabAktivitas()" placeholder="Cari nama staff, menu, ID order, atau detail aksi..." class="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-blue-500 transition">
                             </div>
                             <select id="aktivitas-category-filter" onchange="window.setFilterAktivitasLog(this.value)" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 outline-none focus:border-blue-500">
                                 <option value="all" ${activeCat === 'all' ? 'selected' : ''}>Semua Kategori</option>
@@ -43137,6 +44349,9 @@ window.renderTabShift = () => {
     if (expectedCashEl) expectedCashEl.innerText = formatRupiah(expectedCash);
 
     window.hitungSelisihShift();
+    if (typeof window.renderShiftCloseDriveStatusCard === 'function') {
+        window.renderShiftCloseDriveStatusCard();
+    }
 };
 
 window.hitungSelisihShift = () => {
@@ -43266,6 +44481,9 @@ window.cetakStrukShift = window.cetakStrukTutupShift;
     }
     if (elCatatan) elCatatan.innerText = `"${catatan}"`;
     if (elTtdKasir) elTtdKasir.innerText = `( ${d.kasir} )`;
+    if (typeof window.renderShiftCloseDriveStatusCard === 'function') {
+        window.renderShiftCloseDriveStatusCard();
+    }
 
     // 2B. Suntikkan Data Gabungan: Gudang & Absensi ke Kertas Struk
     const dailyData = (typeof window.kumpulkanDataLaporanHarian === 'function') ? window.kumpulkanDataLaporanHarian() : null;
@@ -45306,6 +46524,9 @@ window.simpanLaporanTutupShift = async () => {
         if (window.mainstayShiftSync && typeof window.mainstayShiftSync.runAfterShiftClose === 'function') {
             window.mainstayShiftSync.runAfterShiftClose(payload, dailyCombData);
         }
+        if (typeof window.renderShiftCloseDriveStatusCard === 'function') {
+            window.renderShiftCloseDriveStatusCard();
+        }
 
         // Susun teks rincian gudang
         let textGudang = '• Semua bahan baku dalam status AMAN';
@@ -45456,8 +46677,19 @@ window.ambilDataOrderUntukStruk = (orderKey) => {
     if (candidates.length === 0) return null;
 
     // Pilih kandidat paling mutakhir (mengutamakan lastEditedAt/updatedAt terbaru)
+    // serta jaga field No. Meja / Kode Ojol jika salinan terbaru belum menyertakannya
     candidates.sort((a, b) => getOrderRecencyMs(b) - getOrderRecencyMs(a));
-    const latest = candidates[0];
+    const latest = { ...candidates[0] };
+    ['kodePesananOjol', 'pickupCode', 'externalOrderId', 'nomorMeja', 'table', 'meja'].forEach((field) => {
+        const cur = String(latest[field] || '').trim();
+        if (!cur || cur === '-') {
+            const donor = candidates.find(c => {
+                const v = String(c?.[field] || '').trim();
+                return v && v !== '-';
+            });
+            if (donor) latest[field] = donor[field];
+        }
+    });
     if (typeof globalOrders === 'object' && globalOrders) globalOrders[target] = latest;
     if (typeof window.globalOrders === 'object' && window.globalOrders) window.globalOrders[target] = latest;
     return latest;
@@ -45659,8 +46891,9 @@ window.bukaStruk = async (orderKey) => {
     const elNo = document.getElementById('struk-no');
     const elPlg = document.getElementById('struk-plg');
     const elMeja = document.getElementById('struk-meja');
+    const elKodeOjol = document.getElementById('struk-kode-ojol');
     const elTgl = document.getElementById('struk-tgl');
-    const mejaStruk = String(orderAktif.nomorMeja || orderAktif.table || orderAktif.meja || '').trim();
+    const { meja: mejaStruk, kodeOjol: kodeOjolStruk } = window.getOrderReceiptMeta(orderAktif);
     if (elNo) elNo.innerText = "No: " + orderId;
     if (elPlg) elPlg.innerText = "Pelanggan: " + customerName;
     if (elMeja) {
@@ -45670,6 +46903,15 @@ window.bukaStruk = async (orderKey) => {
         } else {
             elMeja.innerText = "Meja: -";
             elMeja.classList.add('hidden');
+        }
+    }
+    if (elKodeOjol) {
+        if (kodeOjolStruk) {
+            elKodeOjol.innerText = "Kode Ojol: " + kodeOjolStruk;
+            elKodeOjol.classList.remove('hidden');
+        } else {
+            elKodeOjol.innerText = "Kode Ojol: -";
+            elKodeOjol.classList.add('hidden');
         }
     }
     if (elTgl) elTgl.innerText = orderDate;
@@ -46076,7 +47318,7 @@ window._buildUniversalStandaloneDoc = ({ title = 'Struk Mainstay POS', htmlConte
         : { top: 2, right: 2, bottom: 4, left: 2 };
     const pageCss = mode === 'a4'
         ? `@page { size: A4 portrait; margin: 8mm; } body { margin: 0; padding: 8px; background: #fff; color: #000; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }`
-        : `:root { --thermal-pad-top: ${tm.top}mm; --thermal-pad-right: ${tm.right}mm; --thermal-pad-bottom: ${tm.bottom}mm; --thermal-pad-left: ${tm.left}mm; } @page { size: ${activeWidth} auto; margin: ${tm.top}mm ${tm.right}mm ${tm.bottom}mm ${tm.left}mm; } body { margin: 0; padding: 4px; background: #fff; color: #000; font-family: monospace, 'Courier New', Courier; font-size: ${fontSizePx}; } .cetak-khusus-thermal { width: ${activeWidth} !important; max-width: ${activeWidth} !important; margin: 0 auto !important; padding: var(--thermal-pad-top) var(--thermal-pad-right) var(--thermal-pad-bottom) var(--thermal-pad-left) !important; box-sizing: border-box !important; font-size: ${fontSizePx} !important; } @media print { .cetak-khusus-thermal { padding: 0 !important; } }`;
+        : `:root { --thermal-pad-top: ${tm.top}mm; --thermal-pad-right: ${tm.right}mm; --thermal-pad-bottom: ${tm.bottom}mm; --thermal-pad-left: ${tm.left}mm; } @page { size: ${activeWidth} auto; margin: ${tm.top}mm ${tm.right}mm ${tm.bottom}mm ${tm.left}mm; } body { margin: 0; padding: 4px; background: #fff; color: #000; font-family: 'Courier New', Courier, monospace; font-size: ${fontSizePx}; overflow-wrap: break-word; } .cetak-khusus-thermal { width: ${activeWidth} !important; max-width: ${activeWidth} !important; margin: 0 auto !important; padding: var(--thermal-pad-top) var(--thermal-pad-right) var(--thermal-pad-bottom) var(--thermal-pad-left) !important; box-sizing: border-box !important; font-size: ${fontSizePx} !important; overflow-wrap: break-word !important; } @media print { .cetak-khusus-thermal { width: 100% !important; max-width: ${activeWidth} !important; padding: 0 !important; margin: 0 !important; } }`;
     const tailwindTag = mode === 'a4' ? '<script src="https://cdn.tailwindcss.com"><\/script>' : '';
 
     return `<!DOCTYPE html>
@@ -46755,6 +47997,8 @@ window.btThermalPrinter = {
         try { localStorage.setItem('mainstay_last_bt_printer', pName); } catch (e) {}
         if (/80/i.test(pName)) {
             window.setThermalPaperWidth('80mm');
+        } else if (/58/i.test(pName)) {
+            window.setThermalPaperWidth('58mm');
         }
         this.updateUI(`Tersambung: ${pName}`, `Siap cetak (${window._thermalPaperWidth || '58mm'}) • Teks & QR`, true);
         return true;
@@ -46964,20 +48208,48 @@ window.btThermalPrinter = {
 
         const hr = '-'.repeat(cols);
         const sanitizeAscii = (txt) => String(txt || '').replace(/[^\x20-\x7E\n]/g, ' ').replace(/ +(\n)/g, '$1');
-        const padPair = (left, right) => {
+        const readNodeText = (node) => String(node?.innerText || node?.textContent || '').replace(/\u00a0/g, ' ');
+        const wrapTextLines = (txt, maxCols = cols) => {
+            const clean = String(txt || '').replace(/\s+/g, ' ').trim();
+            if (!clean) return [];
+            const words = clean.split(' ');
+            const out = [];
+            let cur = '';
+            for (const w of words) {
+                if (w.length > maxCols) {
+                    if (cur) { out.push(cur); cur = ''; }
+                    for (let p = 0; p < w.length; p += maxCols) out.push(w.slice(p, p + maxCols));
+                } else if (!cur) {
+                    cur = w;
+                } else if (cur.length + 1 + w.length <= maxCols) {
+                    cur += ' ' + w;
+                } else {
+                    out.push(cur);
+                    cur = w;
+                }
+            }
+            if (cur) out.push(cur);
+            return out;
+        };
+        const padPairLines = (left, right) => {
             const l = String(left || '').replace(/\s+/g, ' ').trim();
             const r = String(right || '').replace(/\s+/g, ' ').trim();
-            if (!r) return l.slice(0, cols);
+            if (!r) return wrapTextLines(l, cols);
+            if (l.length + 1 + r.length <= cols) {
+                return [l + ' '.repeat(Math.max(1, cols - l.length - r.length)) + r];
+            }
             const maxLeft = Math.max(4, cols - r.length - 1);
-            const lTrim = l.length > maxLeft ? l.slice(0, maxLeft) : l;
-            const spaces = Math.max(1, cols - lTrim.length - r.length);
-            return lTrim + ' '.repeat(spaces) + r;
+            const wrapped = wrapTextLines(l, maxLeft);
+            if (wrapped.length === 0) return [r.padStart(cols)];
+            const lines = wrapped.slice(0, -1);
+            const lastLeft = wrapped[wrapped.length - 1];
+            lines.push(lastLeft + ' '.repeat(Math.max(1, cols - lastLeft.length - r.length)) + r);
+            return lines;
         };
-        const centerLine = (txt) => {
-            const t = String(txt || '').replace(/\s+/g, ' ').trim().slice(0, cols);
-            const pad = Math.max(0, Math.floor((cols - t.length) / 2));
-            return ' '.repeat(pad) + t;
-        };
+        const centerLines = (txt) => wrapTextLines(txt, cols).map(line => {
+            const pad = Math.max(0, Math.floor((cols - line.length) / 2));
+            return ' '.repeat(pad) + line;
+        });
 
         const temp = document.createElement('div');
         temp.innerHTML = String(htmlContent || '');
@@ -46994,7 +48266,10 @@ window.btThermalPrinter = {
             if (!node) return;
             if (node.nodeType === Node.TEXT_NODE) {
                 const t = node.textContent.replace(/\s+/g, ' ').trim();
-                if (t) pushLine(inheritedCenter ? centerLine(t) : t, { bold: inheritedBold, center: inheritedCenter });
+                if (t) {
+                    const outLines = inheritedCenter ? centerLines(t) : wrapTextLines(t, cols);
+                    outLines.forEach(l => pushLine(l, { bold: inheritedBold, center: inheritedCenter }));
+                }
                 return;
             }
             if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -47016,32 +48291,35 @@ window.btThermalPrinter = {
             const isBold = inheritedBold || tag === 'strong' || tag === 'b' || tag === 'h1' || tag === 'h2' || tag === 'h3' || cls.includes('bold') || cls.includes('title') || styleAttr.includes('font-weight: bold') || styleAttr.includes('font-weight: 900') || styleAttr.includes('font-weight: 800');
             const isCenter = inheritedCenter || cls.includes('center') || cls.includes('title') || cls.includes('subtitle') || styleAttr.includes('text-align: center');
 
-            if (cls.includes('divider') || ((styleAttr.includes('border-bottom: 1px dashed') || styleAttr.includes('border-top: 1px dashed')) && node.children.length === 0 && !node.textContent.trim())) {
+            if (cls.includes('divider') || ((styleAttr.includes('border-bottom: 1px dashed') || styleAttr.includes('border-top: 1px dashed')) && node.children.length === 0 && !readNodeText(node).trim())) {
                 pushLine(hr);
                 return;
             }
             if (tag === 'tr') {
                 const cells = Array.from(node.querySelectorAll('td, th'));
                 if (cells.length >= 2) {
-                    const leftTxt = cells[0].innerText.replace(/\n+/g, ' ').trim();
-                    const rightTxt = cells[cells.length - 1].innerText.replace(/\n+/g, ' ').trim();
-                    pushLine(padPair(leftTxt, rightTxt), { bold: isBold });
+                    const leftTxt = readNodeText(cells[0]).replace(/\n+/g, ' ').trim();
+                    const rightTxt = readNodeText(cells[cells.length - 1]).replace(/\n+/g, ' ').trim();
+                    padPairLines(leftTxt, rightTxt).forEach(l => pushLine(l, { bold: isBold }));
                     return;
                 }
             }
             if (cls.split(/\s+/).includes('row') || (styleAttr.includes('display: flex') && styleAttr.includes('justify-content: space-between') && node.children.length === 2 && !node.querySelector('img'))) {
-                const leftTxt = node.children[0].innerText.replace(/\n+/g, ' ').trim();
-                const rightTxt = node.children[1].innerText.replace(/\n+/g, ' ').trim();
-                pushLine(padPair(leftTxt, rightTxt), { bold: isBold });
+                const leftTxt = readNodeText(node.children[0]).replace(/\n+/g, ' ').trim();
+                const rightTxt = readNodeText(node.children[1]).replace(/\n+/g, ' ').trim();
+                padPairLines(leftTxt, rightTxt).forEach(l => pushLine(l, { bold: isBold }));
                 return;
             }
             if (tag === 'div' || tag === 'p' || tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
                 if (node.children.length === 0) {
-                    const t = (node.innerText || '').trim();
+                    const t = readNodeText(node).trim();
                     if (t) {
                         t.split('\n').forEach(sub => {
                             const s = sub.trim();
-                            if (s) pushLine(isCenter ? centerLine(s) : s, { bold: isBold, center: isCenter });
+                            if (s) {
+                                const outLines = isCenter ? centerLines(s) : wrapTextLines(s, cols);
+                                outLines.forEach(l => pushLine(l, { bold: isBold, center: isCenter }));
+                            }
                         });
                     }
                     return;
@@ -47816,7 +49094,7 @@ window.prosesCetakStruk = () => {
     }).join('');
 
     const hasLunas = /lunas/i.test(receiptFooter);
-    const mejaKasir = String(orderAktif.nomorMeja || orderAktif.table || orderAktif.meja || '').trim();
+    const { meja: mejaKasir, kodeOjol: kodeOjolKasir } = window.getOrderReceiptMeta(orderAktif);
 
     const isPreOrderActive = Boolean(orderAktif.isPreOrder || orderAktif.tipePesanan === 'preorder' || orderAktif.channel === 'preorder' || (orderAktif.status || '').toLowerCase() === 'preorder' || orderAktif.pickupDate);
     const isPreOrderPaid = !isPreOrderActive || (orderAktif.preOrderPaymentConfirmed === true) || (orderAktif.paymentStatus === 'lunas' && orderAktif.isPaid !== false && orderAktif.paymentStatus !== 'menunggu_konfirmasi');
@@ -47861,8 +49139,9 @@ window.prosesCetakStruk = () => {
             <div style="margin-bottom: 5px; font-size: 10px;">
                 <div>No: ${orderAktif.orderId || orderAktif.id || 'TRX'}</div>
                 <div>Tgl: ${orderAktif.timestamp ? new Date(orderAktif.timestamp).toLocaleString('id-ID') : (orderAktif.waktu || '-')}</div>
-                <div>Pelanggan: ${orderAktif.customerName || orderAktif.namaPelanggan || "Umum"}</div>
-                ${mejaKasir ? `<div>Meja: <b>${mejaKasir}</b></div>` : ''}
+                <div>Pelanggan: ${escKitchenHtml(orderAktif.customerName || orderAktif.namaPelanggan || "Umum")}</div>
+                ${mejaKasir ? `<div>Meja: <b>${escKitchenHtml(mejaKasir)}</b></div>` : ''}
+                ${kodeOjolKasir ? `<div>Kode Ojol: <b>${escKitchenHtml(kodeOjolKasir)}</b></div>` : ''}
             </div>
 
             ${preOrderThermalBlock}
@@ -47955,8 +49234,10 @@ window.downloadStruk = async () => {
         .filter(Boolean)
         .map(it => `- ${it.qty || 1}x ${it.name || it.nama || 'Menu'} (${formatRupiah((it.price || it.harga || 0) * (it.qty || 1))})`)
         .join('\n');
-    const mejaTxt = orderAktif.nomorMeja ? `\nMeja: ${orderAktif.nomorMeja}` : '';
-    const summaryText = `*STRUK PESANAN MAINSTAY DRINK*\nNo: ${orderId}\nPelanggan: ${plg}${mejaTxt}\n\n${itemsList}\n\nTotal: Rp ${totalRp} (${window.formatMetodeBayar(orderAktif.metode || orderAktif.paymentMethod || 'Tunai')})`;
+    const { meja: mejaShare, kodeOjol: kodeOjolShare } = window.getOrderReceiptMeta(orderAktif);
+    const mejaTxt = mejaShare ? `\nMeja: ${mejaShare}` : '';
+    const kodeOjolTxt = kodeOjolShare ? `\nKode Ojol: ${kodeOjolShare}` : '';
+    const summaryText = `*STRUK PESANAN MAINSTAY DRINK*\nNo: ${orderId}\nPelanggan: ${plg}${mejaTxt}${kodeOjolTxt}\n\n${itemsList}\n\nTotal: Rp ${totalRp} (${window.formatMetodeBayar(orderAktif.metode || orderAktif.paymentMethod || 'Tunai')})`;
 
     if (typeof window.shareElementLangsungNative === 'function') {
         await window.shareElementLangsungNative({
@@ -48020,7 +49301,8 @@ window.downloadStrukLangsungTanpaPreview = async (orderKey, btnEl) => {
         qSet('#struk-no', `No: ${orderId}`);
         qSet('#struk-plg', `Pelanggan: ${customerName}`);
         const elMejaClone = cloneEl.querySelector('#struk-meja');
-        const mejaCloneVal = String(fetchedOrder.nomorMeja || fetchedOrder.table || fetchedOrder.meja || '').trim();
+        const elKodeOjolClone = cloneEl.querySelector('#struk-kode-ojol');
+        const { meja: mejaCloneVal, kodeOjol: kodeOjolCloneVal } = window.getOrderReceiptMeta(fetchedOrder);
         if (elMejaClone) {
             if (mejaCloneVal) {
                 elMejaClone.innerText = `Meja: ${mejaCloneVal}`;
@@ -48028,6 +49310,15 @@ window.downloadStrukLangsungTanpaPreview = async (orderKey, btnEl) => {
             } else {
                 elMejaClone.innerText = 'Meja: -';
                 elMejaClone.classList.add('hidden');
+            }
+        }
+        if (elKodeOjolClone) {
+            if (kodeOjolCloneVal) {
+                elKodeOjolClone.innerText = `Kode Ojol: ${kodeOjolCloneVal}`;
+                elKodeOjolClone.classList.remove('hidden');
+            } else {
+                elKodeOjolClone.innerText = 'Kode Ojol: -';
+                elKodeOjolClone.classList.add('hidden');
             }
         }
         qSet('#struk-tgl', orderDate);
@@ -48244,6 +49535,19 @@ const escKitchenHtml = (str) => String(str ?? '')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+window.getOrderReceiptMeta = (ord) => {
+    const pickClean = (...vals) => {
+        for (const v of vals) {
+            const s = String(v ?? '').trim();
+            if (s && s !== '-' && s.toLowerCase() !== 'null' && s.toLowerCase() !== 'undefined') return s;
+        }
+        return '';
+    };
+    const meja = pickClean(ord?.nomorMeja, ord?.table, ord?.meja, ord?.tableNumber, ord?.noMeja);
+    const kodeOjol = pickClean(ord?.kodePesananOjol, ord?.pickupCode, ord?.externalOrderId, ord?.orderCodeOjol, ord?.kode_ojol, ord?.shortOrderNumber, ord?.pin);
+    return { meja, kodeOjol };
+};
+
 const parseDetailItemDapur = (item) => {
     const qty = Number(item?.qty) || 1;
     const rawName = String(item?.name || item?.nama || 'Menu').trim();
@@ -48382,7 +49686,7 @@ window.bukaStrukDapur = (orderKey) => {
         ? new Date(kitchenOrderAktif.timestamp).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'
         : (kitchenOrderAktif.waktu || '-');
     const channelLabel = getKitchenChannelLabel(kitchenOrderAktif, orderKey);
-    const mejaRaw = String(kitchenOrderAktif.nomorMeja || kitchenOrderAktif.table || kitchenOrderAktif.meja || '').trim();
+    const { meja: mejaRaw, kodeOjol: kodeOjolRaw } = window.getOrderReceiptMeta(kitchenOrderAktif);
     const cashierRaw = kitchenOrderAktif.kasir || kitchenOrderAktif.cashier || kitchenOrderAktif.inputBy || (window.activeStaff?.name || localStorage.getItem('mainstay_staff_name') || 'Owner');
     const cashierClean = String(cashierRaw).replace(/\s*\(\s*master\s*\)/i, '').trim();
 
@@ -48392,6 +49696,8 @@ window.bukaStrukDapur = (orderKey) => {
     const elPlg = document.getElementById('struk-dapur-plg');
     const elMejaWrap = document.getElementById('struk-dapur-meja-wrap');
     const elMeja = document.getElementById('struk-dapur-meja');
+    const elOjolWrap = document.getElementById('struk-dapur-ojol-wrap');
+    const elOjol = document.getElementById('struk-dapur-ojol');
     const elPreWrap = document.getElementById('struk-dapur-preorder');
     const elPreJadwal = document.getElementById('struk-dapur-preorder-jadwal');
     const elItems = document.getElementById('struk-dapur-items');
@@ -48411,7 +49717,17 @@ window.bukaStrukDapur = (orderKey) => {
             elMeja.innerText = mejaRaw;
             elMejaWrap.classList.remove('hidden');
         } else {
+            elMeja.innerText = '-';
             elMejaWrap.classList.add('hidden');
+        }
+    }
+    if (elOjolWrap && elOjol) {
+        if (kodeOjolRaw) {
+            elOjol.innerText = kodeOjolRaw;
+            elOjolWrap.classList.remove('hidden');
+        } else {
+            elOjol.innerText = '-';
+            elOjolWrap.classList.add('hidden');
         }
     }
 
@@ -48524,7 +49840,7 @@ window.prosesCetakStrukDapur = () => {
         ? new Date(kitchenOrderAktif.timestamp).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'
         : (kitchenOrderAktif.waktu || '-');
     const channelLabel = getKitchenChannelLabel(kitchenOrderAktif, kitchenOrderKeyAktif);
-    const mejaRaw = String(kitchenOrderAktif.nomorMeja || kitchenOrderAktif.table || kitchenOrderAktif.meja || '').trim();
+    const { meja: mejaRaw, kodeOjol: kodeOjolRaw } = window.getOrderReceiptMeta(kitchenOrderAktif);
     const cashierRaw = kitchenOrderAktif.kasir || kitchenOrderAktif.cashier || kitchenOrderAktif.inputBy || (window.activeStaff?.name || localStorage.getItem('mainstay_staff_name') || 'Owner');
     const cashierClean = String(cashierRaw).replace(/\s*\(\s*master\s*\)/i, '').trim();
 
@@ -48584,14 +49900,22 @@ window.prosesCetakStrukDapur = () => {
             </div>
 
             <div style="border: 1px solid #000; padding: 3px 5px; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center; gap: 4px;">
-                <div>
+                <div style="min-width: 0; flex: 1;">
                     <div style="font-size: 8px; text-transform: uppercase;">Pelanggan:</div>
-                    <div style="font-size: 12px; font-weight: 900;">${escKitchenHtml(customerName)}</div>
+                    <div style="font-size: 12px; font-weight: 900; word-break: break-word;">${escKitchenHtml(customerName)}</div>
                 </div>
-                ${mejaRaw ? `
-                <div style="background: #000; color: #fff; padding: 2px 6px; text-align: center; font-weight: 900;">
-                    <div style="font-size: 8px; color: #fff;">MEJA</div>
-                    <div style="font-size: 13px; color: #fff;">${escKitchenHtml(mejaRaw)}</div>
+                ${(mejaRaw || kodeOjolRaw) ? `
+                <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; max-width: 56%;">
+                    ${mejaRaw ? `
+                    <div style="background: #000; color: #fff; padding: 2px 6px; text-align: center; font-weight: 900;">
+                        <div style="font-size: 8px; color: #fff;">MEJA</div>
+                        <div style="font-size: 13px; color: #fff;">${escKitchenHtml(mejaRaw)}</div>
+                    </div>` : ''}
+                    ${kodeOjolRaw ? `
+                    <div style="background: #000; color: #fff; padding: 2px 6px; text-align: center; font-weight: 900;">
+                        <div style="font-size: 8px; color: #fff;">KODE OJOL</div>
+                        <div style="font-size: 11px; color: #fff; word-break: break-all;">${escKitchenHtml(kodeOjolRaw)}</div>
+                    </div>` : ''}
                 </div>` : ''}
             </div>
 
@@ -48651,8 +49975,10 @@ window.downloadStrukDapur = async () => {
         const mod = [d.varianText, ...d.toppingsList].filter(Boolean).join(', ');
         return `[ ] ${d.qty}x ${d.cleanName}${mod ? ` (${mod})` : ''}`;
     }).join('\n');
-    const mejaTxt = kitchenOrderAktif.nomorMeja ? `\nMeja: ${kitchenOrderAktif.nomorMeja}` : '';
-    const summaryText = `*STRUK DAPUR #${orderId}*\nPelanggan: ${plg}${mejaTxt}\n\n${listTxt}`;
+    const { meja: mejaShare, kodeOjol: kodeOjolShare } = window.getOrderReceiptMeta(kitchenOrderAktif);
+    const mejaTxt = mejaShare ? `\nMeja: ${mejaShare}` : '';
+    const kodeOjolTxt = kodeOjolShare ? `\nKode Ojol: ${kodeOjolShare}` : '';
+    const summaryText = `*STRUK DAPUR #${orderId}*\nPelanggan: ${plg}${mejaTxt}${kodeOjolTxt}\n\n${listTxt}`;
 
     if (typeof window.shareElementLangsungNative === 'function') {
         await window.shareElementLangsungNative({
@@ -48740,12 +50066,16 @@ window.jalankanKirimWA = (noWA) => {
             ? `Subtotal    : ${formatRupiah(subtotalWA)}\nDiskon (${voucherNamaWA}) : -${formatRupiah(diskonNominalWA)}\n`
             : '';
 
+        const { meja: mejaWA, kodeOjol: kodeOjolWA } = window.getOrderReceiptMeta(orderAktif);
+        const mejaLineWA = mejaWA ? `\nMeja        : ${mejaWA}` : '';
+        const kodeOjolLineWA = kodeOjolWA ? `\nKode Ojol   : ${kodeOjolWA}` : '';
+
         pesan = `Halo Kak *${orderAktif.customerName || orderAktif.namaPelanggan || "Pelanggan"}*! 👋
 Terima kasih sudah memesan di *Mainstay Drink*.
 
 *🧾 RINCIAN STRUK PESANAN*
 No. Pesanan : ${orderAktif.orderId || orderAktif.id || '-'}
-Nama        : ${orderAktif.customerName || orderAktif.namaPelanggan || "Pelanggan"}
+Nama        : ${orderAktif.customerName || orderAktif.namaPelanggan || "Pelanggan"}${mejaLineWA}${kodeOjolLineWA}
 Waktu       : ${new Date(orderAktif.timestamp || Date.now()).toLocaleString('id-ID')}
 -----------------------------------
 ${daftarMenuWA}
@@ -50988,29 +52318,47 @@ window.renderUlasanPelanggan = () => {
     if (!reviewWrapper) {
         reviewWrapper = document.createElement('div');
         reviewWrapper.id = 'review-slider-wrapper';
-        reviewWrapper.className = 'mt-10 mb-2 px-4 fade-in';
-        // Sisipkan tepat di bawah menu-grid (sebelum peta lokasi)
+        reviewWrapper.className = 'mt-6 mb-0 px-2 sm:px-4 fade-in max-w-7xl mx-auto';
+        // Sisipkan tepat di bawah menu-grid (tepat di atas Info & Berita Terbaru)
         menuGrid.insertAdjacentElement('afterend', reviewWrapper);
+    } else {
+        reviewWrapper.className = 'mt-6 mb-0 px-2 sm:px-4 fade-in max-w-7xl mx-auto';
     }
 
-    // 3. Data Dummy (Nanti di Tahap 2 data ini akan diambil dari Firebase)
-    let reviews = window.globalReviews || [
-        { name: "Naufal Luthfi Fadhlurrohman", text: "minuman kekinian, manis pas, rasa pas, masya Allah", stars: 5, time: "3 minggu yang lalu" },
-        { name: "Fauzi Hanif", text: "Minumannya enak bgt, ga sebanding sama harganya yg murah", stars: 5, time: "1 minggu yang lalu" },
-        { name: "Nanik Ulifah", text: "Tempatnya nyaman gaes.. you must try it...Minuman enak, nyummy dengan harga yg murce abizz", stars: 5, time: "2 hari yang lalu" },
-    ];
+    // 3. Ambil data ulasan dari Pengaturan Toko (dengan fallback default jika belum dikustomisasi)
+    const s = window.storeSettings || {};
+    const explicitReviews = Array.isArray(s.store_reviews) ? s.store_reviews : (Array.isArray(window.globalReviews) ? window.globalReviews : null);
+    const listSource = (explicitReviews && explicitReviews.length > 0)
+        ? explicitReviews
+        : (s.store_reviews_customized === true ? [] : (Array.isArray(window.DEFAULT_STORE_REVIEWS) ? window.DEFAULT_STORE_REVIEWS : []));
+    const reviews = listSource.filter(r => r && r.active !== false && String(r.name || '').trim() && String(r.text || '').trim());
+
+    if (window.reviewInterval) {
+        clearInterval(window.reviewInterval);
+        window.reviewInterval = null;
+    }
 
     if (reviews.length === 0) {
         reviewWrapper.innerHTML = '';
+        reviewWrapper.classList.add('hidden');
         return;
     }
+    reviewWrapper.classList.remove('hidden');
+
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const intervalMs = Math.max(2000, Math.min(15000, (Number(s.store_reviews_interval_sec ?? 3) || 3) * 1000));
 
     // 4. Rakit Kotak Desain Ala Google Maps
     let htmlSlides = reviews.map(r => {
+        const starCount = Math.max(1, Math.min(5, Math.round(Number(r.stars ?? 5) || 5)));
         let starsHtml = '';
-        for(let i=0; i<r.stars; i++) starsHtml += '<i class="fa-solid fa-star text-amber-400 text-[10px]"></i>';
-        for(let i=r.stars; i<5; i++) starsHtml += '<i class="fa-solid fa-star text-slate-200 text-[10px]"></i>';
-        
+        for (let i = 0; i < starCount; i++) starsHtml += '<i class="fa-solid fa-star text-amber-400 text-[10px]"></i>';
+        for (let i = starCount; i < 5; i++) starsHtml += '<i class="fa-solid fa-star text-slate-200 text-[10px]"></i>';
+        const safeName = esc(r.name);
+        const initial = esc(String(r.name || 'P').trim().charAt(0).toUpperCase() || 'P');
+        const safeTime = esc(r.time || 'Pelanggan');
+        const safeText = esc(r.text);
+
         return `
         <div class="w-full shrink-0 px-1">
             <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col gap-2 relative overflow-hidden h-full">
@@ -51018,11 +52366,11 @@ window.renderUlasanPelanggan = () => {
                 <div class="flex items-center justify-between relative z-10">
                     <div class="flex items-center gap-2.5">
                         <div class="w-9 h-9 rounded-full bg-blue-100 text-blue-600 border border-blue-200 flex items-center justify-center font-black text-sm shadow-inner shrink-0">
-                            ${r.name.charAt(0).toUpperCase()}
+                            ${initial}
                         </div>
                         <div class="flex flex-col">
-                            <span class="text-xs font-black text-slate-800 leading-tight">${r.name}</span>
-                            <span class="text-[9px] font-bold text-slate-400 mt-0.5">${r.time}</span>
+                            <span class="text-xs font-black text-slate-800 leading-tight">${safeName}</span>
+                            <span class="text-[9px] font-bold text-slate-400 mt-0.5">${safeTime}</span>
                         </div>
                     </div>
                     <i class="fa-brands fa-google text-blue-500 shrink-0"></i>
@@ -51031,7 +52379,7 @@ window.renderUlasanPelanggan = () => {
                     ${starsHtml}
                 </div>
                 <p class="text-[10.5px] font-medium text-slate-600 leading-relaxed line-clamp-3 mt-1 relative z-10">
-                    "${r.text}"
+                    "${safeText}"
                 </p>
             </div>
         </div>
@@ -51040,7 +52388,7 @@ window.renderUlasanPelanggan = () => {
 
     // 5. Suntikkan ke dalam layar
     reviewWrapper.innerHTML = `
-        <div class="flex items-center justify-between mb-3 px-1">
+        <div class="flex items-center justify-between mb-2.5 px-1">
             <h3 class="text-xs font-black text-slate-800 tracking-wider uppercase flex items-center">
                 <i class="fa-solid fa-star text-amber-500 mr-2"></i> Kata Mereka
             </h3>
@@ -51057,24 +52405,764 @@ window.renderUlasanPelanggan = () => {
         </div>
     `;
 
-    // 6. Jalankan Mesin Auto-Scroll (Setiap 3 Detik)
+    // 6. Jalankan Mesin Auto-Scroll
     const track = document.getElementById('review-track');
     let currentIndex = 0;
     const totalSlides = reviews.length;
-    
-    if(window.reviewInterval) clearInterval(window.reviewInterval);
-    
+
     window.reviewInterval = setInterval(() => {
-        if(totalSlides <= 1 || !track) return;
+        if (totalSlides <= 1 || !track || !document.body.contains(track)) return;
         currentIndex = (currentIndex + 1) % totalSlides;
         track.style.transform = `translateX(-${currentIndex * 100}%)`;
-    }, 3000); 
+    }, intervalMs);
 };
 
-// Panggil otomatis saat web pertama kali dimuat
+window.renderStoreReviewsEditor = () => {
+    const listEl = document.getElementById('fset-store-reviews-editor-list');
+    if (!listEl) return;
+    const arr = Array.isArray(window._tempStoreReviews) ? window._tempStoreReviews : [];
+    if (arr.length === 0) {
+        listEl.innerHTML = `
+            <div class="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center space-y-1.5">
+                <p class="text-xs font-semibold text-slate-600">Belum ada ulasan Kata Mereka.</p>
+                <p class="text-[11px] text-slate-400">Klik Tambah Ulasan untuk menampilkan testimoni pelanggan di halaman self-order.</p>
+            </div>
+        `;
+        return;
+    }
+
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    listEl.innerHTML = arr.map((item, idx) => {
+        const starVal = Math.max(1, Math.min(5, Math.round(Number(item.stars ?? 5) || 5)));
+        return `
+        <div class="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-3 min-w-0">
+                    <span class="text-xs font-semibold text-slate-900 tabular-nums">Ulasan #${idx + 1}</span>
+                    <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                        <input type="checkbox" ${item.active !== false ? 'checked' : ''} onchange="window.updateStoreReviewField(${idx}, 'active', this.checked)" class="rounded border-slate-300 accent-slate-900">
+                        <span>Tampil</span>
+                    </label>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="window.moveStoreReviewItem(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} title="Naik" class="w-7 h-7 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-600 border border-slate-200 flex items-center justify-center text-[10px] cursor-pointer"><i class="fa-solid fa-arrow-up"></i></button>
+                    <button type="button" onclick="window.moveStoreReviewItem(${idx}, 1)" ${idx === arr.length - 1 ? 'disabled' : ''} title="Turun" class="w-7 h-7 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-600 border border-slate-200 flex items-center justify-center text-[10px] cursor-pointer"><i class="fa-solid fa-arrow-down"></i></button>
+                    <button type="button" onclick="window.removeStoreReviewItem(${idx})" title="Hapus" class="w-7 h-7 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 flex items-center justify-center text-[10px] cursor-pointer"><i class="fa-solid fa-trash-can"></i></button>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div class="sm:col-span-1">
+                    <label class="block text-[11px] font-medium text-slate-600 mb-1">Nama Pelanggan</label>
+                    <input type="text" value="${esc(item.name || '')}" oninput="window.updateStoreReviewField(${idx}, 'name', this.value)" placeholder="Contoh: Rina Sari" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-900 outline-none focus:border-slate-900 transition">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 mb-1">Bintang</label>
+                    <select onchange="window.updateStoreReviewField(${idx}, 'stars', Number(this.value))" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-900 outline-none focus:border-slate-900 transition">
+                        ${[5, 4, 3, 2, 1].map(n => `<option value="${n}" ${starVal === n ? 'selected' : ''}>${n} Bintang</option>`).join('')}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 mb-1">Label Waktu</label>
+                    <input type="text" value="${esc(item.time || '')}" oninput="window.updateStoreReviewField(${idx}, 'time', this.value)" placeholder="2 hari yang lalu" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-slate-900 transition">
+                </div>
+            </div>
+            <div>
+                <label class="block text-[11px] font-medium text-slate-600 mb-1">Isi Ulasan</label>
+                <textarea rows="2" oninput="window.updateStoreReviewField(${idx}, 'text', this.value)" placeholder="Tulis testimoni singkat pelanggan..." class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-slate-900 transition resize-none">${esc(item.text || '')}</textarea>
+            </div>
+        </div>
+        `;
+    }).join('');
+};
+
+window.addStoreReviewItem = () => {
+    if (!Array.isArray(window._tempStoreReviews)) window._tempStoreReviews = [];
+    window._tempStoreReviews.push({
+        id: 'rev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        name: '',
+        text: '',
+        stars: 5,
+        time: 'Baru saja',
+        active: true
+    });
+    window.renderStoreReviewsEditor();
+};
+
+window.updateStoreReviewField = (index, field, val) => {
+    if (!Array.isArray(window._tempStoreReviews) || !window._tempStoreReviews[index]) return;
+    window._tempStoreReviews[index][field] = val;
+};
+
+window.removeStoreReviewItem = (index) => {
+    if (!Array.isArray(window._tempStoreReviews)) return;
+    window._tempStoreReviews.splice(index, 1);
+    window.renderStoreReviewsEditor();
+};
+
+window.moveStoreReviewItem = (index, dir) => {
+    const arr = window._tempStoreReviews;
+    if (!Array.isArray(arr)) return;
+    const nextIdx = index + Number(dir || 0);
+    if (nextIdx < 0 || nextIdx >= arr.length) return;
+    const tmp = arr[index];
+    arr[index] = arr[nextIdx];
+    arr[nextIdx] = tmp;
+    window.renderStoreReviewsEditor();
+};
+
+// Panggil otomatis saat web pertama kali dimuat (cepat & dengan fallback)
 setTimeout(() => {
-    if(typeof window.renderUlasanPelanggan === 'function') window.renderUlasanPelanggan();
-}, 2000); 
+    if (typeof window.renderUlasanPelanggan === 'function') window.renderUlasanPelanggan();
+    if (typeof window.renderStoreNewsCarousel === 'function') {
+        const s = window.storeSettings || {};
+        window.renderStoreNewsCarousel(s.store_news, s.store_news_interval_sec);
+    }
+}, 200);
+
+// ============================================================================
+// BERITA & INFO TERBARU (VERTICAL AUTO-SCROLLING CAROUSEL + OWNER CRUD EDITOR)
+// ============================================================================
+window._storeNewsAutoTimer = null;
+window._storeNewsResumeTimer = null;
+window._storeNewsPaused = false;
+window._storeNewsActiveIndex = 0;
+
+window.renderStoreNewsCarousel = (rawNewsList, rawIntervalSec) => {
+    const section = document.getElementById('store-news-section');
+    if (!section) return;
+
+    if (window._storeNewsAutoTimer) {
+        clearInterval(window._storeNewsAutoTimer);
+        window._storeNewsAutoTimer = null;
+    }
+
+    const s = window.storeSettings || {};
+    const explicitList = Array.isArray(rawNewsList) ? rawNewsList : (Array.isArray(s.store_news) ? s.store_news : null);
+    const listSource = (explicitList && explicitList.length > 0)
+        ? explicitList
+        : (s.store_news_customized === true ? [] : (Array.isArray(window.DEFAULT_STORE_NEWS) ? window.DEFAULT_STORE_NEWS : []));
+    const items = listSource.filter(n => n && n.active !== false && String(n.title || '').trim());
+
+    if (items.length === 0) {
+        section.innerHTML = '';
+        section.classList.add('hidden');
+        return;
+    }
+
+    const intervalMs = Math.max(2000, Math.min(15000, (Number(rawIntervalSec ?? s.store_news_interval_sec ?? 4) || 4) * 1000));
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const safeHref = (u) => {
+        const trimmed = String(u || '').trim();
+        return /^(https?:\/\/|#menu:|#promo:|#action:)/i.test(trimmed) ? trimmed : '';
+    };
+    const safeImg = (u) => {
+        const trimmed = String(u || '').trim();
+        return /^https?:\/\/|^data:image\/|^\/|^\.\//i.test(trimmed) ? trimmed : '';
+    };
+
+    const pickIcon = (cat) => {
+        const c = String(cat || '').toLowerCase();
+        if (c.includes('cabang') || c.includes('outlet')) return 'fa-store';
+        if (c.includes('menu') || c.includes('minum') || c.includes('baru')) return 'fa-mug-hot';
+        if (c.includes('diskon') || c.includes('promo') || c.includes('voucher')) return 'fa-tag';
+        if (c.includes('event') || c.includes('acara')) return 'fa-calendar-days';
+        return 'fa-bullhorn';
+    };
+
+    const slidesHtml = items.map((item, idx) => {
+        const url = safeHref(item.url);
+        const isInternal = /^#(menu|promo|action):/i.test(url);
+        const imgUrl = safeImg(item.imageUrl);
+        const category = esc(item.category || 'Info');
+        const dateStr = esc(item.date || '');
+        const metaParts = [category];
+        if (dateStr) metaParts.push(dateStr);
+        const iconCls = pickIcon(item.category);
+        const safeJsUrl = String(url).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const actionIcon = isInternal ? 'fa-arrow-right' : 'fa-arrow-up-right-from-square';
+        const tagOpen = url
+            ? (isInternal
+                ? `<button type="button" onclick="window.handleStoreNewsAction('${safeJsUrl}')" class="store-news-slide group w-full text-left flex items-center gap-3.5 sm:gap-4 h-[108px] sm:h-[116px] px-4 sm:px-5 py-3 hover:bg-slate-50/80 transition-colors cursor-pointer">`
+                : `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="store-news-slide group flex items-center gap-3.5 sm:gap-4 h-[108px] sm:h-[116px] px-4 sm:px-5 py-3 hover:bg-slate-50/80 transition-colors cursor-pointer">`)
+            : `<div class="store-news-slide flex items-center gap-3.5 sm:gap-4 h-[108px] sm:h-[116px] px-4 sm:px-5 py-3">`;
+        const tagClose = url ? (isInternal ? `</button>` : `</a>`) : `</div>`;
+
+        const mediaHtml = imgUrl
+            ? `<div class="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden shrink-0 bg-slate-100 border border-slate-200/70">
+                    <img src="${esc(imgUrl)}" alt="${esc(item.title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.classList.add('hidden');this.nextElementSibling?.classList.remove('hidden');" class="w-full h-full object-cover">
+                    <div class="hidden absolute inset-0 bg-gradient-to-br from-amber-50 to-slate-100 text-amber-700 flex items-center justify-center"><i class="fa-solid ${iconCls} text-lg"></i></div>
+               </div>`
+            : `<div class="w-16 h-16 sm:w-20 sm:h-20 rounded-xl shrink-0 bg-gradient-to-br from-amber-50 to-slate-100 border border-amber-200/60 text-amber-700 flex items-center justify-center">
+                    <i class="fa-solid ${iconCls} text-xl"></i>
+               </div>`;
+
+        return `
+            ${tagOpen}
+                ${mediaHtml}
+                <div class="flex-1 min-w-0">
+                    <p class="text-[11px] font-medium text-amber-700 truncate">${metaParts.join(' · ')}</p>
+                    <h4 class="text-sm sm:text-[15px] font-semibold text-slate-900 leading-snug line-clamp-1 mt-0.5 ${url ? 'group-hover:text-amber-700 transition-colors' : ''}">${esc(item.title)}</h4>
+                    ${item.summary ? `<p class="text-xs text-slate-500 leading-relaxed line-clamp-2 mt-0.5">${esc(item.summary)}</p>` : ''}
+                </div>
+                ${url ? `<span class="shrink-0 w-9 h-9 rounded-full bg-slate-100 group-hover:bg-slate-900 text-slate-600 group-hover:text-white flex items-center justify-center transition-colors" aria-hidden="true"><i class="fa-solid ${actionIcon} text-[11px]"></i></span>` : ''}
+            ${tagClose}
+        `;
+    }).join('');
+
+    const dotsHtml = items.length > 1
+        ? items.map((_, i) => `<button type="button" data-news-dot="${i}" onclick="window.goToStoreNewsSlide(${i})" aria-label="Berita ${i + 1}" class="w-1.5 rounded-full transition-all duration-300 cursor-pointer ${i === 0 ? 'h-4 bg-amber-600' : 'h-1.5 bg-slate-300 hover:bg-slate-400'}"></button>`).join('')
+        : '';
+
+    section.innerHTML = `
+        <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div class="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-slate-100">
+                <div class="flex items-center gap-2 min-w-0">
+                    <h3 class="text-xs sm:text-[13px] font-bold text-slate-900 tracking-wide truncate">Info &amp; Berita Terbaru</h3>
+                    <span class="text-xs text-slate-400 tabular-nums shrink-0" id="store-news-counter">1 / ${items.length}</span>
+                </div>
+                ${items.length > 1 ? `
+                <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="window.stepStoreNewsCarousel(-1)" aria-label="Berita sebelumnya" class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition active:scale-95 cursor-pointer">
+                        <i class="fa-solid fa-chevron-up text-[10px]"></i>
+                    </button>
+                    <button type="button" onclick="window.stepStoreNewsCarousel(1)" aria-label="Berita berikutnya" class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition active:scale-95 cursor-pointer">
+                        <i class="fa-solid fa-chevron-down text-[10px]"></i>
+                    </button>
+                </div>` : ''}
+            </div>
+            <div class="relative flex items-stretch">
+                <div id="store-news-viewport" class="store-news-viewport flex-1 min-w-0 h-[108px] sm:h-[116px]">
+                    ${slidesHtml}
+                </div>
+                ${items.length > 1 ? `<div class="w-6 shrink-0 flex flex-col items-center justify-center gap-1.5 border-l border-slate-100 bg-slate-50/50">${dotsHtml}</div>` : ''}
+            </div>
+        </div>
+    `;
+    section.classList.remove('hidden');
+
+    window._storeNewsActiveIndex = 0;
+    window._storeNewsTotalCount = items.length;
+    window._storeNewsPaused = false;
+
+    const viewport = document.getElementById('store-news-viewport');
+    if (!viewport || items.length <= 1) return;
+
+    const syncIndicators = (idx) => {
+        window._storeNewsActiveIndex = idx;
+        const counter = document.getElementById('store-news-counter');
+        if (counter) counter.textContent = `${idx + 1} / ${items.length}`;
+        section.querySelectorAll('[data-news-dot]').forEach((dot, dIdx) => {
+            dot.className = `w-1.5 rounded-full transition-all duration-300 cursor-pointer ${dIdx === idx ? 'h-4 bg-amber-600' : 'h-1.5 bg-slate-300 hover:bg-slate-400'}`;
+        });
+    };
+
+    let scrollSyncRaf = null;
+    viewport.addEventListener('scroll', () => {
+        if (scrollSyncRaf) cancelAnimationFrame(scrollSyncRaf);
+        scrollSyncRaf = requestAnimationFrame(() => {
+            const slideH = viewport.clientHeight || 112;
+            const nextIdx = Math.max(0, Math.min(items.length - 1, Math.round(viewport.scrollTop / slideH)));
+            if (nextIdx !== window._storeNewsActiveIndex) syncIndicators(nextIdx);
+        });
+    }, { passive: true });
+
+    const pauseTemp = (ms = 6000) => {
+        window._storeNewsPaused = true;
+        if (window._storeNewsResumeTimer) clearTimeout(window._storeNewsResumeTimer);
+        window._storeNewsResumeTimer = setTimeout(() => { window._storeNewsPaused = false; }, ms);
+    };
+    viewport.addEventListener('mouseenter', () => { window._storeNewsPaused = true; });
+    viewport.addEventListener('mouseleave', () => { window._storeNewsPaused = false; });
+    viewport.addEventListener('touchstart', () => pauseTemp(7000), { passive: true });
+    viewport.addEventListener('wheel', () => pauseTemp(7000), { passive: true });
+
+    window._storeNewsAutoTimer = setInterval(() => {
+        if (window._storeNewsPaused || !document.body.contains(viewport)) return;
+        const nextIdx = (window._storeNewsActiveIndex + 1) % items.length;
+        const slideH = viewport.clientHeight || 112;
+        viewport.scrollTo({ top: nextIdx * slideH, behavior: 'smooth' });
+        syncIndicators(nextIdx);
+    }, intervalMs);
+};
+
+window.goToStoreNewsSlide = (idx) => {
+    const viewport = document.getElementById('store-news-viewport');
+    const total = Number(window._storeNewsTotalCount || 0);
+    if (!viewport || total <= 0) return;
+    const target = ((Number(idx) || 0) % total + total) % total;
+    const slideH = viewport.clientHeight || 112;
+    viewport.scrollTo({ top: target * slideH, behavior: 'smooth' });
+    window._storeNewsActiveIndex = target;
+    window._storeNewsPaused = true;
+    if (window._storeNewsResumeTimer) clearTimeout(window._storeNewsResumeTimer);
+    window._storeNewsResumeTimer = setTimeout(() => { window._storeNewsPaused = false; }, 6500);
+};
+
+window.stepStoreNewsCarousel = (delta) => {
+    window.goToStoreNewsSlide((window._storeNewsActiveIndex || 0) + Number(delta || 1));
+};
+
+window.handleStoreNewsAction = (rawUrl) => {
+    const u = String(rawUrl || '').trim();
+    if (!u) return;
+    if (u.startsWith('#menu:')) {
+        const key = decodeURIComponent(u.slice(6).trim());
+        if (typeof window.bukaMenuDariCarousel === 'function') window.bukaMenuDariCarousel(key);
+        else document.getElementById('menu-grid')?.scrollIntoView({ behavior: 'smooth' });
+        return;
+    }
+    if (u.startsWith('#promo:')) {
+        const code = decodeURIComponent(u.slice(7).trim());
+        if (typeof window.applyCarouselPromoVoucher === 'function') window.applyCarouselPromoVoucher(code);
+        else document.getElementById('menu-grid')?.scrollIntoView({ behavior: 'smooth' });
+        return;
+    }
+    if (u.startsWith('#action:preorder')) {
+        if (!isStoreOpen || window.statusTokoRealtime === false) {
+            if (typeof window.tokoSedangTutupAlert === 'function') window.tokoSedangTutupAlert();
+            return;
+        }
+        if (typeof cart !== 'undefined' && Array.isArray(cart) && cart.length > 0 && typeof window.bukaModalCheckout === 'function') {
+            window.bukaModalCheckout();
+            setTimeout(() => {
+                const poRadio = document.querySelector('input[name="co_payment"][value="PreOrder"]');
+                if (poRadio) {
+                    poRadio.checked = true;
+                    if (typeof window.togglePreOrderOptions === 'function') window.togglePreOrderOptions();
+                }
+            }, 120);
+        } else {
+            document.getElementById('menu-grid')?.scrollIntoView({ behavior: 'smooth' });
+            if (typeof window.showNotification === 'function') {
+                window.showNotification('Pilih menu dulu, lalu pilih metode Pre-Order saat checkout!', 'info');
+            }
+        }
+        return;
+    }
+    if (u.startsWith('#action:member')) {
+        if (typeof window.bukaPanelMember === 'function') window.bukaPanelMember();
+        return;
+    }
+    if (/^https?:\/\//i.test(u)) {
+        window.open(u, '_blank', 'noopener,noreferrer');
+    }
+};
+
+window.detectStoreNewsLinkType = (item) => {
+    const lt = String(item?.linkType || '').trim();
+    if (['none', 'menu', 'promo', 'preorder', 'member', 'external'].includes(lt)) return lt;
+    const u = String(item?.url || '').trim();
+    if (u.startsWith('#menu:')) return 'menu';
+    if (u.startsWith('#promo:')) return 'promo';
+    if (u.startsWith('#action:preorder')) return 'preorder';
+    if (u.startsWith('#action:member')) return 'member';
+    if (/^https?:\/\//i.test(u)) return 'external';
+    return 'none';
+};
+
+window.updateStoreNewsLinkType = (index, nextType) => {
+    const arr = window._tempStoreNews;
+    if (!Array.isArray(arr) || !arr[index]) return;
+    const item = arr[index];
+    item.linkType = nextType;
+    if (nextType === 'none') {
+        item.linkTarget = '';
+        item.url = '';
+    } else if (nextType === 'preorder') {
+        item.linkTarget = 'preorder';
+        item.url = '#action:preorder';
+        if (!item.category || item.category === 'Info') item.category = 'Pre-Order';
+    } else if (nextType === 'member') {
+        item.linkTarget = 'member';
+        item.url = '#action:member';
+        if (!item.category || item.category === 'Info') item.category = 'Member';
+    } else if (nextType === 'menu') {
+        const menus = window.globalMenus || (typeof globalMenus !== 'undefined' ? globalMenus : {}) || {};
+        const firstKey = Object.keys(menus).find(k => menus[k] && menus[k].isAvailable !== false) || Object.keys(menus)[0] || '';
+        item.linkTarget = firstKey;
+        item.url = firstKey ? `#menu:${encodeURIComponent(firstKey)}` : '';
+        if (firstKey && menus[firstKey]) {
+            if (!item.category || item.category === 'Info') item.category = 'Menu';
+            if (!String(item.title || '').trim()) item.title = menus[firstKey].name || '';
+            if (!String(item.imageUrl || '').trim() && menus[firstKey].image) item.imageUrl = menus[firstKey].image;
+        }
+    } else if (nextType === 'promo') {
+        const vouchers = window.cachedVouchers || (typeof globalVouchers !== 'undefined' ? globalVouchers : {}) || {};
+        const list = Object.values(vouchers).filter(v => v && (v.kode || v.code) && v.aktif !== false);
+        const firstCode = list[0] ? String(list[0].kode || list[0].code).trim().toUpperCase() : '';
+        item.linkTarget = firstCode;
+        item.url = firstCode ? `#promo:${encodeURIComponent(firstCode)}` : '';
+        if (firstCode) {
+            if (!item.category || item.category === 'Info') item.category = 'Promo';
+            if (!String(item.title || '').trim()) item.title = `Promo Spesial Kode ${firstCode}`;
+        }
+    } else if (nextType === 'external') {
+        if (!/^https?:\/\//i.test(String(item.url || ''))) item.url = '';
+        item.linkTarget = item.url || '';
+    }
+    window.renderStoreNewsEditor();
+};
+
+window.updateStoreNewsLinkTarget = (index, targetVal) => {
+    const arr = window._tempStoreNews;
+    if (!Array.isArray(arr) || !arr[index]) return;
+    const item = arr[index];
+    const val = String(targetVal || '').trim();
+    item.linkTarget = val;
+    const lt = window.detectStoreNewsLinkType(item);
+    if (lt === 'menu') {
+        item.url = val ? `#menu:${encodeURIComponent(val)}` : '';
+        const menus = window.globalMenus || (typeof globalMenus !== 'undefined' ? globalMenus : {}) || {};
+        const m = menus[val];
+        if (m) {
+            if (!String(item.title || '').trim()) item.title = m.name || '';
+            if (!String(item.summary || '').trim()) item.summary = m.desc || m.description || `Coba sekarang ${m.name || ''} di Mainstay Drink!`;
+            if (!String(item.imageUrl || '').trim() && m.image) item.imageUrl = m.image;
+            if (!item.category || item.category === 'Info') item.category = 'Menu';
+            window.renderStoreNewsEditor();
+        }
+    } else if (lt === 'promo') {
+        const cleanCode = val.toUpperCase();
+        item.linkTarget = cleanCode;
+        item.url = cleanCode ? `#promo:${encodeURIComponent(cleanCode)}` : '';
+        const vouchers = window.cachedVouchers || (typeof globalVouchers !== 'undefined' ? globalVouchers : {}) || {};
+        const v = Object.values(vouchers).find(x => x && String(x.kode || x.code || '').toUpperCase() === cleanCode);
+        if (v) {
+            if (!String(item.title || '').trim()) item.title = `Diskon ${v.tipe === 'persen' ? `${v.nilai}%` : `Rp ${Number(v.nilai || 0).toLocaleString('id-ID')}`} (${cleanCode})`;
+            if (!String(item.summary || '').trim()) item.summary = v.minPembelian ? `Gunakan kode ${cleanCode} min. belanja Rp ${Number(v.minPembelian).toLocaleString('id-ID')}.` : `Klik untuk klaim kode promo ${cleanCode}.`;
+            if (!item.category || item.category === 'Info') item.category = 'Diskon';
+            window.renderStoreNewsEditor();
+        }
+    } else if (lt === 'external') {
+        item.url = val;
+    }
+};
+
+window.fetchStoreNewsLinkPreview = async (index) => {
+    const arr = window._tempStoreNews;
+    if (!Array.isArray(arr) || !arr[index]) return;
+    const item = arr[index];
+    const url = String(item.url || '').trim();
+    if (!/^https?:\/\//i.test(url)) {
+        if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi('Masukkan URL lengkap diawali https:// terlebih dahulu.', 'warning');
+        return;
+    }
+    const btn = document.getElementById(`fset-news-fetch-btn-${index}`);
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-[10px]"></i> <span>Mengambil...</span>`;
+    }
+    try {
+        const res = await fetch(`/api/fetch-link-preview?url=${encodeURIComponent(url)}`);
+        const data = await res.json();
+        if (!res.ok || !data?.ok) {
+            throw new Error(data?.error || 'Tidak dapat membaca metadata dari tautan tersebut.');
+        }
+        let filled = 0;
+        if (data.title) { item.title = String(data.title).slice(0, 120); filled++; }
+        if (data.summary) { item.summary = String(data.summary).slice(0, 220); filled++; }
+        if (data.imageUrl && !String(item.imageUrl || '').startsWith('data:image/')) { item.imageUrl = String(data.imageUrl); filled++; }
+        if (data.siteName && (!item.category || item.category === 'Info' || item.category === 'Berita')) {
+            item.category = String(data.siteName).slice(0, 32);
+        }
+        window.renderStoreNewsEditor();
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi(filled > 0 ? 'Judul, ringkasan & gambar berhasil diambil dari tautan!' : 'Tautan valid, tetapi metadata halaman kosong.', filled > 0 ? 'success' : 'info');
+        }
+    } catch (err) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi(err?.message || 'Gagal mengambil info tautan.', 'warning');
+        }
+    } finally {
+        const btnNow = document.getElementById(`fset-news-fetch-btn-${index}`);
+        if (btnNow) {
+            btnNow.disabled = false;
+            btnNow.innerHTML = origHtml || `<i class="fa-solid fa-wand-magic-sparkles text-[10px]"></i> <span>Ambil Otomatis</span>`;
+        }
+    }
+};
+
+window.renderStoreNewsEditor = () => {
+    const listEl = document.getElementById('fset-store-news-editor-list');
+    if (!listEl) return;
+    const arr = Array.isArray(window._tempStoreNews) ? window._tempStoreNews : [];
+    if (arr.length === 0) {
+        listEl.innerHTML = `
+            <div class="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center space-y-2">
+                <p class="text-xs font-bold text-slate-600">Belum ada berita atau pengumuman toko.</p>
+                <p class="text-[10.5px] text-slate-400">Tambahkan info buka cabang baru, menu baru, diskon, atau promo lainnya agar tampil di halaman pelanggan.</p>
+            </div>
+        `;
+        return;
+    }
+
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const menusObj = window.globalMenus || (typeof globalMenus !== 'undefined' ? globalMenus : {}) || {};
+    const menuEntries = Object.entries(menusObj)
+        .filter(([, m]) => m && typeof m === 'object' && m.name)
+        .sort((a, b) => String(a[1].name || '').localeCompare(String(b[1].name || '')));
+    const vouchersObj = window.cachedVouchers || (typeof globalVouchers !== 'undefined' ? globalVouchers : {}) || {};
+    const voucherEntries = Object.values(vouchersObj)
+        .filter(v => v && (v.kode || v.code))
+        .sort((a, b) => String(a.kode || a.code || '').localeCompare(String(b.kode || b.code || '')));
+
+    listEl.innerHTML = arr.map((item, idx) => {
+        const lt = window.detectStoreNewsLinkType(item);
+        const rawUrl = String(item.url || '').trim();
+        const currentTarget = item.linkTarget || (lt === 'menu' ? decodeURIComponent(rawUrl.replace(/^#menu:/i, '')) : (lt === 'promo' ? decodeURIComponent(rawUrl.replace(/^#promo:/i, '')) : rawUrl));
+
+        let targetFieldHtml = '';
+        if (lt === 'menu') {
+            targetFieldHtml = `
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 mb-1">Pilih Menu Tujuan (Otomatis isi Judul &amp; Foto)</label>
+                    <select onchange="window.updateStoreNewsLinkTarget(${idx}, this.value)" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-900 outline-none focus:border-slate-900 transition">
+                        <option value="">-- Pilih Menu --</option>
+                        ${menuEntries.map(([k, m]) => `<option value="${esc(k)}" ${currentTarget === k ? 'selected' : ''}>${esc(m.name)}${m.category ? ` (${esc(m.category)})` : ''}</option>`).join('')}
+                    </select>
+                </div>
+            `;
+        } else if (lt === 'promo') {
+            targetFieldHtml = `
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 mb-1">Pilih Kode Voucher / Promo</label>
+                    <select onchange="window.updateStoreNewsLinkTarget(${idx}, this.value)" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-900 outline-none focus:border-slate-900 transition">
+                        <option value="">-- Pilih Promo --</option>
+                        ${voucherEntries.map(v => {
+                            const code = String(v.kode || v.code || '').trim().toUpperCase();
+                            const desc = v.tipe === 'persen' ? `Diskon ${v.nilai}%` : `Potongan Rp ${Number(v.nilai || 0).toLocaleString('id-ID')}`;
+                            return `<option value="${esc(code)}" ${String(currentTarget).toUpperCase() === code ? 'selected' : ''}>${esc(code)} — ${esc(desc)}${v.aktif === false ? ' (Nonaktif)' : ''}</option>`;
+                        }).join('')}
+                    </select>
+                </div>
+            `;
+        } else if (lt === 'preorder') {
+            targetFieldHtml = `<p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-lg px-3 py-2 font-medium"><i class="fa-solid fa-bolt mr-1"></i>Link otomatis mengarahkan pelanggan ke pemesanan <strong>Pre-Order</strong>.</p>`;
+        } else if (lt === 'member') {
+            targetFieldHtml = `<p class="text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200/80 rounded-lg px-3 py-2 font-medium"><i class="fa-solid fa-id-card mr-1"></i>Link otomatis membuka panel <strong>Member &amp; Poin</strong>.</p>`;
+        } else if (lt === 'external') {
+            targetFieldHtml = `
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 mb-1">Link Berita / Artikel Luar (https://...)</label>
+                    <div class="flex items-center gap-2">
+                        <input type="url" value="${esc(rawUrl)}" oninput="window.updateStoreNewsLinkTarget(${idx}, this.value)" placeholder="https://contoh-berita.com/artikel-..." class="flex-1 min-w-0 bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-mono text-slate-700 outline-none focus:border-slate-900 transition">
+                        <button type="button" id="fset-news-fetch-btn-${idx}" onclick="window.fetchStoreNewsLinkPreview(${idx})" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-[11px] font-bold transition cursor-pointer whitespace-nowrap">
+                            <i class="fa-solid fa-wand-magic-sparkles text-[10px]"></i> <span>Ambil Otomatis</span>
+                        </button>
+                    </div>
+                    <p class="text-[10px] text-slate-400 mt-1">Klik <strong>Ambil Otomatis</strong> untuk mengisi judul, ringkasan, dan gambar thumbnail langsung dari sumber link.</p>
+                </div>
+            `;
+        }
+
+        return `
+        <div class="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-3 min-w-0">
+                    <span class="text-xs font-semibold text-slate-900 tabular-nums">Berita #${idx + 1}</span>
+                    <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                        <input type="checkbox" ${item.active !== false ? 'checked' : ''} onchange="window.updateStoreNewsField(${idx}, 'active', this.checked)" class="rounded border-slate-300 accent-slate-900">
+                        <span>Tampil</span>
+                    </label>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="window.moveStoreNewsItem(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} title="Naik" class="w-7 h-7 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-600 border border-slate-200 flex items-center justify-center text-[10px] cursor-pointer"><i class="fa-solid fa-arrow-up"></i></button>
+                    <button type="button" onclick="window.moveStoreNewsItem(${idx}, 1)" ${idx === arr.length - 1 ? 'disabled' : ''} title="Turun" class="w-7 h-7 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-600 border border-slate-200 flex items-center justify-center text-[10px] cursor-pointer"><i class="fa-solid fa-arrow-down"></i></button>
+                    <button type="button" onclick="window.removeStoreNewsItem(${idx})" title="Hapus" class="w-7 h-7 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 flex items-center justify-center text-[10px] cursor-pointer"><i class="fa-solid fa-trash-can"></i></button>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 mb-1">Kategori</label>
+                    <input type="text" value="${esc(item.category || '')}" oninput="window.updateStoreNewsField(${idx}, 'category', this.value)" placeholder="Cabang Baru / Menu Baru / Diskon" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-slate-900 transition">
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-[11px] font-medium text-slate-600 mb-1">Judul Berita</label>
+                    <input type="text" value="${esc(item.title || '')}" oninput="window.updateStoreNewsField(${idx}, 'title', this.value)" placeholder="Contoh: Grand Opening Cabang Baru Tembalang!" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-900 outline-none focus:border-slate-900 transition">
+                </div>
+            </div>
+            <div>
+                <label class="block text-[11px] font-medium text-slate-600 mb-1">Ringkasan Singkat</label>
+                <input type="text" value="${esc(item.summary || '')}" oninput="window.updateStoreNewsField(${idx}, 'summary', this.value)" placeholder="Diskon spesial 20% selama minggu pembukaan." class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-slate-900 transition">
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                    <label class="block text-[11px] font-medium text-slate-600 mb-1">Label Waktu</label>
+                    <input type="text" value="${esc(item.date || '')}" oninput="window.updateStoreNewsField(${idx}, 'date', this.value)" placeholder="24 Des 2026" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-slate-900 transition">
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-[11px] font-medium text-slate-600 mb-1">Tujuan Link (Otomatis / Manual)</label>
+                    <select onchange="window.updateStoreNewsLinkType(${idx}, this.value)" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-900 outline-none focus:border-slate-900 transition">
+                        <option value="none" ${lt === 'none' ? 'selected' : ''}>Tanpa Link</option>
+                        <option value="menu" ${lt === 'menu' ? 'selected' : ''}>Arahkan ke Menu Toko (Otomatis)</option>
+                        <option value="promo" ${lt === 'promo' ? 'selected' : ''}>Arahkan ke Promo / Voucher (Otomatis)</option>
+                        <option value="preorder" ${lt === 'preorder' ? 'selected' : ''}>Arahkan ke Pre-Order</option>
+                        <option value="member" ${lt === 'member' ? 'selected' : ''}>Arahkan ke Kartu Member</option>
+                        <option value="external" ${lt === 'external' ? 'selected' : ''}>Link Berita Luar / Manual (Auto-Isi)</option>
+                    </select>
+                </div>
+            </div>
+            ${targetFieldHtml}
+            <div class="space-y-2">
+                <label class="block text-[11px] font-medium text-slate-600">Gambar Thumbnail Berita (Opsional)</label>
+                <div class="flex items-start gap-3">
+                    <div class="w-16 h-16 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center relative">
+                        ${/^https?:\/\/|^data:image\/|^\/|^\.\//i.test(String(item.imageUrl || '').trim())
+                            ? `<img id="fset-news-img-preview-${idx}" src="${esc(item.imageUrl)}" alt="Preview Berita ${idx + 1}" class="w-full h-full object-cover" onerror="this.classList.add('hidden');this.nextElementSibling?.classList.remove('hidden');">
+                               <i class="hidden fa-solid fa-image text-slate-300 text-lg"></i>`
+                            : `<img id="fset-news-img-preview-${idx}" src="" alt="Preview Berita ${idx + 1}" class="hidden w-full h-full object-cover" onerror="this.classList.add('hidden');this.nextElementSibling?.classList.remove('hidden');">
+                               <i class="fa-solid fa-image text-slate-300 text-lg"></i>`}
+                    </div>
+                    <div class="flex-1 min-w-0 space-y-1.5">
+                        <div class="flex items-center flex-wrap gap-1.5">
+                            <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 active:scale-95 text-white text-[11px] font-semibold cursor-pointer transition">
+                                <i class="fa-solid fa-cloud-arrow-up text-[10px]"></i>
+                                <span>Upload Gambar</span>
+                                <input type="file" accept="image/*" class="hidden" onchange="window.uploadStoreNewsImage(${idx}, this)">
+                            </label>
+                            ${item.imageUrl ? `
+                                <button type="button" onclick="window.clearStoreNewsImage(${idx})" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 text-[11px] font-medium cursor-pointer transition active:scale-95">
+                                    <i class="fa-solid fa-trash-can text-[10px]"></i> Hapus
+                                </button>
+                            ` : ''}
+                        </div>
+                        <input type="text" value="${esc(item.imageUrl && !String(item.imageUrl).startsWith('data:image/') ? item.imageUrl : '')}" oninput="window.updateStoreNewsImageUrl(${idx}, this.value)" placeholder="${String(item.imageUrl || '').startsWith('data:image/') ? 'Gambar upload aktif (atau tempel URL baru di sini)' : 'Atau tempel URL gambar https://...'}" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-700 outline-none focus:border-slate-900 transition">
+                        <p class="text-[10px] text-slate-400">Otomatis dikompres ringan (JPG maks. 640px). Klik <strong>Simpan Pengaturan</strong> setelah selesai.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+    }).join('');
+};
+
+window.updateStoreNewsImageUrl = (index, rawVal) => {
+    if (!Array.isArray(window._tempStoreNews) || !window._tempStoreNews[index]) return;
+    const val = String(rawVal || '').trim();
+    if (!val && String(window._tempStoreNews[index].imageUrl || '').startsWith('data:image/')) {
+        return;
+    }
+    window._tempStoreNews[index].imageUrl = val;
+    const imgEl = document.getElementById(`fset-news-img-preview-${index}`);
+    if (!imgEl) return;
+    const fallbackIcon = imgEl.nextElementSibling;
+    if (/^https?:\/\/|^data:image\/|^\/|^\.\//i.test(val)) {
+        imgEl.src = val;
+        imgEl.classList.remove('hidden');
+        if (fallbackIcon) fallbackIcon.classList.add('hidden');
+    } else {
+        imgEl.src = '';
+        imgEl.classList.add('hidden');
+        if (fallbackIcon) fallbackIcon.classList.remove('hidden');
+    }
+};
+
+window.clearStoreNewsImage = (index) => {
+    if (!Array.isArray(window._tempStoreNews) || !window._tempStoreNews[index]) return;
+    window._tempStoreNews[index].imageUrl = '';
+    window.renderStoreNewsEditor();
+};
+
+window.uploadStoreNewsImage = async (index, inputEl) => {
+    const file = inputEl?.files?.[0];
+    if (!file) return;
+    if (!Array.isArray(window._tempStoreNews) || !window._tempStoreNews[index]) {
+        if (inputEl) inputEl.value = '';
+        return;
+    }
+    if (!String(file.type || '').startsWith('image/')) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Pilih file gambar (JPG, PNG, atau WebP).', 'warning');
+        }
+        if (inputEl) inputEl.value = '';
+        return;
+    }
+    try {
+        const dataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+                const img = new Image();
+                img.onload = () => {
+                    const maxDim = 640;
+                    let w = img.naturalWidth || img.width || 1;
+                    let h = img.naturalHeight || img.height || 1;
+                    if (w > maxDim || h > maxDim) {
+                        if (w >= h) {
+                            h = Math.round((h * maxDim) / w);
+                            w = maxDim;
+                        } else {
+                            w = Math.round((w * maxDim) / h);
+                            h = maxDim;
+                        }
+                    }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, w);
+                    canvas.height = Math.max(1, h);
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) return reject(new Error('Canvas tidak tersedia.'));
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    resolve(canvas.toDataURL('image/jpeg', 0.78));
+                };
+                img.onerror = () => reject(new Error('Gambar tidak dapat dibaca.'));
+                img.src = String(reader.result || '');
+            };
+            reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+            reader.readAsDataURL(file);
+        });
+        window._tempStoreNews[index].imageUrl = dataUrl;
+        window.renderStoreNewsEditor();
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Gambar berita siap! Jangan lupa klik Simpan Pengaturan.', 'success');
+        }
+    } catch (err) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Gagal upload gambar berita: ' + (err?.message || err), 'error');
+        }
+    } finally {
+        if (inputEl) inputEl.value = '';
+    }
+};
+
+window.addStoreNewsItem = () => {
+    if (!Array.isArray(window._tempStoreNews)) window._tempStoreNews = [];
+    const todayLbl = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+    window._tempStoreNews.push({
+        id: 'news_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        category: 'Menu Baru',
+        title: '',
+        summary: '',
+        date: todayLbl,
+        url: '',
+        imageUrl: '',
+        active: true
+    });
+    window.renderStoreNewsEditor();
+};
+
+window.updateStoreNewsField = (index, field, val) => {
+    if (!Array.isArray(window._tempStoreNews) || !window._tempStoreNews[index]) return;
+    window._tempStoreNews[index][field] = val;
+};
+
+window.removeStoreNewsItem = (index) => {
+    if (!Array.isArray(window._tempStoreNews)) return;
+    window._tempStoreNews.splice(index, 1);
+    window.renderStoreNewsEditor();
+};
+
+window.moveStoreNewsItem = (index, dir) => {
+    const arr = window._tempStoreNews;
+    if (!Array.isArray(arr)) return;
+    const nextIdx = index + Number(dir || 0);
+    if (nextIdx < 0 || nextIdx >= arr.length) return;
+    const tmp = arr[index];
+    arr[index] = arr[nextIdx];
+    arr[nextIdx] = tmp;
+    window.renderStoreNewsEditor();
+}; 
 
 // ============================================================================
 // MESIN LOG ABSENSI SELURUH WAKTU & MULTI-FILTER (TANGGAL, HARI, NAMA, JENIS)
@@ -51095,41 +53183,40 @@ window.lihatLogAbsensi = () => {
     if (!container) return;
 
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col panel-enter pb-safe select-none">
-            <!-- Header Panel -->
-            <div class="bg-slate-900 text-white p-4 flex items-center justify-between shrink-0 shadow-md">
-                <div class="flex items-center gap-3">
-                    <button onclick="closePanel()" class="w-10 h-10 shrink-0 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition flex items-center justify-center shadow">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div>
-                        <h2 class="font-black text-lg leading-tight flex items-center gap-2">
-                            <i class="fa-solid fa-clipboard-user text-blue-400"></i> Log Absensi Karyawan
-                        </h2>
-                        <p class="text-[10px] text-blue-300 font-bold tracking-wider uppercase mt-0.5">Rekam Waktu Masuk & Pulang Lengkap</p>
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col panel-enter pb-safe select-none overflow-hidden">
+            <!-- Header Panel Log Absensi -->
+            <header class="bg-gradient-to-r from-slate-950 via-slate-900 to-cyan-950 text-white shrink-0 z-10 shadow-md border-b border-white/10">
+                <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-xl transition flex items-center justify-center active:scale-95 cursor-pointer border border-white/10">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-sm sm:text-base font-black text-white tracking-tight leading-snug truncate">Log Absensi Karyawan</h2>
+                            <p class="text-[11px] text-cyan-200/90 font-semibold leading-snug truncate mt-0.5">Rekam waktu masuk &amp; pulang lengkap</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button onclick="window.fetchLiveLogAbsensi(true)" id="btn-sync-absen" class="bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black px-3.5 py-2 rounded-xl inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap shadow-sm">
+                            <i class="fa-solid fa-arrows-rotate text-[11px]"></i> <span class="hidden sm:inline">Sinkron Live</span>
+                        </button>
+                        <button onclick="window.exportLogAbsenCSV()" title="Ekspor Rekap CSV" class="bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap">
+                            <i class="fa-solid fa-file-csv text-[11px]"></i> <span class="hidden sm:inline">CSV</span>
+                        </button>
                     </div>
                 </div>
-                <div class="flex items-center gap-2">
-                    <button onclick="window.fetchLiveLogAbsensi(true)" id="btn-sync-absen" class="bg-blue-600 hover:bg-blue-500 text-white text-xs font-black px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow">
-                        <i class="fa-solid fa-arrows-rotate"></i> <span class="hidden sm:inline">Sinkron Live</span>
-                    </button>
-                    <button onclick="window.exportLogAbsenCSV()" title="Ekspor Rekap CSV" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition border border-slate-700">
-                        <i class="fa-solid fa-file-excel text-emerald-400"></i> <span class="hidden sm:inline">CSV</span>
-                    </button>
-                </div>
-            </div>
+            </header>
 
             <!-- Content Area with Filters & Logs -->
-            <div class="flex-1 overflow-y-auto p-3.5 sm:p-5 hide-scrollbar">
-                
+            <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-5 hide-scrollbar">
+                <div class="max-w-5xl mx-auto">
+
                 <!-- FILTER CARD -->
-                <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-sm mb-4">
-                    <div class="flex items-center justify-between mb-3.5">
-                        <span class="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
-                            <i class="fa-solid fa-filter text-blue-500"></i> Filter Log Absensi
-                        </span>
-                        <button onclick="window.resetFilterAbsensi()" class="text-[11px] font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 transition">
-                            <i class="fa-solid fa-rotate-left"></i> Reset Filter
+                <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm mb-5">
+                    <div class="flex items-center justify-between gap-2 mb-3.5 pb-3 border-b border-slate-100 flex-wrap">
+                        <span class="text-sm font-black text-slate-900">Filter Log Absensi</span>
+                        <button onclick="window.resetFilterAbsensi()" class="text-xs font-bold text-cyan-700 hover:text-cyan-900 inline-flex items-center gap-1.5 transition cursor-pointer">
+                            <i class="fa-solid fa-rotate-left text-[10px]"></i> Reset Filter
                         </button>
                     </div>
 
@@ -51137,10 +53224,8 @@ window.lihatLogAbsensi = () => {
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         <!-- 1. Filter Tanggal (Date Picker) -->
                         <div>
-                            <label class="block text-[10px] font-black text-slate-500 uppercase mb-1">
-                                <i class="fa-regular fa-calendar text-slate-400 mr-1"></i> Tanggal
-                            </label>
-                            <input type="date" id="filter-absen-tanggal" onchange="window.onFilterAbsenChange('tanggal', this.value)" class="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-xs font-bold text-slate-700 focus:ring-2 focus:ring-blue-400 outline-none transition">
+                            <label class="block text-[10px] font-black text-slate-500 uppercase mb-1">Tanggal</label>
+                            <input type="date" id="filter-absen-tanggal" onchange="window.onFilterAbsenChange('tanggal', this.value)" class="w-full bg-slate-50 border border-slate-200 px-3 py-2.5 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-blue-400 outline-none transition">
                         </div>
 
                         <!-- 2. Filter Hari -->
@@ -51246,6 +53331,7 @@ window.lihatLogAbsensi = () => {
                         <p class="text-xs text-slate-500 mt-1">Mengambil seluruh arsip log absensi real-time</p>
                     </div>
                 </div>
+                </div>
             </div>
         </div>
 
@@ -51276,6 +53362,13 @@ window.lihatLogAbsensi = () => {
     // Fetch data and populate
     window.fetchLiveLogAbsensi(false);
 };
+window._lihatLogAbsensiReady = true;
+window._lihatLogAbsensiReal = window.lihatLogAbsensi;
+document.getElementById('modal-log-absen-loading')?.remove();
+if (window._pendingOpenLogAbsensi) {
+    window._pendingOpenLogAbsensi = false;
+    window.lihatLogAbsensi();
+}
 
 // Fungsi Mengambil Seluruh Arsip Absensi (All Time)
 window.fetchLiveLogAbsensi = (isManualRefresh = false) => {
@@ -51711,6 +53804,12 @@ window.renderFilteredLogAbsensi = () => {
             </div>
         `;
 
+        const lokasiBadge = (log.lokasi && Number.isFinite(Number(log.lokasi.lat)) && Number.isFinite(Number(log.lokasi.lng)))
+            ? `<a href="${log.lokasi.mapsUrl || `https://www.google.com/maps?q=${log.lokasi.lat},${log.lokasi.lng}`}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded font-bold text-[10.5px] transition" title="Buka lokasi absen di Google Maps">
+                    <i class="fa-solid fa-location-dot text-emerald-600"></i> ${Number(log.lokasi.lat).toFixed(5)}, ${Number(log.lokasi.lng).toFixed(5)}${log.lokasi.accuracy ? ` (±${log.lokasi.accuracy}m)` : ''}
+               </a>`
+            : `<span class="inline-flex items-center gap-1 text-slate-400 text-[10.5px] font-medium"><i class="fa-solid fa-location-dot"></i> Lokasi tidak terdeteksi</span>`;
+
         cardsHtml += `
             <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md transition flex items-center gap-3 sm:gap-4">
                 ${fotoThumbnail}
@@ -51729,6 +53828,7 @@ window.renderFilteredLogAbsensi = () => {
                         <span class="inline-flex items-center gap-1 bg-slate-100 text-slate-800 px-2 py-0.5 rounded font-black text-[11px]">
                             <i class="fa-regular fa-clock text-blue-500"></i> ${log.waktu} WIB
                         </span>
+                        ${lokasiBadge}
                     </div>
                 </div>
             </div>
@@ -51766,10 +53866,13 @@ window.exportLogAbsenCSV = () => {
         [esc('REKAPITULASI ABSENSI KARYAWAN - MAINSTAY DRINK POS')],
         [esc('Waktu Ekspor:'), esc(new Date().toLocaleString('id-ID') + ' WIB')],
         [],
-        [esc('No'), esc('Nama Karyawan'), esc('Jabatan/Role'), esc('Jenis Absen'), esc('Hari'), esc('Tanggal'), esc('Jam (WIB)'), esc('Status')]
+        [esc('No'), esc('Nama Karyawan'), esc('Jabatan/Role'), esc('Jenis Absen'), esc('Hari'), esc('Tanggal'), esc('Jam (WIB)'), esc('Status'), esc('Koordinat GPS')]
     ];
 
     data.forEach((item, idx) => {
+        const gpsStr = (item.lokasi && Number.isFinite(Number(item.lokasi.lat)) && Number.isFinite(Number(item.lokasi.lng)))
+            ? `${item.lokasi.lat}, ${item.lokasi.lng}${item.lokasi.accuracy ? ` (±${item.lokasi.accuracy}m)` : ''}`
+            : 'Tidak terdeteksi';
         rows.push([
             idx + 1,
             esc(item.nama || '-'),
@@ -51778,7 +53881,8 @@ window.exportLogAbsenCSV = () => {
             esc(item.hari || '-'),
             esc(item.tanggal || '-'),
             esc(item.waktu || '-'),
-            esc(item.status || '-')
+            esc(item.status || '-'),
+            esc(gpsStr)
         ]);
     });
 
@@ -53230,15 +55334,18 @@ window.toggleMetodeBayarPOS = () => {
     const metodeRadio = document.querySelector('input[name="pos_metode_bayar"]:checked');
     const metode = metodeRadio ? metodeRadio.value : 'Tunai';
     const wadahQris = document.getElementById('pos-qris-container');
+    const wadahSplit = document.getElementById('pos-split-payment-container');
     const inputUang = document.getElementById('pos-uang-diterima');
     const posPreorderSec = document.getElementById('pos-preorder-container');
     window.posTotalTagihan = posTotalTagihan;
 
     if (metode === 'PreOrder') {
+        if (wadahSplit) wadahSplit.classList.add('hidden');
         if (posPreorderSec) {
             posPreorderSec.classList.remove('hidden', 'preorder-slide-in');
             void posPreorderSec.offsetWidth;
             posPreorderSec.classList.add('preorder-slide-in');
+
             const dateInput = document.getElementById('pos-preorder-date');
             const timeInput = document.getElementById('pos-preorder-time');
             const today = new Date();
@@ -53250,6 +55357,7 @@ window.toggleMetodeBayarPOS = () => {
             maxDate.setDate(maxDate.getDate() + 7);
             const maxStr = `${maxDate.getFullYear()}-${String(maxDate.getMonth() + 1).padStart(2, '0')}-${String(maxDate.getDate()).padStart(2, '0')}`;
             const sug = typeof window.computeSuggestedPreOrderSlot === 'function' ? window.computeSuggestedPreOrderSlot() : { date: todayStr, time: '13:00' };
+
             if (dateInput) {
                 dateInput.min = todayStr;
                 dateInput.max = maxStr;
@@ -53269,8 +55377,22 @@ window.toggleMetodeBayarPOS = () => {
             if (typeof window.updatePosPreOrderHint === 'function') window.updatePosPreOrderHint();
         }
         window.toggleSubPayPosPreorder();
+    } else if (metode === 'Split') {
+        if (posPreorderSec) posPreorderSec.classList.add('hidden');
+        if (wadahQris) wadahQris.classList.add('hidden');
+        if (wadahSplit) wadahSplit.classList.remove('hidden');
+        if (inputUang) {
+            inputUang.value = posTotalTagihan;
+            inputUang.disabled = true;
+        }
+        if (window.posProFeatures && typeof window.posProFeatures.syncSplitPanel === 'function') {
+            window.posProFeatures.syncSplitPanel();
+        } else if (window.posProFeatures && typeof window.posProFeatures.updateSplitUI === 'function') {
+            window.posProFeatures.updateSplitUI(true);
+        }
     } else {
         if (posPreorderSec) posPreorderSec.classList.add('hidden');
+        if (wadahSplit) wadahSplit.classList.add('hidden');
         if (metode === 'QRIS') {
             if (wadahQris) wadahQris.classList.remove('hidden');
             if (inputUang) {
@@ -53303,11 +55425,24 @@ window.prosesOrderanPOS = async () => {
     const finalTotal = Number(posTotalTagihan) || 0;
 
     const isPosPreOrder = (metodeBayarTerpilih === 'PreOrder');
+    const isSplitPayment = (metodeBayarTerpilih === 'Split');
+    let splitPayMeta = null;
     let posPreDate = '';
     let posPreTime = '';
     let posPreSubPay = 'Tunai';
 
-    if (isPosPreOrder) {
+    if (isSplitPayment) {
+        const resSplit = window.posProFeatures?.getSplitPaymentData
+            ? window.posProFeatures.getSplitPaymentData(finalTotal)
+            : { ok: false, error: 'Modul Split Payment belum siap.' };
+        if (!resSplit.ok) {
+            if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi(resSplit.error, 'warning');
+            return;
+        }
+        splitPayMeta = resSplit;
+        nominalUang = resSplit.paidTotal;
+        if (inputUangEl) inputUangEl.value = resSplit.paidTotal;
+    } else if (isPosPreOrder) {
         const dateEl = document.getElementById('pos-preorder-date');
         const timeEl = document.getElementById('pos-preorder-time');
         const subPayEl = document.querySelector('input[name="pos_preorder_subpay"]:checked');
@@ -53325,6 +55460,15 @@ window.prosesOrderanPOS = async () => {
             if (preCheck.code === 'invalid_date' || preCheck.code === 'past_date' || preCheck.code === 'too_far') dateEl?.focus();
             else timeEl?.focus();
             return;
+        }
+        const posTotalQty = posKeranjang.reduce((sum, item) => sum + (Number(item?.qty) || 1), 0);
+        if (typeof window.validatePreOrderMinimums === 'function') {
+            const minCheck = window.validatePreOrderMinimums(finalTotal, posTotalQty);
+            if (!minCheck.valid) {
+                if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi(minCheck.reason, 'warning');
+                alert(minCheck.reason || 'Pesanan Pre-Order belum memenuhi syarat minimum!');
+                return;
+            }
         }
 
         // Pre-Order wajib lunas semua di awal (100%)
@@ -53356,7 +55500,7 @@ window.prosesOrderanPOS = async () => {
         const namaEl = document.getElementById('pos-nama');
         const catEl = document.getElementById('pos-catatan-pesanan');
         const catWrapEl = document.getElementById('pos-catatan-wrap');
-        if (!inputNamaEarly || inputNamaEarly.length < 2 || inputNamaEarly.toLowerCase() === 'hamba allah') {
+        if (!inputNamaEarly || inputNamaEarly.length < 2 || ['hamba allah', 'pelanggan', 'tamu'].includes(inputNamaEarly.toLowerCase())) {
             if (namaEl) {
                 namaEl.classList.add('ring-2', 'ring-rose-500');
                 namaEl.focus();
@@ -53557,8 +55701,9 @@ window.prosesOrderanPOS = async () => {
     const kembalian = Math.max(0, nominalUang - finalTotal);
     const tipePesananEl = document.getElementById('pos-tipe-pesanan');
     const tipePesanan = tipePesananEl ? tipePesananEl.value : 'biasa';
-    const kodePesananOjol = sourceMetaOrder.isOjol
-        ? String(document.getElementById('pos-kode-ojol')?.value || '').trim().toUpperCase()
+    const rawKodeOjolInput = String(document.getElementById('pos-kode-ojol')?.value || '').trim().toUpperCase();
+    const kodePesananOjol = (sourceMetaOrder.isOjol || (rawKodeOjolInput && sourceMetaOrder.id !== 'biasa' && sourceMetaOrder.id !== 'suguhan'))
+        ? rawKodeOjolInput
         : '';
     
     // Format kode pesanan sesuai tipe: KSR, GRB, GFD, SHP, SGH, atau kode kustom (dan CSH untuk self-order)
@@ -53575,7 +55720,7 @@ window.prosesOrderanPOS = async () => {
     const isMemberCheck = document.getElementById('pos-member')?.checked || false;
 
     if (isPosPreOrder) {
-        if (!inputNama || inputNama.length < 2 || inputNama.toLowerCase() === 'hamba allah') {
+        if (!inputNama || inputNama.length < 2 || ['hamba allah', 'pelanggan', 'tamu'].includes(inputNama.toLowerCase())) {
             alert("Pesanan Pre-Order WAJIB menyertakan Nama Pelanggan yang jelas!");
             document.getElementById('pos-nama')?.focus();
             return;
@@ -53587,8 +55732,8 @@ window.prosesOrderanPOS = async () => {
         }
     }
 
-    // Jika nama kosong (pada order biasa), gunakan "Hamba Allah"
-    const namaPelangganFinal = inputNama ? inputNama : "Hamba Allah";
+    // Jika nama kosong (pada order biasa), gunakan "Pelanggan"
+    const namaPelangganFinal = inputNama ? inputNama : "Pelanggan";
 
     const formattedItems = (posKeranjang || []).map(item => {
         let cleanName = String(item.nama || item.name || 'Menu').trim();
@@ -53651,15 +55796,16 @@ window.prosesOrderanPOS = async () => {
         total: finalTotal,
         totalAmount: finalTotal,
         bayar: nominalUang,
-        kembalian: kembalian,
-        metode: isPosPreOrder ? `PreOrder (${posPreSubPay})` : metodeBayarTerpilih,
-        paymentMethod: isPosPreOrder ? `PreOrder (${posPreSubPay})` : metodeBayarTerpilih,
+        kembalian: isSplitPayment && splitPayMeta ? splitPayMeta.change : kembalian,
+        metode: isPosPreOrder ? `PreOrder (${posPreSubPay})` : (isSplitPayment && splitPayMeta ? splitPayMeta.label : metodeBayarTerpilih),
+        paymentMethod: isPosPreOrder ? `PreOrder (${posPreSubPay})` : (isSplitPayment && splitPayMeta ? splitPayMeta.label : metodeBayarTerpilih),
+        ...(isSplitPayment && splitPayMeta ? { splitPayment: splitPayMeta.splitPayment } : {}),
         tipePesanan: isPosPreOrder ? 'preorder' : tipePesanan,
         channel: isPosPreOrder ? 'preorder' : tipePesanan,
         sourceLabel: sourceMetaOrder.name,
         sourceColor: sourceMetaOrder.color,
         kasir: petugasAktif,
-        status: isPosPreOrder ? "preorder" : "pending",
+        status: isPosPreOrder ? "preorder" : "proses",
         isPreOrder: isPosPreOrder,
         pickupDate: posPreDate,
         pickupTime: posPreTime,
@@ -53755,7 +55901,7 @@ window.prosesOrderanPOS = async () => {
             window.switchRoleView('kasir');
         }
         if (typeof window.switchKasirTab === 'function') {
-            window.switchKasirTab('tab-pending');
+            window.switchKasirTab('tab-dapur');
         }
 
         // Render ulang seluruh komponen UI antrean 4 tab & kas laci
@@ -53771,7 +55917,7 @@ window.prosesOrderanPOS = async () => {
         window._notifiedOrderIds.add(idTransaksi);
         window._notifiedToastOrderIds.add(idTransaksi);
 
-        // Tampilkan notifikasi toast pesanan baru
+        // Tampilkan notifikasi toast pesanan baru langsung masuk Dapur
         if (typeof window.tampilkanToastPesananBaru === 'function') {
             window.tampilkanToastPesananBaru({
                 nama_pelanggan: namaPelangganFinal,
@@ -53779,7 +55925,7 @@ window.prosesOrderanPOS = async () => {
                 nomor_antrean: idTransaksi,
                 orderId: idTransaksi,
                 tipePesanan: tipePesanan,
-                status: 'Pending'
+                status: 'Dapur'
             }, true);
         }
     }
@@ -53795,6 +55941,7 @@ window.prosesOrderanPOS = async () => {
         let standardPhone = cleanDigits;
         if (standardPhone.startsWith('62')) standardPhone = '0' + standardPhone.slice(2);
         let memberPayload = null;
+        let memberPointsDelta = null;
         let nonMemberPayload = null;
         if (standardPhone.length >= 8) {
             const existingMember = (window.cachedMembers && (window.cachedMembers[standardPhone] || window.cachedMembers[cleanDigits])) || (window.posScannedMember);
@@ -53804,6 +55951,7 @@ window.prosesOrderanPOS = async () => {
                 const remainingPoints = Math.max(0, prevPoints - claimedPoints);
                 const earnedPoints = 5; // Dapatkan 5 Points setiap pesanan
                 const newPoints = remainingPoints + earnedPoints;
+                memberPointsDelta = earnedPoints - claimedPoints;
 
                 memberPayload = {
                     phone: standardPhone,
@@ -53822,7 +55970,7 @@ window.prosesOrderanPOS = async () => {
                 if (window.cachedMembers) {
                     window.cachedMembers[standardPhone] = memberPayload;
                 }
-            } else if (inputNama && inputNama.length >= 2 && inputNama.toLowerCase() !== 'hamba allah') {
+            } else if (inputNama && inputNama.length >= 2 && !['hamba allah', 'pelanggan', 'tamu'].includes(inputNama.toLowerCase())) {
                 // Pelanggan di Kasir/PreOrder mencantumkan Nama & No. WA tanpa daftar member -> simpan ke Non-Member
                 const prevNonMember = (window.cachedNonMembers && (window.cachedNonMembers[standardPhone] || window.cachedNonMembers[cleanDigits])) || {};
                 nonMemberPayload = {
@@ -53851,6 +55999,7 @@ window.prosesOrderanPOS = async () => {
             window.posSyncEngine.enqueue('order', transaksiBaru, {
                 memberPhone: memberPayload ? standardPhone : '',
                 memberPayload,
+                ...(memberPayload && typeof memberPointsDelta === 'number' ? { memberPointsDelta, orderAmountDelta: finalTotal } : {}),
                 nonMemberPhone: nonMemberPayload ? standardPhone : '',
                 nonMemberPayload
             });
@@ -53899,6 +56048,7 @@ window.prosesOrderanPOS = async () => {
             window.posSyncEngine.enqueue('order', transaksiBaru, {
                 memberPhone: memberPayload ? standardPhone : '',
                 memberPayload,
+                ...(memberPayload && typeof memberPointsDelta === 'number' ? { memberPointsDelta, orderAmountDelta: finalTotal } : {}),
                 nonMemberPhone: nonMemberPayload ? standardPhone : '',
                 nonMemberPayload
             });
@@ -54049,9 +56199,9 @@ window.initPosAudioFeedback = () => {
 
 // Reorder Panel Master Owner dengan Tekan & Tahan (Long-Press Drag & Drop)
 window.DEFAULT_OWNER_PANEL_ORDER = [
-    'panel-menu', 'panel-hrd', 'panel-inventory', 'panel-laporan',
-    'panel-promo', 'panel-settings', 'panel-member', 'panel-database',
-    'panel-log-absen', 'panel-analitik', 'panel-qr-meja', 'panel-aktivitas'
+    'panel-settings', 'panel-menu', 'panel-hrd', 'panel-promo',
+    'panel-inventory', 'panel-member', 'panel-qr-meja', 'panel-database',
+    'panel-log-absen', 'panel-aktivitas', 'panel-analitik', 'panel-laporan'
 ];
 
 window.applyOwnerPanelOrder = (orderArr) => {
@@ -55054,12 +57204,6 @@ window.handleScanQRFile = async (event) => {
     const file = event?.target?.files?.[0];
     if (!file) return;
 
-    const Html5QrcodeClass = window.Html5Qrcode || (typeof window.ensureHtml5QrcodeLoaded === 'function' ? await window.ensureHtml5QrcodeLoaded() : null);
-    if (!Html5QrcodeClass) {
-        if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi("Library scanner tidak tersedia.", "error");
-        return;
-    }
-
     const statusEl = document.getElementById('pos-scanner-status');
     if (statusEl) {
         statusEl.className = "text-xs font-bold text-sky-400 text-center mt-3 max-w-xs px-2";
@@ -55068,6 +57212,18 @@ window.handleScanQRFile = async (event) => {
 
     try {
         await window.stopKameraScannerPOS();
+        if (typeof window.scanQrImageNativeFirst === 'function') {
+            const nativeResult = await window.scanQrImageNativeFirst(file);
+            if (nativeResult) {
+                window.prosesHasilScanPOS(nativeResult);
+                return;
+            }
+        }
+        const Html5QrcodeClass = window.Html5Qrcode || (typeof window.ensureHtml5QrcodeLoaded === 'function' ? await window.ensureHtml5QrcodeLoaded() : null);
+        if (!Html5QrcodeClass) {
+            if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi("Library scanner tidak tersedia.", "error");
+            return;
+        }
         const fileScanner = new Html5QrcodeClass("pos-qr-reader");
         const result = await fileScanner.scanFile(file, false);
         fileScanner.clear();
@@ -55476,7 +57632,7 @@ window.cekMemberPOS = (phoneInput) => {
         const nm = standardPhone.length >= 8 ? (nonMembers[standardPhone] || nonMembers[clean] || nonMembers[raw]) : null;
         if (nm) {
             const namaEl = document.getElementById('pos-nama');
-            if (namaEl && (!namaEl.value || namaEl.value === 'Hamba Allah') && nm.name) {
+            if (namaEl && (!namaEl.value || ['hamba allah', 'pelanggan', 'tamu'].includes(namaEl.value.toLowerCase())) && nm.name) {
                 namaEl.value = nm.name;
             }
             cardEl.className = "p-2.5 bg-slate-50 border border-slate-200 rounded-xl shadow-2xs flex items-center justify-between gap-2 min-w-0";
@@ -55528,7 +57684,7 @@ window.cekMemberPOS = (phoneInput) => {
 
     // Sinkronkan nama dan centang member jika belum
     const namaEl = document.getElementById('pos-nama');
-    if (namaEl && (!namaEl.value || namaEl.value === 'Hamba Allah')) {
+    if (namaEl && (!namaEl.value || ['hamba allah', 'pelanggan', 'tamu'].includes(namaEl.value.toLowerCase()))) {
         namaEl.value = member.name || member.nama || '';
     }
     const memberChk = document.getElementById('pos-member');
@@ -58291,7 +60447,7 @@ window.validasiFormEditPreOrder = (showErrors = true) => {
     const timeVal = (inputTime?.value || '').trim();
     const items = normalizePreOrderItemsArray(window._editingPreOrder?.items);
 
-    const isNamaValid = Boolean(namaVal && namaVal.length >= 2 && namaVal.toLowerCase() !== 'hamba allah');
+    const isNamaValid = Boolean(namaVal && namaVal.length >= 2 && !['hamba allah', 'pelanggan', 'tamu'].includes(namaVal.toLowerCase()));
     const isWaValid = Boolean(waDigits.length >= 8 && waDigits.length <= 15);
     const isDateValid = Boolean(dateVal && /^\d{4}-\d{2}-\d{2}$/.test(dateVal));
     const isTimeValid = Boolean(timeVal && /^\d{2}:\d{2}/.test(timeVal));

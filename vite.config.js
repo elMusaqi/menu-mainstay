@@ -4,11 +4,26 @@ import { createRequire } from 'module';
 
 const require = createRequire(import.meta.url);
 const { handleWebhookRequest } = require('./webhookHandler.js');
+const { handleLinkPreviewRequest } = require('./linkPreviewHandler.js');
 
 function mainstayWebhookPlugin() {
   const attach = (middlewares) => {
     middlewares.use((req, res, next) => {
-      if (!req.url || !req.url.startsWith('/api/webhooks/')) return next();
+      if (!req.url) return next();
+      if (req.url.startsWith('/api/fetch-link-preview')) {
+        handleLinkPreviewRequest(req, res)
+          .then((handled) => {
+            if (!handled) next();
+          })
+          .catch(() => {
+            if (!res.headersSent) {
+              res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'Gagal mengambil pratinjau link.' }));
+            }
+          });
+        return;
+      }
+      if (!req.url.startsWith('/api/webhooks/')) return next();
       handleWebhookRequest(req, res)
         .then((handled) => {
           if (!handled) next();
@@ -48,13 +63,12 @@ export default defineConfig(({ command }) => {
       injectRegister: false,
       manifest: false,
       devOptions: {
-        enabled: true,
+        enabled: false,
         type: 'classic'
       },
       workbox: {
         globPatterns: [
           'index.html',
-          'assets/app-*.js',
           'assets/index-*.js',
           'assets/*.css',
           'fontawesome/css/*.css',
@@ -109,42 +123,8 @@ export default defineConfig(({ command }) => {
               }
             }
           },
-          {
-            urlPattern: ({ url }) =>
-              ((url.hostname.includes('firebasedatabase.app') || url.hostname.includes('firebaseio.com')) &&
-                /\/(menus|master_kategori|master_topping|master_varian|store_settings|inventory_raw)\.json$/i.test(url.pathname)) ||
-              /\/(menus|inventory|stok|master_topping|master_kategori|master_varian|store_settings)(\.json)?$/i.test(url.pathname) ||
-              url.pathname.endsWith('menus.json') ||
-              url.pathname.endsWith('inventory_raw.json'),
-            handler: 'StaleWhileRevalidate',
-            options: {
-              cacheName: 'mainstay-pos-menu-catalog-swr',
-              expiration: {
-                maxEntries: 80,
-                maxAgeSeconds: 60 * 60 * 24 * 7
-              },
-              cacheableResponse: {
-                statuses: [0, 200]
-              }
-            }
-          },
-          {
-            urlPattern: ({ request, url }) =>
-              request.destination === 'image' ||
-              url.hostname.includes('firebasestorage.googleapis.com') ||
-              url.hostname.includes('firebasestorage.app'),
-            handler: 'StaleWhileRevalidate',
-            options: {
-              cacheName: 'mainstay-pos-images-cache',
-              expiration: {
-                maxEntries: 180,
-                maxAgeSeconds: 60 * 60 * 24 * 30
-              },
-              cacheableResponse: {
-                statuses: [0, 200]
-              }
-            }
-          },
+          // Catatan: Caching SWR untuk katalog menu & gambar dikelola terpusat di public/sw-custom.js
+          // (mainstay-pos-menu-catalog-swr-v2 & mainstay-pos-menu-images-swr-v1) agar tidak terjadi duplikasi cache.
           {
             urlPattern: ({ url }) =>
               url.hostname.includes('cdn.tailwindcss.com') ||
@@ -206,6 +186,7 @@ export default defineConfig(({ command }) => {
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('vite/preload-helper')) return 'vite-preload';
           if (id.includes('src/core/googleWorkspaceSuite.js')) return 'core-workspace';
           if (id.includes('src/core/laporanCharts.js')) return 'core-charts';
           if (id.includes('src/core/laporanPdfExport.js')) return 'core-pdf-export';

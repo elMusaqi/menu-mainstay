@@ -748,116 +748,121 @@ window.renderPanelAnalitik = async (shouldFetch = true) => {
     const escA = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
     container.innerHTML = `
-        <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in pb-safe">
+        <div class="fixed inset-0 bg-slate-100 z-[300] flex flex-col fade-in pb-safe overflow-hidden">
             <!-- Header Panel Analitik Aplikasi -->
-            <div class="bg-slate-900 text-white p-3.5 sm:p-4 flex items-center justify-between shadow-md shrink-0 z-10 border-b border-slate-800">
-                <div class="flex items-center gap-3 min-w-0">
-                    <button onclick="closePanel()" class="w-10 h-10 bg-slate-800 hover:bg-slate-700 active:scale-90 rounded-xl flex items-center justify-center transition shrink-0 cursor-pointer">
-                        <i class="fa-solid fa-arrow-left"></i>
-                    </button>
-                    <div class="min-w-0">
-                        <div class="flex items-center gap-2 flex-wrap">
-                            <h2 class="font-black text-sm sm:text-base leading-tight truncate">Analitik Penggunaan Aplikasi</h2>
-                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-sky-500/20 text-sky-300 border border-sky-500/30">
-                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> ${activeVisitors15m} Aktif (15 mnt)
-                            </span>
+            <header class="bg-gradient-to-r from-slate-950 via-slate-900 to-violet-950 text-white shrink-0 z-10 shadow-md border-b border-white/10">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button onclick="closePanel()" aria-label="Kembali" class="w-9 h-9 bg-white/10 hover:bg-white/20 text-white active:scale-95 rounded-xl flex items-center justify-center transition shrink-0 cursor-pointer border border-white/10">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h2 class="text-sm sm:text-base font-black text-white leading-snug truncate">Analitik Penggunaan Aplikasi</h2>
+                                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-500/20 text-sky-200 border border-sky-400/30 shrink-0">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> ${activeVisitors15m} Aktif (15 mnt)
+                                </span>
+                            </div>
+                            <p class="text-[11px] text-slate-300 mt-0.5 leading-snug truncate">Pantau pengunjung unik, frekuensi buka aplikasi, perangkat &amp; konversi order</p>
                         </div>
-                        <p class="text-[10px] text-slate-400 mt-0.5">Pantau jumlah pengunjung unik, frekuensi buka aplikasi, perangkat &amp; tingkat konversi order</p>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button" onclick="window.fetchAppAnalyticsData(true).then(() => window.renderPanelAnalitik(false))" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sky-200 text-xs font-black transition inline-flex items-center gap-1.5 border border-white/15 active:scale-95 cursor-pointer whitespace-nowrap" title="Refresh Data Analitik">
+                            <i class="fa-solid fa-rotate text-[11px]"></i>
+                            <span class="hidden sm:inline">Refresh</span>
+                        </button>
+                        <button type="button" onclick="window.exportAppAnalyticsCSV()" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black transition inline-flex items-center gap-1.5 shadow-sm active:scale-95 cursor-pointer whitespace-nowrap" title="Unduh CSV Analitik">
+                            <i class="fa-solid fa-file-csv text-[11px]"></i>
+                            <span class="hidden sm:inline">Export CSV</span>
+                        </button>
                     </div>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
-                    <button type="button" onclick="window.fetchAppAnalyticsData(true).then(() => window.renderPanelAnalitik(false))" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-black transition flex items-center gap-1.5 border border-slate-700 active:scale-95 cursor-pointer" title="Refresh Data Analitik">
-                        <i class="fa-solid fa-rotate"></i>
-                        <span class="hidden sm:inline">Refresh</span>
-                    </button>
-                    <button type="button" onclick="window.exportAppAnalyticsCSV()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition flex items-center gap-1.5 shadow-sm active:scale-95 cursor-pointer" title="Unduh CSV Analitik">
-                        <i class="fa-solid fa-file-csv"></i>
-                        <span class="hidden sm:inline">Export CSV</span>
-                    </button>
-                </div>
-            </div>
+            </header>
 
             <!-- Kontrol Filter Waktu & Mode -->
-            <div class="bg-white p-3.5 sm:p-4 shadow-xs border-b border-slate-200 shrink-0 z-10 space-y-2.5">
-                <div class="flex items-center justify-between flex-wrap gap-2">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                        <button onclick="window.setAnalyticsRange('hari-ini')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === 'hari-ini' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Hari Ini</button>
-                        <button onclick="window.setAnalyticsRange('kemarin')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === 'kemarin' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Kemarin</button>
-                        <button onclick="window.setAnalyticsRange('7-hari')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === '7-hari' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">7 Hari</button>
-                        <button onclick="window.setAnalyticsRange('30-hari')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === '30-hari' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">30 Hari</button>
-                        <button onclick="window.setAnalyticsRange('semua')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === 'semua' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Semua</button>
+            <div class="bg-white border-b border-slate-200 shrink-0 z-10 shadow-xs">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 space-y-2.5">
+                    <div class="flex items-center justify-between flex-wrap gap-2">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <button onclick="window.setAnalyticsRange('hari-ini')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === 'hari-ini' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Hari Ini</button>
+                            <button onclick="window.setAnalyticsRange('kemarin')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === 'kemarin' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Kemarin</button>
+                            <button onclick="window.setAnalyticsRange('7-hari')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === '7-hari' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">7 Hari</button>
+                            <button onclick="window.setAnalyticsRange('30-hari')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === '30-hari' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">30 Hari</button>
+                            <button onclick="window.setAnalyticsRange('semua')" class="px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${curRange === 'semua' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">Semua</button>
+                        </div>
+                        <span class="text-[11px] font-bold text-slate-500 bg-slate-100 px-3 py-1.5 rounded-xl shrink-0">
+                            Jam Ramai: <strong class="text-slate-900">${peakHour}</strong>
+                        </span>
                     </div>
-                    <span class="text-[11px] font-bold text-slate-500 bg-slate-100 px-3 py-1 rounded-xl">
-                        Jam Ramai: <strong class="text-slate-900">${peakHour}</strong>
-                    </span>
-                </div>
 
-                <div class="flex items-center gap-1.5 overflow-x-auto hide-scrollbar pt-0.5">
-                    <button onclick="window.filterAnalyticsMode('all')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer ${curMode === 'all' ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
-                        Semua Mode (${totalVisits})
-                    </button>
-                    <button onclick="window.filterAnalyticsMode('customer')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer ${curMode === 'customer' ? 'bg-purple-600 text-white shadow-xs' : 'bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100'}">
-                        Self-Order Pelanggan (${customerViews})
-                    </button>
-                    <button onclick="window.filterAnalyticsMode('kasir')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer ${curMode === 'kasir' ? 'bg-blue-600 text-white shadow-xs' : 'bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100'}">
-                        Kasir / POS (${kasirViews})
-                    </button>
-                    <button onclick="window.filterAnalyticsMode('owner')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer ${curMode === 'owner' ? 'bg-amber-600 text-white shadow-xs' : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'}">
-                        Master Owner (${ownerViews})
-                    </button>
+                    <div class="flex items-center gap-2 overflow-x-auto hide-scrollbar pt-0.5">
+                        <button onclick="window.filterAnalyticsMode('all')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition cursor-pointer ${curMode === 'all' ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+                            Semua Mode (${totalVisits})
+                        </button>
+                        <button onclick="window.filterAnalyticsMode('customer')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition cursor-pointer ${curMode === 'customer' ? 'bg-purple-600 text-white shadow-xs' : 'bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100'}">
+                            Self-Order Pelanggan (${customerViews})
+                        </button>
+                        <button onclick="window.filterAnalyticsMode('kasir')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition cursor-pointer ${curMode === 'kasir' ? 'bg-blue-600 text-white shadow-xs' : 'bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100'}">
+                            Kasir / POS (${kasirViews})
+                        </button>
+                        <button onclick="window.filterAnalyticsMode('owner')" class="px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition cursor-pointer ${curMode === 'owner' ? 'bg-amber-600 text-white shadow-xs' : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'}">
+                            Master Owner (${ownerViews})
+                        </button>
+                    </div>
                 </div>
             </div>
 
             <!-- Isi Panel Scrollable -->
-            <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-5 hide-scrollbar">
+            <div class="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 hide-scrollbar">
+                <div class="max-w-6xl mx-auto space-y-5">
                 <!-- 4 KPI Utama -->
                 <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 tabular-nums">
-                    <div class="p-4 bg-white rounded-2xl border border-sky-200/80 shadow-xs bg-gradient-to-br from-sky-50/40 to-white">
-                        <div class="flex items-center justify-between mb-2">
-                            <span class="text-[10px] font-black uppercase tracking-wider text-sky-800">Pengunjung Unik</span>
-                            <span class="w-7 h-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center text-xs"><i class="fa-solid fa-users"></i></span>
+                    <div class="p-4 sm:p-5 bg-white rounded-2xl border border-sky-200/80 shadow-xs bg-gradient-to-br from-sky-50/60 to-white min-w-0">
+                        <div class="flex items-center justify-between gap-2 mb-2.5">
+                            <span class="text-[10px] font-black uppercase tracking-wider text-sky-800 leading-tight">Pengunjung Unik</span>
+                            <span class="w-8 h-8 shrink-0 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center text-xs"><i class="fa-solid fa-users"></i></span>
                         </div>
-                        <h3 class="text-xl sm:text-2xl font-black text-slate-900">${uniqueVisitors.toLocaleString('id-ID')}</h3>
-                        <p class="text-[10px] text-slate-500 font-semibold mt-1">Perangkat berbeda yang membuka web</p>
+                        <h3 class="text-xl sm:text-2xl font-black text-slate-900 leading-tight">${uniqueVisitors.toLocaleString('id-ID')}</h3>
+                        <p class="text-[11px] text-slate-500 font-semibold mt-1 leading-snug">Perangkat berbeda yang membuka web</p>
                     </div>
 
-                    <div class="p-4 bg-white rounded-2xl border border-indigo-200/80 shadow-xs bg-gradient-to-br from-indigo-50/40 to-white">
-                        <div class="flex items-center justify-between mb-2">
-                            <span class="text-[10px] font-black uppercase tracking-wider text-indigo-800">Total Kunjungan</span>
-                            <span class="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs"><i class="fa-solid fa-arrow-pointer"></i></span>
+                    <div class="p-4 sm:p-5 bg-white rounded-2xl border border-indigo-200/80 shadow-xs bg-gradient-to-br from-indigo-50/60 to-white min-w-0">
+                        <div class="flex items-center justify-between gap-2 mb-2.5">
+                            <span class="text-[10px] font-black uppercase tracking-wider text-indigo-800 leading-tight">Total Kunjungan</span>
+                            <span class="w-8 h-8 shrink-0 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs"><i class="fa-solid fa-arrow-pointer"></i></span>
                         </div>
-                        <h3 class="text-xl sm:text-2xl font-black text-indigo-700">${totalVisits.toLocaleString('id-ID')}</h3>
-                        <p class="text-[10px] text-slate-500 font-semibold mt-1">Total sesi buka aplikasi</p>
+                        <h3 class="text-xl sm:text-2xl font-black text-indigo-700 leading-tight">${totalVisits.toLocaleString('id-ID')}</h3>
+                        <p class="text-[11px] text-slate-500 font-semibold mt-1 leading-snug">Total sesi buka aplikasi</p>
                     </div>
 
-                    <div class="p-4 bg-white rounded-2xl border border-emerald-200/80 shadow-xs bg-gradient-to-br from-emerald-50/40 to-white">
-                        <div class="flex items-center justify-between mb-2">
-                            <span class="text-[10px] font-black uppercase tracking-wider text-emerald-800">Konversi ke Order</span>
-                            <span class="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs"><i class="fa-solid fa-bag-shopping"></i></span>
+                    <div class="p-4 sm:p-5 bg-white rounded-2xl border border-emerald-200/80 shadow-xs bg-gradient-to-br from-emerald-50/60 to-white min-w-0">
+                        <div class="flex items-center justify-between gap-2 mb-2.5">
+                            <span class="text-[10px] font-black uppercase tracking-wider text-emerald-800 leading-tight">Konversi Order</span>
+                            <span class="w-8 h-8 shrink-0 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs"><i class="fa-solid fa-bag-shopping"></i></span>
                         </div>
-                        <h3 class="text-xl sm:text-2xl font-black text-emerald-700">${conversionPct}% <span class="text-xs font-bold text-slate-500">(${totalOrdersCount} order)</span></h3>
-                        <p class="text-[10px] text-slate-500 font-semibold mt-1">Rasio transaksi dibanding kunjungan</p>
+                        <h3 class="text-xl sm:text-2xl font-black text-emerald-700 leading-tight">${conversionPct}% <span class="text-xs font-bold text-slate-500 whitespace-nowrap">(${totalOrdersCount} order)</span></h3>
+                        <p class="text-[11px] text-slate-500 font-semibold mt-1 leading-snug">Rasio transaksi dibanding kunjungan</p>
                     </div>
 
-                    <div class="p-4 bg-white rounded-2xl border border-amber-200/80 shadow-xs bg-gradient-to-br from-amber-50/40 to-white">
-                        <div class="flex items-center justify-between mb-2">
-                            <span class="text-[10px] font-black uppercase tracking-wider text-amber-800">Perangkat Dominan</span>
-                            <span class="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-xs"><i class="fa-solid fa-mobile-screen-button"></i></span>
+                    <div class="p-4 sm:p-5 bg-white rounded-2xl border border-amber-200/80 shadow-xs bg-gradient-to-br from-amber-50/60 to-white min-w-0">
+                        <div class="flex items-center justify-between gap-2 mb-2.5">
+                            <span class="text-[10px] font-black uppercase tracking-wider text-amber-800 leading-tight">Perangkat Dominan</span>
+                            <span class="w-8 h-8 shrink-0 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-xs"><i class="fa-solid fa-mobile-screen-button"></i></span>
                         </div>
-                        <h3 class="text-xl sm:text-2xl font-black text-slate-900">${dominantDeviceLabel}</h3>
-                        <p class="text-[10px] text-slate-500 font-semibold mt-1">HP: ${mobileVisits} &middot; Tablet: ${tabletVisits} &middot; PC: ${desktopVisits}</p>
+                        <h3 class="text-xl sm:text-2xl font-black text-slate-900 leading-tight">${dominantDeviceLabel}</h3>
+                        <p class="text-[11px] text-slate-500 font-semibold mt-1 leading-snug">HP: ${mobileVisits} &middot; Tablet: ${tabletVisits} &middot; PC: ${desktopVisits}</p>
                     </div>
                 </div>
 
                 <!-- Grafik Tren Harian + Distribusi Mode & Perangkat -->
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    <div class="lg:col-span-2 bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-3">
+                    <div class="lg:col-span-2 bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-3">
                         <div class="flex items-center justify-between gap-2">
                             <div>
                                 <h4 class="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
                                     <i class="fa-solid fa-chart-column text-sky-600"></i> Tren Kunjungan Harian
                                 </h4>
-                                <p class="text-[10px] text-slate-500">Grafik jumlah buka aplikasi (${dateKeys.length} hari terpilih)</p>
+                                <p class="text-[11px] text-slate-500 mt-0.5">Grafik jumlah buka aplikasi (${dateKeys.length} hari terpilih)</p>
                             </div>
                         </div>
                         <div class="overflow-x-auto pb-1">
@@ -1078,6 +1083,7 @@ window.renderPanelAnalitik = async (shouldFetch = true) => {
                             </tbody>
                         </table>
                     </div>
+                </div>
                 </div>
             </div>
         </div>

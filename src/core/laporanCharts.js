@@ -76,6 +76,8 @@ window.computePast7DaysRevenue = (scopedOrdersPool) => {
         if (!order) return;
         const status = String(order.status || '').toLowerCase().trim();
         if (status === 'batal' || status === 'dibatalkan' || status === 'cancelled' || order.isRefunded === true || order.isPreOrderCancelled === true) return;
+        const ordChLow = String(order.channel || order.tipePesanan || order.source || '').toLowerCase().trim();
+        if (order.isSuguhan === true || order.isComplimentary === true || ordChLow === 'suguhan') return;
         const isPre = typeof window.isPreOrderObject === 'function' ? window.isPreOrderObject(order) : Boolean(order.isPreOrder || status === 'preorder');
         const isCompleted = isPre
             ? (typeof window.isPreOrderPaidUpfront === 'function' ? window.isPreOrderPaidUpfront(order) : true)
@@ -656,7 +658,8 @@ window.renderGlobalBranchChart = (outlets) => {
         .range([0, x0.bandwidth()])
         .padding(0.12);
 
-    const maxVal = d3Inst.max(outlets, o => Math.max(o.omzet, o.hppTerjual + o.bebanOps + o.gajiPeriode, Math.max(o.labaBersihHpp, 0))) || 100000;
+    const calcBiayaTotal = (o) => (Number(o.hppTerjual) || 0) + (Number(o.bebanOps) || 0) + (Number(o.gajiPeriode) || 0) + (Number(o.wasteLoss) || 0) + (Number(o.jamuanHpp) || 0) + (Number(o.priveHpp) || 0);
+    const maxVal = d3Inst.max(outlets, o => Math.max(o.omzet, calcBiayaTotal(o), Math.max(o.labaBersihHpp, 0))) || 100000;
     const y = d3Inst.scaleLinear()
         .domain([0, maxVal * 1.2])
         .range([height, 0])
@@ -681,7 +684,7 @@ window.renderGlobalBranchChart = (outlets) => {
 
     groups.each(function(o) {
         const g = d3Inst.select(this);
-        const biayaTotal = o.hppTerjual + o.bebanOps + o.gajiPeriode;
+        const biayaTotal = calcBiayaTotal(o);
         const series = [
             { key: 'omzet', val: o.omzet },
             { key: 'biaya', val: biayaTotal },
@@ -713,11 +716,13 @@ window.renderGlobalBranchChart = (outlets) => {
         });
     })
     .on("mouseenter touchstart", function(event, o) {
-        const biayaTotal = o.hppTerjual + o.bebanOps + o.gajiPeriode;
+        const biayaTotal = calcBiayaTotal(o);
+        const extraWasteSug = (Number(o.wasteLoss) || 0) + (Number(o.jamuanHpp) || 0) + (Number(o.priveHpp) || 0);
         tooltip.html(`
             <div class="font-black text-white text-[11px] border-b border-slate-700 pb-1 mb-1">${o.label} (${o.trx} Trx)</div>
             <div class="flex justify-between gap-3"><span class="text-blue-300">Omzet:</span><span class="font-black">${formatUang(o.omzet)}</span></div>
-            <div class="flex justify-between gap-3"><span class="text-amber-300">HPP+Ops+Gaji:</span><span class="font-black">${formatUang(biayaTotal)}</span></div>
+            <div class="flex justify-between gap-3"><span class="text-amber-300">HPP+Ops+Gaji${extraWasteSug > 0 ? '+W/S' : ''}:</span><span class="font-black">${formatUang(biayaTotal)}</span></div>
+            ${extraWasteSug > 0 ? `<div class="flex justify-between gap-3 text-[9px] text-rose-300"><span>Waste+Suguhan+Prive:</span><span>${formatUang(extraWasteSug)}</span></div>` : ''}
             <div class="flex justify-between gap-3"><span class="text-emerald-300">Laba Bersih:</span><span class="font-black">${formatUang(o.labaBersihHpp)}</span></div>
             <div class="flex justify-between gap-3 text-[9px] text-slate-400 pt-1 border-t border-slate-800 mt-1"><span>Kulakan: ${formatUang(o.kulakan)}</span><span>Stok: ${formatUang(o.nilaiAsetStok)}</span></div>
         `).classed("hidden", false);

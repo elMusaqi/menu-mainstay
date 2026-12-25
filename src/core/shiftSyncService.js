@@ -110,6 +110,11 @@ function notifyCardRefresh() {
     if (typeof window.renderShiftSyncControlCard === 'function') {
         window.renderShiftSyncControlCard();
     }
+    if (typeof window.renderShiftCloseDriveStatusCard === 'function') {
+        window.renderShiftCloseDriveStatusCard();
+    } else {
+        renderShiftCloseDriveStatusCard();
+    }
 }
 
 export function prewarm() {
@@ -622,9 +627,17 @@ async function syncToSheets(job, cfg) {
 }
 
 async function syncToDrive(job, cfg) {
-    if (!cfg.driveBackup) return { status: 'terlewati', note: 'Dimatikan' };
-    if (!window.googleDriveAuth?.getAccessToken?.()) {
-        return { status: 'menunggu', note: 'Token Google belum aktif' };
+    if (!cfg.driveBackup) return { status: 'terlewati', note: 'Dimatikan di Master Owner → Data & Backup' };
+    let token = window.googleDriveAuth?.getAccessToken?.() || '';
+    if (!token && typeof window.googleDriveAuth?.ensureValidToken === 'function') {
+        try {
+            token = await window.googleDriveAuth.ensureValidToken({ interactive: false });
+        } catch (e) {
+            token = '';
+        }
+    }
+    if (!token) {
+        return { status: 'menunggu', note: 'Atur koneksi Google Drive di Master Owner → Data & Backup' };
     }
     if (!window.mainstayBackupEngine?.saveBackup) {
         return { status: 'terlewati', note: 'Mesin backup belum siap' };
@@ -636,9 +649,19 @@ async function syncToDrive(job, cfg) {
         interactiveDrive: false
     });
     if (!res?.driveSaved) {
+        if (res?.driveNeedsReauth) {
+            return { status: 'menunggu', note: 'Atur ulang koneksi Google Drive di Master Owner → Data & Backup' };
+        }
         throw new Error(res?.driveError || 'Upload backup Drive gagal.');
     }
-    return { status: 'berhasil', note: 'Backup GZIP + SHA-256 tersimpan' };
+    const fileLabel = res.uploadedFileName ? res.uploadedFileName : 'Backup GZIP + SHA-256';
+    const packLabel = res.uploadedPackInfo ? res.uploadedPackInfo : ' • GZIP + SHA-256';
+    return {
+        status: 'berhasil',
+        note: `${fileLabel}${packLabel}`,
+        fileName: res.uploadedFileName || '',
+        syncedAt: Number(res.timestamp || Date.now())
+    };
 }
 
 async function syncToGmail(job, cfg) {
@@ -855,7 +878,13 @@ export function runAfterShiftClose(shiftPayload, dailyData = null) {
         },
         lowStockItems,
         dailySummary,
-        results: {}
+        results: {
+            driveBackup: !cfg.driveBackup
+                ? { status: 'terlewati', note: 'Nonaktif (atur di Master Owner → Data & Backup)' }
+                : (window.googleDriveAuth?.getAccessToken?.()
+                    ? { status: 'proses', note: 'Menyinkronkan backup Google Drive otomatis...' }
+                    : { status: 'menunggu', note: 'Atur koneksi Google Drive di Master Owner → Data & Backup' })
+        }
     };
     upsertJob(job);
     notifyCardRefresh();
@@ -866,13 +895,10 @@ export function runAfterShiftClose(shiftPayload, dailyData = null) {
             runJob(job, false).then((doneJob) => {
                 const vals = Object.values(doneJob.results || {});
                 const okCount = vals.filter(v => v.status === 'berhasil').length;
-                const waitCount = vals.filter(v => v.status === 'menunggu').length;
                 const failCount = vals.filter(v => v.status === 'gagal').length;
                 if (typeof window.tampilkanNotifikasi === 'function') {
                     if (failCount > 0) {
-                        window.tampilkanNotifikasi(`Otomasi tutup shift: ${okCount} berhasil, ${failCount} gagal (bisa diulang di menu Database & Backup).`, 'warning', 4500);
-                    } else if (waitCount > 0) {
-                        window.tampilkanNotifikasi(`Otomasi tutup shift: ${okCount} berhasil, ${waitCount} menunggu login Google.`, 'info', 4200);
+                        window.tampilkanNotifikasi(`Otomasi tutup shift: ${okCount} berhasil, ${failCount} gagal (bisa diulang di Master Owner → Data & Backup).`, 'warning', 4500);
                     } else if (okCount > 0) {
                         window.tampilkanNotifikasi(`Otomasi tutup shift selesai: ${okCount} layanan Google Workspace tersinkron.`, 'success', 4000);
                     }
@@ -1113,6 +1139,156 @@ export function renderControlCard(containerId = 'db-shift-automation-card') {
     `;
 }
 
+export function renderShiftCloseDriveStatusCard(containerId = 'shift-drive-sync-card') {
+    const el = document.getElementById(containerId);
+    const strukRow = document.getElementById('struk-shift-drive-row');
+    const strukBadge = document.getElementById('struk-shift-drive-status');
+    const cfg = getConfig();
+    const latestJob = getQueue()[0] || null;
+    const driveRes = latestJob?.results?.driveBackup || null;
+    const hasToken = Boolean(window.googleDriveAuth?.getAccessToken?.());
+    const lastSuccessStats = typeof window.mainstayBackupEngine?.getLastSuccessStats === 'function'
+        ? window.mainstayBackupEngine.getLastSuccessStats()
+        : null;
+    const lastDriveSuccessAt = Number(lastSuccessStats?.driveAt || 0);
+    const isBusy = Boolean(latestJob && _inFlightKeys.has(latestJob.syncKey) && (!driveRes || driveRes.status === 'proses'));
+    const jobDriveTs = Number(driveRes?.syncedAt || latestJob?.lastAttemptAt || latestJob?.createdAt || 0);
+    const hasNewerBackup = Boolean(lastDriveSuccessAt > 0 && lastDriveSuccessAt > jobDriveTs && (driveRes?.status === 'gagal' || driveRes?.status === 'menunggu'));
+
+    const status = !cfg.driveBackup
+        ? 'terlewati'
+        : (isBusy
+            ? 'proses'
+            : (hasNewerBackup
+                ? 'berhasil'
+                : (driveRes?.status || (hasToken ? 'siap' : 'menunggu'))));
+
+    // Jangan tampilkan banner/status "menunggu login Google Drive" di tampilan Tutup Shift staff
+    const hideForStaff = status === 'menunggu' || status === 'terlewati' || (status === 'gagal' && !hasToken);
+    if (hideForStaff) {
+        if (strukRow) strukRow.classList.add('hidden');
+        if (el) el.innerHTML = '';
+        return;
+    }
+    if (strukRow) strukRow.classList.remove('hidden');
+
+    const timeTs = (status === 'berhasil' && lastDriveSuccessAt > jobDriveTs)
+        ? lastDriveSuccessAt
+        : (jobDriveTs || lastDriveSuccessAt || 0);
+    const formatSyncTs = (ts) => {
+        if (!ts) return '';
+        const d = new Date(ts);
+        const now = new Date();
+        const isToday = d.getFullYear() === now.getFullYear()
+            && d.getMonth() === now.getMonth()
+            && d.getDate() === now.getDate();
+        const hm = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
+        return isToday ? hm : `${d.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' })} ${hm}`;
+    };
+    const timeStr = formatSyncTs(timeTs);
+
+    const metaMap = {
+        berhasil: {
+            wrap: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+            badge: 'bg-emerald-600 text-white',
+            badgeTxt: 'Up-to-date',
+            icon: 'fa-cloud-arrow-up text-emerald-600',
+            strukCls: 'font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded text-[9px]',
+            strukTxt: `TERSIMPAN${timeStr ? ` (${timeStr})` : ''}`,
+            title: 'Backup Google Drive Up-to-date',
+            desc: hasNewerBackup
+                ? 'Cadangan terbaru sudah tersimpan aman di Google Drive.'
+                : (driveRes?.note || 'Snapshot GZIP + SHA-256 tersimpan aman di Google Drive.')
+        },
+        proses: {
+            wrap: 'bg-blue-50 border-blue-200 text-blue-900',
+            badge: 'bg-blue-600 text-white',
+            badgeTxt: 'Sinkron...',
+            icon: 'fa-circle-notch fa-spin text-blue-600',
+            strukCls: 'font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded text-[9px]',
+            strukTxt: 'MENYINKRONKAN...',
+            title: 'Menyinkronkan Backup Google Drive...',
+            desc: driveRes?.note || 'Mengunggah snapshot tutup shift ke Google Drive secara otomatis.'
+        },
+        gagal: {
+            wrap: 'bg-rose-50 border-rose-200 text-rose-900',
+            badge: 'bg-rose-600 text-white',
+            badgeTxt: 'Gagal',
+            icon: 'fa-triangle-exclamation text-rose-600',
+            strukCls: 'font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded text-[9px]',
+            strukTxt: 'GAGAL SYNC',
+            title: 'Backup Google Drive Belum Berhasil',
+            desc: hasToken
+                ? (driveRes?.note || 'Terjadi kendala saat mengunggah backup otomatis ke Google Drive.')
+                : 'Cek koneksi & pengaturan Google Drive di Master Owner → Data & Backup.'
+        },
+        menunggu: {
+            wrap: 'bg-amber-50 border-amber-200 text-amber-900',
+            badge: 'bg-amber-500 text-slate-950',
+            badgeTxt: 'Menunggu Owner',
+            icon: 'fa-user-clock text-amber-600',
+            strukCls: 'font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded text-[9px]',
+            strukTxt: 'MENUNGGU OWNER',
+            title: 'Backup Drive Menunggu Pengaturan Owner',
+            desc: 'Pengaturan & koneksi Google Drive dikelola di Master Owner → Data & Backup.'
+        },
+        terlewati: {
+            wrap: 'bg-slate-50 border-slate-200 text-slate-700',
+            badge: 'bg-slate-200 text-slate-700',
+            badgeTxt: 'Nonaktif',
+            icon: 'fa-cloud text-slate-400',
+            strukCls: 'font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded text-[9px]',
+            strukTxt: 'NONAKTIF',
+            title: 'Backup Drive Otomatis Nonaktif',
+            desc: 'Dapat diaktifkan melalui Master Owner → Data & Backup.'
+        },
+        siap: {
+            wrap: 'bg-slate-50 border-slate-200 text-slate-800',
+            badge: 'bg-emerald-100 text-emerald-800',
+            badgeTxt: 'Siap Otomatis',
+            icon: 'fa-circle-check text-emerald-600',
+            strukCls: 'font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded text-[9px]',
+            strukTxt: 'SIAP OTOMATIS',
+            title: 'Backup Google Drive Siap Otomatis',
+            desc: lastDriveSuccessAt
+                ? `Cadangan terakhir tersimpan ${formatSyncTs(lastDriveSuccessAt)}. Otomatis diperbarui saat tutup shift.`
+                : 'Backup otomatis diunggah saat tutup shift disimpan.'
+        }
+    };
+    const m = metaMap[status] || metaMap.siap;
+
+    if (strukBadge) {
+        strukBadge.className = m.strukCls;
+        strukBadge.innerText = m.strukTxt;
+    }
+    if (!el) return;
+
+    const safeLatestKey = latestJob ? escapeHtml(latestJob.syncKey).replace(/'/g, '') : '';
+    const actionBtn = (status === 'gagal' && hasToken && safeLatestKey)
+        ? `<button type="button" onclick="window.mainstayShiftSync.retryShiftSync('${safeLatestKey}')" class="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white rounded-lg text-[10px] font-black cursor-pointer shrink-0 whitespace-nowrap transition">Ulangi Sync</button>`
+        : (status === 'berhasil' && timeStr
+            ? `<span class="text-[10px] font-black text-emerald-700 shrink-0 tabular-nums">${escapeHtml(timeStr)}</span>`
+            : '');
+
+    el.innerHTML = `
+        <div class="p-3 rounded-xl border ${m.wrap} flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 transition-all">
+            <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                <span class="w-8 h-8 rounded-lg bg-white/90 border border-black/5 flex items-center justify-center text-sm shrink-0 shadow-2xs">
+                    <i class="fa-solid ${m.icon}"></i>
+                </span>
+                <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <p class="text-[11px] font-black leading-tight">${escapeHtml(m.title)}</p>
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wide ${m.badge}">${escapeHtml(m.badgeTxt)}</span>
+                    </div>
+                    <p class="text-[10px] font-medium opacity-85 leading-snug mt-0.5 break-words">${escapeHtml(m.desc)}${timeStr && status !== 'berhasil' && status !== 'siap' ? ` • ${escapeHtml(timeStr)}` : ''}</p>
+                </div>
+            </div>
+            ${actionBtn}
+        </div>
+    `;
+}
+
 export const shiftSyncService = {
     getConfig,
     saveConfig,
@@ -1123,5 +1299,6 @@ export const shiftSyncService = {
     syncLatestNow,
     formatTablesNow,
     buildTabFormattingRequests,
-    renderControlCard
+    renderControlCard,
+    renderShiftCloseDriveStatusCard
 };

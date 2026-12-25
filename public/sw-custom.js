@@ -126,7 +126,44 @@ async function handleMenuImageStaleWhileRevalidate(event) {
   return new Response('', { status: 504, statusText: 'Image Offline Fallback' });
 }
 
+self.addEventListener('activate', (event) => {
+  const keepCaches = new Set([MENU_SWR_CACHE_NAME, MENU_IMG_SWR_CACHE_NAME]);
+  event.waitUntil(
+    caches.keys().then((keys) => Promise.all(
+      keys
+        .filter((k) =>
+          (k.startsWith('mainstay-pos-menu-catalog-swr') ||
+            k.startsWith('mainstay-pos-menu-images-swr') ||
+            k === 'mainstay-pos-images-cache') &&
+          !keepCaches.has(k)
+        )
+        .map((k) => caches.delete(k))
+    )).catch(() => {})
+  );
+});
+
+function isConnectivityProbeRequest(request) {
+  if (!request) return false;
+  try {
+    if (request.headers && request.headers.get('x-sw-bypass') === '1') return true;
+    const url = new URL(request.url);
+    return url.searchParams.has('probe');
+  } catch (e) {
+    return false;
+  }
+}
+
 self.addEventListener('fetch', (event) => {
+  if (isConnectivityProbeRequest(event.request)) {
+    event.respondWith(
+      fetchWithTimeout(event.request, 4000).catch(() => new Response('', {
+        status: 503,
+        statusText: 'Offline Probe',
+        headers: { 'x-sw-offline': '1' }
+      }))
+    );
+    return;
+  }
   if (isMenuCatalogSWRRequest(event.request)) {
     event.respondWith(handleMenuCatalogStaleWhileRevalidate(event));
     return;
