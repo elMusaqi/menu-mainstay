@@ -12,6 +12,50 @@ window.mainstayDialog = dialogService;
 window.mainstaySecurity = securityService;
 window.mainstayShiftSync = shiftSyncService;
 window.posProFeatures = posProFeatures;
+window.safeJsonParse = (raw, fallback = null) => {
+    if (raw == null || raw === '') return fallback;
+    try {
+        return JSON.parse(raw);
+    } catch (e) {
+        return fallback;
+    }
+};
+window.safeStorageGetJson = (key, fallback = null) => {
+    try {
+        const raw = localStorage.getItem(key);
+        if (raw == null || raw === '') return fallback;
+        return JSON.parse(raw);
+    } catch (e) {
+        console.warn('[Storage] Cache lokal rusak pada kunci:', key, e?.message || e);
+        return fallback;
+    }
+};
+if (!window._mainstayUnhandledBound) {
+    window._mainstayUnhandledBound = true;
+    window._lastUnhandledToastAt = 0;
+    window.addEventListener('unhandledrejection', (ev) => {
+        const reason = ev?.reason;
+        const msg = String(reason?.message || reason || '').trim();
+        if (!msg) return;
+        const low = msg.toLowerCase();
+        // Abaikan error non-kritis (cancel user, WebSocket dev HMR, offline abort, permission audio autoplay)
+        if (
+            low.includes('aborted') ||
+            low.includes('websocket') ||
+            low.includes('dibatalkan') ||
+            low.includes('play() request was interrupted') ||
+            low.includes('notallowederror')
+        ) {
+            return;
+        }
+        console.warn('[Mainstay Async Guard]', msg, reason);
+        const now = Date.now();
+        if (now - window._lastUnhandledToastAt > 6000 && typeof window.tampilkanNotifikasi === 'function') {
+            window._lastUnhandledToastAt = now;
+            window.tampilkanNotifikasi(`Terjadi kendala: ${msg.slice(0, 90)}`, 'error');
+        }
+    });
+}
 window.getPosKeranjangRef = () => (typeof posKeranjang !== 'undefined' ? posKeranjang : []);
 window.setPosKeranjangRef = (arr) => {
     if (typeof posKeranjang !== 'undefined') {
@@ -702,7 +746,9 @@ window.terapkanUpdatePWA = async (silent = true) => {
     }
     window._pendingSilentPwaUpdate = false;
     try {
-        if (typeof updateSWInstance === 'function') {
+        // Saat mode diam/otomatis, JANGAN panggil updateSWInstance(true) karena memicu reload paksa halaman (double muat).
+        // Cukup minta SW baru menunggu di belakang layar atau SKIP_WAITING tanpa me-reload sesi aktif.
+        if (!silent && typeof updateSWInstance === 'function') {
             await updateSWInstance(true);
             return;
         }
@@ -714,16 +760,6 @@ window.terapkanUpdatePWA = async (silent = true) => {
     }
     if (!silent) {
         window.location.reload();
-    }
-};
-
-window.safeJsonParse = (rawStr, fallback = null) => {
-    try {
-        if (rawStr === null || rawStr === undefined || rawStr === '') return fallback;
-        const parsed = JSON.parse(rawStr);
-        return (parsed === null || parsed === undefined) ? fallback : parsed;
-    } catch (e) {
-        return fallback;
     }
 };
 
@@ -1398,22 +1434,7 @@ if (oauthApp && oauthFirebaseConfig?.firestoreDatabaseId) {
     try {
         firestoreDb = getFirestore(oauthApp, oauthFirebaseConfig.firestoreDatabaseId);
         window.firestoreDb = firestoreDb;
-        if (typeof window !== 'undefined') {
-            const _savedR = (() => { try { return localStorage.getItem('mainstay_session_role'); } catch (_) { return ''; } })();
-            const _isStaffLike = _savedR === 'owner' || _savedR === 'kasir' || (() => { try { return localStorage.getItem('mainstay_is_kasir_open') === 'true' || localStorage.getItem('mainstay_master_owner_jump') === '1'; } catch (_) { return false; } })();
-            if (_isStaffLike) {
-                (async () => {
-                    try {
-                        await fsGetDocFromServer(fsDoc(firestoreDb, 'test', 'connection'));
-                    } catch (err) {
-                        const msg = err instanceof Error ? err.message : String(err || '');
-                        if (msg.includes('the client is offline')) {
-                            console.error('Please check your Firebase configuration.');
-                        }
-                    }
-                })();
-            }
-        }
+        // Inisialisasi Firestore selesai tanpa probe test/connection agar tidak membuang kuota baca saat boot
     } catch (fsInitErr) {
         console.warn('Firestore init warning:', fsInitErr);
     }
@@ -1454,14 +1475,14 @@ const _saveGoogleRecentAccount = (profile) => {
 
 let _driveAccessToken = null;
 let _driveTokenExpiresAt = 0;
-let _driveUser = _readJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, null);
+let _driveUser = null;
 let _driveFolderId = null;
 let _driveBackupsCache = [];
 let _driveLoadingState = false;
 let _driveSyncInProgress = false;
 let _driveLastError = '';
 let _manualGoogleLogout = false;
-let _activeScopeMode = 'full';
+let _activeScopeMode = 'basic';
 
 window._renderAllGoogleWorkspaceSections = () => {
     if (document.getElementById('db-google-unified-auth-card') && typeof window.renderUnifiedGoogleAuthCard === 'function') {
@@ -1511,9 +1532,9 @@ if (oauthAuth) {
                 _writeJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, null);
                 _manualGoogleLogout = false;
             } else {
-                // Pertahankan profil tersimpan sampai pengguna benar-benar menekan Logout
-                const savedProfile = _readJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, null);
-                _driveUser = savedProfile || null;
+                // Jangan tampilkan sesi Google palsu ketika token tidak tersedia — simpan profil hanya untuk login ulang cepat
+                _driveUser = null;
+                _activeScopeMode = 'basic';
             }
         } else {
             _manualGoogleLogout = false;
@@ -1530,16 +1551,11 @@ if (oauthAuth) {
     });
 }
 
+// Scope dasar untuk Login Google awal (tidak memicu penolakan izin sensitif Gmail/Drive)
 const GOOGLE_CORE_SCOPES = [
     'openid',
     'email',
-    'profile',
-    'https://www.googleapis.com/auth/drive.file',
-    'https://www.googleapis.com/auth/drive.metadata.readonly',
-    'https://www.googleapis.com/auth/spreadsheets',
-    'https://www.googleapis.com/auth/documents',
-    'https://www.googleapis.com/auth/calendar.events',
-    'https://www.googleapis.com/auth/gmail.send'
+    'profile'
 ];
 
 const GOOGLE_WORKSPACE_SCOPES = [
@@ -1618,7 +1634,7 @@ window.googleDriveAuth = {
                 photoURL: oauthAuth.currentUser.photoURL || ''
             };
         }
-        return _readJsonStorage(GOOGLE_ACTIVE_PROFILE_KEY, null);
+        return null;
     },
     getRecentAccounts() {
         const list = _readJsonStorage(GOOGLE_RECENT_ACCOUNTS_KEY, []);
@@ -1638,6 +1654,55 @@ window.googleDriveAuth = {
         _driveAccessToken = null;
         _driveTokenExpiresAt = 0;
     },
+    getTokenExpiresInMinutes() {
+        if (!this.hasValidToken() || !_driveTokenExpiresAt) return 0;
+        return Math.max(1, Math.ceil((_driveTokenExpiresAt - Date.now()) / 60000));
+    },
+    getFirebaseConsoleAuthUrl() {
+        const proj = oauthFirebaseConfig?.projectId || 'atthoriqi-154406';
+        return `https://console.firebase.google.com/project/${encodeURIComponent(proj)}/authentication/settings`;
+    },
+    getDiagnostics() {
+        const host = typeof window !== 'undefined' ? (window.location.hostname || '(lokal)') : '(lokal)';
+        const origin = typeof window !== 'undefined' ? (window.location.origin || '') : '';
+        const projectId = oauthFirebaseConfig?.projectId || 'atthoriqi-154406';
+        const authDomain = oauthFirebaseConfig?.authDomain || `${projectId}.firebaseapp.com`;
+        return {
+            host,
+            origin,
+            projectId,
+            authDomain,
+            isSignedIn: this.isSignedIn(),
+            hasValidToken: this.hasValidToken(),
+            tokenExpiresInMin: this.getTokenExpiresInMinutes(),
+            scopeMode: this.getScopeMode(),
+            lastError: _driveLastError || '',
+            consoleAuthUrl: this.getFirebaseConsoleAuthUrl()
+        };
+    },
+    async copyCurrentDomain() {
+        const host = typeof window !== 'undefined' ? (window.location.hostname || '') : '';
+        if (!host) return false;
+        try {
+            if (navigator?.clipboard?.writeText) {
+                await navigator.clipboard.writeText(host);
+            } else {
+                const ta = document.createElement('textarea');
+                ta.value = host;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                ta.remove();
+            }
+            window.tampilkanNotifikasi?.(`Domain "${host}" disalin. Tempel di Authorized domains Firebase Console.`, 'success');
+            return true;
+        } catch (_) {
+            window.tampilkanNotifikasi?.(`Gagal menyalin otomatis. Salin manual: ${host}`, 'warning');
+            return false;
+        }
+    },
     async _popupWithScopes(scopes, { forceAccountPicker = true, loginHint = '' } = {}) {
         const provider = new GoogleAuthProvider();
         scopes.forEach(scope => provider.addScope(scope));
@@ -1654,12 +1719,14 @@ window.googleDriveAuth = {
         const {
             forceAccountPicker = true,
             loginHint = '',
-            useCoreScopesOnly = false
+            useCoreScopesOnly = false,
+            scopeMode = ''
         } = options || {};
 
+        const requestedMode = scopeMode === 'basic' || useCoreScopesOnly ? 'basic' : 'full';
         let result;
-        let usedMode = useCoreScopesOnly ? 'core' : 'full';
-        const scopesToTry = useCoreScopesOnly ? GOOGLE_CORE_SCOPES : GOOGLE_WORKSPACE_SCOPES;
+        let usedMode = requestedMode;
+        const scopesToTry = requestedMode === 'basic' ? GOOGLE_CORE_SCOPES : GOOGLE_WORKSPACE_SCOPES;
 
         try {
             result = await this._popupWithScopes(scopesToTry, { forceAccountPicker, loginHint });
@@ -1667,7 +1734,10 @@ window.googleDriveAuth = {
             const code = String(err?.code || '');
             const msgLow = String(err?.message || '').toLowerCase();
             if (code === 'auth/popup-blocked') {
-                throw new Error('Jendela login Google diblokir browser. Izinkan pop-up untuk situs ini lalu coba lagi.');
+                const msg = 'Jendela login Google diblokir browser. Izinkan pop-up untuk situs ini lalu coba lagi.';
+                _driveLastError = msg;
+                window._renderAllGoogleWorkspaceSections();
+                throw new Error(msg);
             }
             if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
                 throw new Error('Login Google dibatalkan sebelum selesai.');
@@ -1675,13 +1745,40 @@ window.googleDriveAuth = {
             if (code === 'auth/unauthorized-domain') {
                 const host = window.location.hostname || '(domain saat ini)';
                 const proj = oauthFirebaseConfig?.projectId || 'atthoriqi-154406';
-                throw new Error(`Domain "${host}" belum diizinkan pada Firebase Auth (project: ${proj} -> Authentication -> Settings -> Authorized domains).`);
+                const msg = `Domain "${host}" belum terdaftar di Firebase Auth. Tambahkan "${host}" di Firebase Console (project: ${proj}) → Authentication → Settings → Authorized domains.`;
+                _driveLastError = msg;
+                window._renderAllGoogleWorkspaceSections();
+                throw new Error(msg);
             }
             if (code === 'auth/account-exists-with-different-credential') {
-                throw new Error('Email ini sudah terdaftar dengan metode login lain. Gunakan akun Google lain atau hubungi admin proyek.');
+                const msg = 'Email ini sudah terdaftar dengan metode login lain. Gunakan akun Google lain atau hubungi admin proyek.';
+                _driveLastError = msg;
+                window._renderAllGoogleWorkspaceSections();
+                throw new Error(msg);
             }
-            // Fallback otomatis ke scope inti agar akun Gmail pribadi / beragam akun tetap bisa login
-            const isScopeRejection = !useCoreScopesOnly && (
+            if (code === 'auth/network-request-failed') {
+                const isOff = typeof navigator !== 'undefined' && navigator.onLine === false;
+                const msg = isOff
+                    ? 'Tidak ada koneksi internet. Periksa Wi-Fi/data seluler Anda lalu coba login Google kembali.'
+                    : 'Koneksi ke server login Google gagal (auth/network-request-failed). Periksa internet, matikan sementara VPN/AdBlock/Private DNS, atau buka aplikasi langsung di browser Chrome/Safari.';
+                _driveLastError = msg;
+                window._renderAllGoogleWorkspaceSections();
+                throw new Error(msg);
+            }
+            if (code === 'auth/operation-not-supported-in-this-environment') {
+                const msg = 'Browser bawaan/WebView ini membatasi popup login Google. Buka aplikasi langsung di Chrome atau Safari lalu coba lagi.';
+                _driveLastError = msg;
+                window._renderAllGoogleWorkspaceSections();
+                throw new Error(msg);
+            }
+            if (code === 'auth/too-many-requests') {
+                const msg = 'Terlalu banyak percobaan login Google dalam waktu singkat. Tunggu sebentar lalu coba lagi.';
+                _driveLastError = msg;
+                window._renderAllGoogleWorkspaceSections();
+                throw new Error(msg);
+            }
+            // Fallback otomatis ke login dasar agar semua akun Gmail tetap bisa masuk saat izin Workspace ditolak
+            const isScopeRejection = requestedMode === 'full' && (
                 msgLow.includes('access_denied') ||
                 msgLow.includes('scope') ||
                 msgLow.includes('restricted') ||
@@ -1690,29 +1787,44 @@ window.googleDriveAuth = {
             if (isScopeRejection) {
                 try {
                     result = await this._popupWithScopes(GOOGLE_CORE_SCOPES, { forceAccountPicker, loginHint });
-                    usedMode = 'core';
+                    usedMode = 'basic';
                 } catch (coreErr) {
-                    if (String(coreErr?.message || '').toLowerCase().includes('access_denied')) {
-                        throw new Error('Akses akun Google ini ditolak oleh OAuth Consent Screen. Jika masih mode Testing di Google Cloud Console, tambahkan email ini ke Test Users atau ubah status ke In Production.');
-                    }
-                    throw coreErr;
+                    const coreCode = String(coreErr?.code || '');
+                    const coreLow = String(coreErr?.message || '').toLowerCase();
+                    const msg = coreCode === 'auth/network-request-failed'
+                        ? 'Koneksi ke server login Google gagal. Periksa internet, matikan sementara VPN/AdBlock/Private DNS, lalu coba lagi.'
+                        : coreLow.includes('access_denied')
+                            ? 'Akses akun Google ini ditolak oleh OAuth Consent Screen. Jika masih mode Testing di Google Cloud Console, tambahkan email ini ke Test Users atau ubah status ke In Production.'
+                            : (coreErr?.message || 'Gagal login Google.');
+                    _driveLastError = msg;
+                    window._renderAllGoogleWorkspaceSections();
+                    throw new Error(msg);
                 }
             } else {
-                if (msgLow.includes('access_denied')) {
-                    throw new Error('Akses akun Google ini ditolak oleh OAuth Consent Screen. Jika masih mode Testing di Google Cloud Console, tambahkan email ini ke Test Users atau ubah status ke In Production.');
-                }
-                throw err;
+                const msg = msgLow.includes('access_denied')
+                    ? 'Akses akun Google ini ditolak oleh OAuth Consent Screen. Jika masih mode Testing di Google Cloud Console, tambahkan email ini ke Test Users atau ubah status ke In Production.'
+                    : (err?.message || 'Gagal login Google.');
+                _driveLastError = msg;
+                window._renderAllGoogleWorkspaceSections();
+                throw new Error(msg);
             }
         }
 
         const credential = GoogleAuthProvider.credentialFromResult(result);
         const token = credential?.accessToken || null;
-        if (!token) {
-            throw new Error('Access token Google tidak diterima. Silakan coba masuk ulang.');
+        if (!token && usedMode === 'full') {
+            throw new Error('Access token Google Workspace tidak diterima. Silakan coba aktifkan izin ulang.');
+        }
+        const prevEmail = String(_driveUser?.email || '').toLowerCase();
+        const nextEmail = String(result?.user?.email || '').toLowerCase();
+        if (prevEmail && nextEmail && prevEmail !== nextEmail) {
+            // Reset cache folder & daftar backup hanya setelah akun baru berhasil masuk
+            _driveFolderId = null;
+            _driveBackupsCache = [];
         }
         _manualGoogleLogout = false;
-        _driveAccessToken = token;
-        _driveTokenExpiresAt = Date.now() + (55 * 60 * 1000);
+        _driveAccessToken = usedMode === 'full' ? token : (token || null);
+        _driveTokenExpiresAt = token ? (Date.now() + (55 * 60 * 1000)) : 0;
         _activeScopeMode = usedMode;
         _driveLastError = '';
         if (result?.user) {
@@ -1727,28 +1839,41 @@ window.googleDriveAuth = {
         }
         window.mainstayBackupEngine?.clearDriveFailure?.();
         if (typeof window.tampilkanNotifikasi === 'function') {
-            const scopeNote = usedMode === 'core' ? ' (mode kompatibilitas semua akun)' : '';
-            window.tampilkanNotifikasi(`Akun Google terhubung (${_driveUser?.email || 'Akun Google'})${scopeNote}. Tetap login sampai Anda Logout.`, 'success');
+            const scopeNote = usedMode === 'basic'
+                ? ' (login dasar aktif — izin Drive/Gmail/Chat diminta saat fitur digunakan)'
+                : '';
+            window.tampilkanNotifikasi(`Akun Google terhubung (${_driveUser?.email || 'Akun Google'})${scopeNote}.`, 'success');
         }
-        await window.mainstayDriveBackup.listBackups({ force: true }).catch(() => {});
+        if (usedMode === 'full' && token) {
+            await window.mainstayDriveBackup.listBackups({ force: true }).catch(() => {});
+        }
         window._renderAllGoogleWorkspaceSections();
         return _driveUser;
+    },
+    async connectWorkspaceScopes() {
+        const curUser = this.getUser();
+        return await this.connect({
+            forceAccountPicker: !curUser?.email,
+            loginHint: curUser?.email || '',
+            scopeMode: 'full'
+        });
     },
     async refreshSession({ interactive = true } = {}) {
         const curUser = this.getUser();
         if (!interactive) return this.getAccessToken();
         if (curUser?.email) {
-            return await this.connect({ forceAccountPicker: false, loginHint: curUser.email });
+            return await this.connect({ forceAccountPicker: false, loginHint: curUser.email, scopeMode: 'full' });
         }
-        return await this.connect({ forceAccountPicker: true });
+        return await this.connect({ forceAccountPicker: true, scopeMode: 'full' });
     },
     async ensureValidToken({ interactive = false } = {}) {
-        if (this.hasValidToken()) return _driveAccessToken;
+        if (this.hasValidToken() && _activeScopeMode === 'full') return _driveAccessToken;
         if (interactive) {
             const curUser = this.getUser();
             await this.connect({
                 forceAccountPicker: !curUser?.email,
-                loginHint: curUser?.email || ''
+                loginHint: curUser?.email || '',
+                scopeMode: 'full'
             });
             return this.hasValidToken() ? _driveAccessToken : null;
         }
@@ -1758,6 +1883,7 @@ window.googleDriveAuth = {
         _manualGoogleLogout = true;
         _driveAccessToken = null;
         _driveTokenExpiresAt = 0;
+        _activeScopeMode = 'basic';
         _driveUser = null;
         _driveFolderId = null;
         _driveBackupsCache = [];
@@ -1772,15 +1898,14 @@ window.googleDriveAuth = {
         window._renderAllGoogleWorkspaceSections();
     },
     async switchAccount(targetEmail = '') {
-        _driveAccessToken = null;
-        _driveTokenExpiresAt = 0;
-        _driveFolderId = null;
-        _driveBackupsCache = [];
+        // Jangan hapus token/cache akun aktif sebelum akun baru berhasil masuk agar sesi lama tidak hilang jika batal/error
         _driveLastError = '';
         const cleanEmail = String(targetEmail || '').trim();
+        // Gunakan login dasar (scopeMode: 'basic') dan paksa pemilih akun Google agar akun lain tidak ditolak scope Workspace penuh
         return await this.connect({
-            forceAccountPicker: !cleanEmail,
-            loginHint: cleanEmail
+            forceAccountPicker: true,
+            loginHint: cleanEmail,
+            scopeMode: 'basic'
         });
     }
 };
@@ -2863,7 +2988,7 @@ window.clientErrorLogger = {
             }
             if (!logs || logs.length === 0) {
                 try {
-                    logs = JSON.parse(localStorage.getItem('mainstay_client_error_logs') || '[]');
+                    logs = window.safeStorageGetJson('mainstay_client_error_logs', []);
                 } catch(e) {}
             }
 
@@ -3132,7 +3257,7 @@ window.posSyncEngine = {
                     let latestOrderState = (typeof globalOrders === 'object' && globalOrders && (globalOrders[item.id] || (item.payload && globalOrders[item.payload.orderId]))) || null;
                     if (!latestOrderState) {
                         try {
-                            const savedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+                            const savedOffline = window.safeStorageGetJson('mainstay_offline_orders', []);
                             latestOrderState = savedOffline.find(o => o.orderId === item.id || o.id === item.id);
                         } catch(e) {}
                     }
@@ -3208,7 +3333,7 @@ window.posSyncEngine = {
                     
                     // 4. Update status synced di mainstay_offline_orders
                     try {
-                        let savedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+                        let savedOffline = window.safeStorageGetJson('mainstay_offline_orders', []);
                         if (Array.isArray(savedOffline)) {
                             savedOffline = savedOffline.map(o => (o.orderId === item.id || o.id === item.id) ? { ...o, ...orderData, firebaseKey: targetCloudKey, synced: true, isOffline: false } : o);
                             localStorage.setItem('mainstay_offline_orders', JSON.stringify(savedOffline));
@@ -3380,35 +3505,35 @@ window.posSyncEngine = {
             document.body.appendChild(banner);
         }
         
-        banner.className = "fixed top-4 left-1/2 -translate-x-1/2 z-[999999] max-w-lg w-[92%] sm:w-auto px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-3.5 transition-all duration-300 border " +
+        banner.className = "fixed bottom-3 right-3 z-[999999] max-w-[235px] sm:max-w-[270px] px-2.5 py-1.5 rounded-full shadow-lg flex items-center gap-2 transition-all duration-300 border backdrop-blur-md " +
             (state === 'success' 
-                ? "bg-slate-900/95 text-white border-emerald-500/80 shadow-emerald-950/40"
+                ? "bg-slate-900/90 text-white border-emerald-500/70"
                 : (state === 'warning'
-                    ? "bg-slate-900/95 text-white border-amber-500/80 shadow-amber-950/40"
-                    : "bg-slate-950/95 text-white border-sky-500/80 shadow-sky-950/40"));
+                    ? "bg-slate-900/90 text-white border-amber-500/70"
+                    : "bg-slate-950/90 text-white border-sky-500/70"));
         
-        let iconHtml = '<i class="fa-solid fa-arrows-rotate fa-spin text-sky-400 text-lg"></i>';
+        let iconHtml = '<i class="fa-solid fa-arrows-rotate fa-spin text-sky-400 text-[11px]"></i>';
         let badgeColor = 'bg-sky-400';
         if (state === 'success') {
-            iconHtml = '<i class="fa-solid fa-cloud-arrow-up text-emerald-400 text-lg"></i>';
+            iconHtml = '<i class="fa-solid fa-cloud-arrow-up text-emerald-400 text-[11px]"></i>';
             badgeColor = 'bg-emerald-400';
         } else if (state === 'warning') {
-            iconHtml = '<i class="fa-solid fa-triangle-exclamation text-amber-400 text-lg"></i>';
+            iconHtml = '<i class="fa-solid fa-triangle-exclamation text-amber-400 text-[11px]"></i>';
             badgeColor = 'bg-amber-400';
         }
         
         banner.innerHTML = `
-            <div class="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+            <span class="w-5 h-5 rounded-full bg-white/10 flex items-center justify-center shrink-0">
                 ${iconHtml}
-            </div>
-            <div class="min-w-0 pr-2">
-                <div class="flex items-center gap-2">
-                    <span class="w-2 h-2 rounded-full ${badgeColor} ${state === 'syncing' ? 'animate-ping' : ''}"></span>
-                    <h4 class="text-xs font-black uppercase tracking-wider">${title}</h4>
+            </span>
+            <div class="min-w-0 flex-1 leading-tight pr-0.5">
+                <div class="flex items-center gap-1 min-w-0">
+                    <span class="w-1.5 h-1.5 rounded-full shrink-0 ${badgeColor} ${state === 'syncing' ? 'animate-pulse' : ''}"></span>
+                    <span class="text-[10px] font-extrabold truncate">${title}</span>
                 </div>
-                <p class="text-[11px] font-medium text-slate-200 mt-0.5 leading-snug">${subtitle}</p>
+                ${subtitle ? `<p class="text-[9px] font-medium text-slate-300 truncate">${subtitle}</p>` : ''}
             </div>
-            <button type="button" onclick="window.posSyncEngine.hideProactiveBanner()" class="ml-auto w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 flex items-center justify-center text-xs shrink-0 transition">
+            <button type="button" onclick="window.posSyncEngine.hideProactiveBanner()" class="w-4 h-4 rounded-full bg-white/10 hover:bg-white/25 text-slate-300 flex items-center justify-center text-[9px] shrink-0 transition cursor-pointer" aria-label="Tutup">
                 <i class="fa-solid fa-xmark"></i>
             </button>
         `;
@@ -3417,14 +3542,14 @@ window.posSyncEngine = {
             if (window._syncBannerTimeout) clearTimeout(window._syncBannerTimeout);
             window._syncBannerTimeout = setTimeout(() => {
                 window.posSyncEngine.hideProactiveBanner();
-            }, 4500);
+            }, 4000);
         }
     },
     
     hideProactiveBanner: () => {
         const banner = document.getElementById('pos-proactive-sync-banner');
         if (banner) {
-            banner.classList.add('opacity-0', 'translate-y-[-20px]');
+            banner.classList.add('opacity-0', 'translate-y-2');
             setTimeout(() => banner.remove(), 300);
         }
     },
@@ -3521,15 +3646,10 @@ window._lastFocusSyncAt = 0;
 
 window.pwaTriggerSync = async (source = 'auto') => {
     if (window._isPrintingNow) return;
-    try {
-        if (typeof goOnline === 'function' && db) {
-            goOnline(db);
-        }
-    } catch(e) {}
 
     // Periksa antrean pesanan lokal yang belum ter-enqueue
     try {
-        const savedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        const savedOffline = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(savedOffline) && window.posSyncEngine) {
             const queue = window.posSyncEngine.getPendingQueue();
             savedOffline.forEach(off => {
@@ -3543,11 +3663,19 @@ window.pwaTriggerSync = async (source = 'auto') => {
         }
     } catch(e) {}
 
+    const pendingCount = window.posSyncEngine ? window.posSyncEngine.getPendingQueue().length : 0;
+    if (source !== 'initial-check' || pendingCount > 0) {
+        try {
+            if (typeof goOnline === 'function' && db) {
+                goOnline(db);
+            }
+        } catch(e) {}
+    }
+
     if (window.posSyncEngine) {
         window.posSyncEngine.updateSyncUI();
-        const queue = window.posSyncEngine.getPendingQueue();
-        if (queue.length > 0 && !window.posSyncEngine.isSyncing) {
-            console.log(`[PWA AutoSync] Memicu sinkronisasi ${queue.length} data offline via trigger: ${source}`);
+        if (pendingCount > 0 && !window.posSyncEngine.isSyncing) {
+            console.log(`[PWA AutoSync] Memicu sinkronisasi ${pendingCount} data offline via trigger: ${source}`);
             await window.posSyncEngine.syncAllPending(false);
         }
     }
@@ -3799,17 +3927,66 @@ window.nyalakanBGM = () => {
 // ==========================================
 // FUNGSI OWNER MASUK KASIR TANPA ABSEN
 // ==========================================
+window.isOwnerInKasirMode = () => {
+    try { return localStorage.getItem('mainstay_owner_kasir_mode') === '1'; } catch (e) { return false; }
+};
+
+window.getActiveStaffMetadata = () => {
+    const isOwnerSandbox = window.isOwnerInKasirMode();
+    if (isOwnerSandbox) {
+        return {
+            staffId: 'OWNER',
+            staffName: 'Owner',
+            role: 'owner',
+            branchId: String(window.ACTIVE_BRANCH_ID || 'pusat')
+        };
+    }
+    let sessionObj = null;
+    try {
+        const raw = localStorage.getItem('mainstay_session_staff');
+        if (raw) sessionObj = JSON.parse(raw);
+    } catch (e) {}
+    const active = window.activeStaff || sessionObj || {};
+    const name = String(active.name || active.nama || localStorage.getItem('mainstay_staff_name') || '').trim() || 'Kasir';
+    const role = String(active.role || active.tipeKaryawan || localStorage.getItem('mainstay_session_role') || 'staff').trim();
+    const staffId = String(active.id || active.key || active.staffId || active.pin || '-').trim();
+    return {
+        staffId,
+        staffName: name,
+        role,
+        branchId: String(window.ACTIVE_BRANCH_ID || 'pusat')
+    };
+};
+
+window.syncOwnerKasirModeHeaderUI = () => {
+    // Sengaja dibiarkan kosong: tidak menampilkan label mode pantau atau tombol kembali khusus di header kasir
+};
+
 window.ownerMasukKasirTanpaAbsen = () => {
-    localStorage.setItem('mainstay_session_role', 'kasir');
-    localStorage.setItem('mainstay_staff_name', "Owner");
-    
+    // Isolasi penuh: simpan sesi staff lokal jika ada agar tidak tertimpa, dan JANGAN menulis status absen/shift ke Firebase
+    try {
+        if (!window.isOwnerInKasirMode()) {
+            const prevRole = localStorage.getItem('mainstay_session_role');
+            const prevStaff = localStorage.getItem('mainstay_session_staff');
+            const prevName = localStorage.getItem('mainstay_staff_name');
+            if (prevRole === 'kasir' && prevStaff) localStorage.setItem('mainstay_owner_prev_staff_session', prevStaff);
+            if (prevRole === 'kasir' && prevName) localStorage.setItem('mainstay_owner_prev_staff_name', prevName);
+        }
+        localStorage.setItem('mainstay_owner_kasir_mode', '1');
+        localStorage.setItem('mainstay_session_role', 'kasir');
+    } catch (e) {}
+
+    window._ownerSandboxActiveStaff = { name: 'Owner', role: 'owner', isOwnerSandbox: true };
+    window.activeStaff = window._ownerSandboxActiveStaff;
+    if (typeof activeStaff !== 'undefined') activeStaff = window._ownerSandboxActiveStaff;
+
     if (typeof window.switchRoleView === 'function') {
         window.switchRoleView('kasir');
     }
-    
+
     const elemenNamaKasir = document.getElementById('kasir-nama-petugas');
     if (elemenNamaKasir) {
-        elemenNamaKasir.innerText = "Owner Bertugas";
+        elemenNamaKasir.innerText = "Owner";
     }
 
     if (typeof window.updateKasirActiveProfileUI === 'function') {
@@ -3817,11 +3994,34 @@ window.ownerMasukKasirTanpaAbsen = () => {
     }
 };
 
+window.kembaliKeOwnerDariKasir = () => {
+    try {
+        localStorage.removeItem('mainstay_owner_kasir_mode');
+        localStorage.removeItem('mainstay_is_kasir_open');
+        const prevStaff = localStorage.getItem('mainstay_owner_prev_staff_session');
+        const prevName = localStorage.getItem('mainstay_owner_prev_staff_name');
+        if (prevStaff) {
+            localStorage.setItem('mainstay_session_staff', prevStaff);
+            localStorage.removeItem('mainstay_owner_prev_staff_session');
+        }
+        if (prevName) {
+            localStorage.setItem('mainstay_staff_name', prevName);
+            localStorage.removeItem('mainstay_owner_prev_staff_name');
+        }
+        localStorage.setItem('mainstay_session_role', 'owner');
+    } catch (e) {}
+    window._ownerSandboxActiveStaff = null;
+    window.syncOwnerKasirModeHeaderUI();
+    if (typeof window.switchRoleView === 'function') {
+        window.switchRoleView('owner');
+    }
+};
+
 // ==========================================
 // ALERT TOKO TUTUP DADAKAN
 // ==========================================
 window.tokoSedangTutupAlert = () => {
-    const s = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
+    const s = window.storeSettings || window.safeStorageGetJson('mainstay_store_settings', {});
     const hours = s.store_hours || (s.jam_buka && s.jam_tutup ? `${s.hari_operasional || 'Setiap Hari'} (${s.jam_buka} - ${s.jam_tutup} ${s.zona_waktu || 'WIB'})` : 'Setiap Hari (10:00 - 22:00 WIB)');
     alert(`⚠️ Toko Sedang Tutup\n\nMohon maaf, saat ini kedai sedang tutup dan menu tidak dapat diakses untuk pemesanan.\n\nJam Operasional:\n${hours}\n\nSilakan kunjungi kami kembali pada jam buka kedai. Terima kasih!`);
 };
@@ -3956,7 +4156,7 @@ window.isPreOrderPaidUpfront = (order) => {
 window.getPreOrderOperationalConfig = () => {
     let s = window.storeSettings || null;
     if (!s || typeof s !== 'object') {
-        try { s = JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}'); } catch (e) { s = {}; }
+        try { s = window.safeStorageGetJson('mainstay_store_settings', {}); } catch (e) { s = {}; }
     }
     const jamBuka = /^\d{2}:\d{2}$/.test(String(s.jam_buka || '').trim()) ? String(s.jam_buka).trim() : '10:00';
     const jamTutup = /^\d{2}:\d{2}$/.test(String(s.jam_tutup || '').trim()) ? String(s.jam_tutup).trim() : '22:00';
@@ -4293,7 +4493,7 @@ window.hitungDataKeuanganHariIni = () => {
         });
     }
     try {
-        const offlineList = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        const offlineList = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(offlineList)) {
             offlineList.forEach(off => {
                 if (!off) return;
@@ -4928,7 +5128,7 @@ window.bukaModalPerhitunganLaba = () => {
                     </div>
                 </div>
                 <span class="text-[9px] font-black bg-blue-500/20 text-blue-200 border border-blue-400/40 px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <i class="fa-solid fa-circle text-[7px] text-emerald-400 animate-pulse"></i> Live Shift
+                    <i class="fa-solid fa-circle text-[7px] text-emerald-400"></i> Live Shift
                 </span>
             </div>
             <div class="grid grid-cols-3 gap-2 text-center">
@@ -5185,7 +5385,7 @@ const DEFAULT_MAINSTAY_CATALOG = {};
 // Penyimpanan Data Firebase secara Real-Time di memori lokal
 let globalMenus = {};
 try {
-    const cachedMenus = JSON.parse(localStorage.getItem('mainstay_cached_menus') || '{}');
+    const cachedMenus = window.safeStorageGetJson('mainstay_cached_menus', {});
     if (typeof cachedMenus === 'object' && cachedMenus && Object.keys(cachedMenus).length > 0) {
         const dummyKeys = ['menu_americano', 'menu_thai_tea', 'menu_taro_milk', 'menu_vanilla', 'menu_pukis', 'menu_kopi_susu', 'menu_es_teh', 'menu_matcha'];
         dummyKeys.forEach(k => delete cachedMenus[k]);
@@ -5195,7 +5395,7 @@ try {
 window.globalMenus = globalMenus;
 let globalOrders = {};
 try {
-    const cachedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+    const cachedOffline = window.safeStorageGetJson('mainstay_offline_orders', []);
     if (Array.isArray(cachedOffline)) {
         cachedOffline.forEach(ord => {
             const k = ord.firebaseKey || ord.orderId || ord.id;
@@ -5208,7 +5408,7 @@ window.globalOrders = globalOrders;
 // Penyimpanan Real-Time Log Aktivitas Sistem (Akuntabilitas Staf & Audit Owner)
 window.globalActivityLogs = window.globalActivityLogs || {};
 try {
-    const cachedLogs = JSON.parse(localStorage.getItem('mainstay_activity_logs_cache') || '{}');
+    const cachedLogs = window.safeStorageGetJson('mainstay_activity_logs_cache', {});
     if (cachedLogs && typeof cachedLogs === 'object') {
         window.globalActivityLogs = { ...cachedLogs, ...window.globalActivityLogs };
     }
@@ -5217,7 +5417,7 @@ try {
 // Penyimpanan Real-Time Pergerakan Stok Per Item Bahan (Waste, Restock Manual, Pemakaian Penjualan)
 window.globalStockMovements = window.globalStockMovements || {};
 try {
-    const cachedMoves = JSON.parse(localStorage.getItem('mainstay_stock_movements_cache') || '{}');
+    const cachedMoves = window.safeStorageGetJson('mainstay_stock_movements_cache', {});
     if (cachedMoves && typeof cachedMoves === 'object') {
         window.globalStockMovements = { ...cachedMoves, ...window.globalStockMovements };
     }
@@ -5864,7 +6064,7 @@ window.cleanupOldActivityLogs = async (retentionDays = 30, force = false) => {
 };
 let globalStaff = {};
 try {
-    const cachedStaff = JSON.parse(localStorage.getItem('mainstay_cached_staff') || '{}');
+    const cachedStaff = window.safeStorageGetJson('mainstay_cached_staff', {});
     if (cachedStaff && typeof cachedStaff === 'object') globalStaff = cachedStaff;
 } catch (e) {}
 window.globalStaff = globalStaff;
@@ -5878,7 +6078,7 @@ window.globalCashflow = globalCashflow;
 let globalStockPurchases = {};
 window.globalStockPurchases = globalStockPurchases;
 try {
-    const cachedSettingsEarly = JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
+    const cachedSettingsEarly = window.safeStorageGetJson('mainstay_store_settings', {});
     if (cachedSettingsEarly && typeof cachedSettingsEarly === 'object' && Object.keys(cachedSettingsEarly).length > 0) {
         window.storeSettings = cachedSettingsEarly;
     }
@@ -5886,7 +6086,7 @@ try {
     if (cachedFinEarly && typeof cachedFinEarly === 'object') {
         window.globalFinanceConfig = cachedFinEarly;
     }
-    const cachedVouchersEarly = JSON.parse(localStorage.getItem('mainstay_cached_vouchers') || '{}');
+    const cachedVouchersEarly = window.safeStorageGetJson('mainstay_cached_vouchers', {});
     if (cachedVouchersEarly && typeof cachedVouchersEarly === 'object') {
         window.cachedVouchers = cachedVouchersEarly;
     }
@@ -6051,7 +6251,7 @@ window._loyaltyRewardsLoaded = false;
 
 let globalVouchers = {};
 try {
-    const cv = JSON.parse(localStorage.getItem('mainstay_cached_vouchers') || '{}');
+    const cv = window.safeStorageGetJson('mainstay_cached_vouchers', {});
     if (cv && typeof cv === 'object') globalVouchers = cv;
 } catch (e) {}
 window.cachedMembers = globalMembers;
@@ -6081,9 +6281,43 @@ window.closeModalStamp = () => {
     }
 };
 
-// Hardcoded Values sesuai Blueprint
+// Bootstrap PIN hanya aktif selama belum ada PIN Owner kustom / master_owner / emergency_pin di database
 const MASTER_PIN = "888888";
 const PLACEHOLDER_IMG = "logo-192.png";
+
+window._hasConfiguredOwnerPin = () => {
+    try {
+        if (typeof securityService !== 'undefined' && securityService?.hasCustomOwnerPin?.()) return true;
+    } catch (_) {}
+    const moObj = (typeof globalMasterOwner !== 'undefined' && globalMasterOwner) ? globalMasterOwner : (window.globalMasterOwner || {});
+    if (Object.values(moObj || {}).some(o => o && String(o.pin || '').trim().length >= 4)) return true;
+    const settingsObj = window.storeSettings || (typeof window.safeJsonParse === 'function' ? window.safeJsonParse(localStorage.getItem('mainstay_store_settings'), {}) : {});
+    if (settingsObj && String(settingsObj.emergency_pin || '').trim().length >= 4) return true;
+    return false;
+};
+
+window._matchOwnerPinInMemory = (rawPin) => {
+    const cleanPin = String(rawPin || '').trim();
+    if (!cleanPin) return { valid: false, ownerName: '' };
+    const moObj = (typeof globalMasterOwner !== 'undefined' && globalMasterOwner) ? globalMasterOwner : (window.globalMasterOwner || {});
+    for (const k in moObj) {
+        if (moObj[k] && String(moObj[k].pin || '').trim() === cleanPin) {
+            return {
+                valid: true,
+                ownerName: String(moObj[k].name || 'Owner').replace(/\s*\(\s*master\s*\)/i, '').trim() || 'Owner'
+            };
+        }
+    }
+    const settingsObj = window.storeSettings || (typeof window.safeJsonParse === 'function' ? window.safeJsonParse(localStorage.getItem('mainstay_store_settings'), {}) : {});
+    if (settingsObj && settingsObj.emergency_pin && String(settingsObj.emergency_pin).trim() === cleanPin) {
+        return { valid: true, ownerName: 'Owner' };
+    }
+    // Nonaktifkan PIN default "888888" begitu Owner sudah memiliki PIN asli di database/hash kustom
+    if (!window._hasConfiguredOwnerPin() && cleanPin === String(MASTER_PIN)) {
+        return { valid: true, ownerName: 'Owner', isBootstrap: true };
+    }
+    return { valid: false, ownerName: '' };
+};
 
 // ==========================================
 // 1. JURUS SULAP: ALERT JADI NOTIFIKASI MELAYANG (HIJAU/MERAH)
@@ -6108,7 +6342,7 @@ window.alert = (pesan) => {
 
     const notif = document.createElement('div');
     notif.id = 'notif-global';
-    notif.className = `fixed top-10 left-0 right-0 mx-auto w-[90%] max-w-sm ${bgColor} text-white px-4 py-3 rounded-xl shadow-lg z-[9999] flex items-center gap-3 font-sans animate-bounce`;
+    notif.className = `fixed top-10 left-0 right-0 mx-auto w-[90%] max-w-sm ${bgColor} text-white px-4 py-3 rounded-xl shadow-lg z-[9999] flex items-center gap-3 font-sans fade-in`;
     notif.innerHTML = `<i class="fa-solid ${icon} text-lg"></i> <span class="font-bold text-sm">${strPesan}</span>`;
 
     document.body.appendChild(notif);
@@ -6397,11 +6631,10 @@ window.cekSemuaStaffSudahAbsenPulang = () => {
     if (staffEntries.length === 0 && !window.IS_BRANCH_OUTLET && window.defaultDemoStaff) {
         staffEntries = Object.entries(window.defaultDemoStaff);
     }
-    // Filter hanya staf operasional (kecualikan Owner / PIN 888888)
+    // Filter hanya staf operasional (kecualikan Owner)
     const operationalStaff = staffEntries.filter(([k, s]) => {
         const role = String(s.role || s.tipeKaryawan || '').toLowerCase();
-        const pin = String(s.pin || '');
-        return !role.includes('owner') && pin !== '888888';
+        return !role.includes('owner');
     });
 
     if (operationalStaff.length === 0) return false;
@@ -6426,7 +6659,7 @@ window.cekSemuaStaffSudahAbsenPulang = () => {
 
 // 3. Cek batas jam operasional toko: Kasir hanya boleh login mulai 1 jam sebelum jam buka toko
 window.cekIzinJamOperasionalToko = () => {
-    const sSettings = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
+    const sSettings = window.storeSettings || window.safeStorageGetJson('mainstay_store_settings', {});
     const jamBukaStr = String(sSettings.jam_buka || '08:00').trim();
     
     let bukaH = 8, bukaM = 0;
@@ -6468,12 +6701,12 @@ window.cekIzinShiftStaff = (staffObj) => {
     
     // Owner / Master Owner bebas akses kapan saja
     const role = String(staffObj.role || staffObj.tipeKaryawan || '').toLowerCase();
-    if (role.includes('owner') || String(staffObj.pin) === '888888') {
+    if (role.includes('owner')) {
         return { allowed: true };
     }
 
     // Ambil jadwal shift masuk
-    const sSettings = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
+    const sSettings = window.storeSettings || window.safeStorageGetJson('mainstay_store_settings', {});
     const defaultOpen = sSettings.jam_buka || '08:00';
     const shiftStr = String(staffObj.shiftIn || staffObj.jamMasuk || defaultOpen).trim();
     
@@ -6552,26 +6785,17 @@ window.validasiOtentikasiPin = async (pinInput) => {
         window.verifyOwnerPinFast = async (rawPin) => {
             const cleanPin = String(rawPin || '').trim();
             if (!cleanPin) return { valid: false, ownerName: '' };
-            const mPin = String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : '888888');
-            if (cleanPin === mPin || cleanPin === '888888') {
-                return { valid: true, ownerName: 'Owner' };
-            }
-            const checkOwnerMap = (mapObj) => {
-                if (!mapObj || typeof mapObj !== 'object') return null;
-                for (const k in mapObj) {
-                    if (String(mapObj[k]?.pin || '').trim() === cleanPin) {
-                        return String(mapObj[k]?.name || 'Owner').replace(/\s*\(\s*master\s*\)/i, '').trim() || 'Owner';
-                    }
+            // 1. Cek hash SHA-256 kustom jika Owner sudah mengganti PIN lewat modal keamanan
+            try {
+                if (typeof securityService !== 'undefined' && securityService?.hasCustomOwnerPin?.()) {
+                    const secRes = await securityService.verifyOwnerPin(cleanPin, 'Verifikasi PIN Owner', '');
+                    if (secRes && secRes.ok) return { valid: true, ownerName: 'Owner' };
                 }
-                return null;
-            };
-            const cachedOwnerName = checkOwnerMap(typeof globalMasterOwner !== 'undefined' ? globalMasterOwner : window.globalMasterOwner);
-            if (cachedOwnerName) return { valid: true, ownerName: cachedOwnerName };
-            const cachedSettings = window.storeSettings || (typeof window.safeJsonParse === 'function' ? window.safeJsonParse(localStorage.getItem('mainstay_store_settings'), {}) : {});
-            if (cachedSettings && cachedSettings.emergency_pin && String(cachedSettings.emergency_pin).trim() === cleanPin) {
-                return { valid: true, ownerName: 'Owner' };
-            }
-            // Fallback ke database hanya jika belum cocok di memori & diberi batas 1.5 detik
+            } catch (_) {}
+            // 2. Cek master_owner & emergency_pin di memori (hanya izinkan bootstrap jika belum ada PIN asli)
+            const memHit = window._matchOwnerPinInMemory(cleanPin);
+            if (memHit.valid) return memHit;
+            // 3. Fallback ke database jika belum dimuat (timeout 1.5s)
             try {
                 const tasks = [];
                 if (!window._masterOwnerLoaded) {
@@ -6590,11 +6814,7 @@ window.validasiOtentikasiPin = async (pinInput) => {
                     }
                 }));
                 await Promise.allSettled(tasks);
-                const freshOwnerName = checkOwnerMap(typeof globalMasterOwner !== 'undefined' ? globalMasterOwner : window.globalMasterOwner);
-                if (freshOwnerName) return { valid: true, ownerName: freshOwnerName };
-                if (window.storeSettings && window.storeSettings.emergency_pin && String(window.storeSettings.emergency_pin).trim() === cleanPin) {
-                    return { valid: true, ownerName: 'Owner' };
-                }
+                return window._matchOwnerPinInMemory(cleanPin);
             } catch (e) {}
             return { valid: false, ownerName: '' };
         };
@@ -6613,28 +6833,18 @@ window.validasiOtentikasiPin = async (pinInput) => {
         return null;
     };
 
-    const masterPin = String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : "888888");
     const cleanInputPin = String(pinInput || '').trim();
 
-    // 1. Cek Master Owner & Emergency PIN di memori dulu (0ms instan)
-    let isOwnerMatched = (cleanInputPin === masterPin || cleanInputPin === "888888");
-    let ownerMatchedName = "Owner";
-    if (!isOwnerMatched && typeof globalMasterOwner !== 'undefined' && globalMasterOwner) {
-        for (const k in globalMasterOwner) {
-            if (String(globalMasterOwner[k]?.pin || '').trim() === cleanInputPin) {
-                isOwnerMatched = true;
-                ownerMatchedName = String(globalMasterOwner[k]?.name || "Owner").replace(/\s*\(\s*master\s*\)/i, '').trim() || "Owner";
-                break;
-            }
+    // 1. Cek Master Owner & Emergency PIN (mematikan PIN default "888888" jika PIN asli sudah diatur)
+    let ownerCheck = window._matchOwnerPinInMemory(cleanInputPin);
+    try {
+        if (!ownerCheck.valid && typeof securityService !== 'undefined' && securityService?.hasCustomOwnerPin?.()) {
+            const secRes = await securityService.verifyOwnerPin(cleanInputPin, 'Login PIN Owner', '');
+            if (secRes && secRes.ok) ownerCheck = { valid: true, ownerName: 'Owner' };
         }
-    }
-    if (!isOwnerMatched) {
-        const localSettings = window.storeSettings || (typeof window.safeJsonParse === 'function' ? window.safeJsonParse(localStorage.getItem('mainstay_store_settings'), {}) : {});
-        if (localSettings && localSettings.emergency_pin && String(localSettings.emergency_pin).trim() === cleanInputPin) {
-            isOwnerMatched = true;
-            ownerMatchedName = "Owner";
-        }
-    }
+    } catch (_) {}
+    let isOwnerMatched = ownerCheck.valid;
+    let ownerMatchedName = ownerCheck.ownerName || "Owner";
 
     // 2. Cek Database Staff di memori dulu (0ms instan, tanpa tunggu Firebase!)
     let effectiveStaffMap = typeof window.getEffectiveBranchStaffMap === 'function' ? window.getEffectiveBranchStaffMap() : (globalStaff || {});
@@ -6712,16 +6922,7 @@ window.validasiOtentikasiPin = async (pinInput) => {
         }
     }
 
-    if (!foundStaff && Object.keys(effectiveStaffMap).length === 0 && !window.IS_BRANCH_OUTLET && window.defaultDemoStaff) {
-        for (const key in window.defaultDemoStaff) {
-            const staffObj = window.defaultDemoStaff[key];
-            if (String(staffObj.pin) === String(pinInput)) {
-                foundStaff = staffObj;
-                staffKey = key;
-                break;
-            }
-        }
-    }
+    // Fallback defaultDemoStaff dihapus agar PIN demo tidak pernah bisa digunakan untuk login
 
     if (!foundStaff) {
         const failReason = (window.IS_BRANCH_OUTLET && Object.keys(effectiveStaffMap).length === 0)
@@ -6934,7 +7135,7 @@ window.generateDailyOrderId = (channelType = 'CSH') => {
         Object.values(window.globalOrders).forEach(checkOrder);
     }
     try {
-        const offline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        const offline = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(offline)) offline.forEach(checkOrder);
     } catch (e) {}
 
@@ -7056,7 +7257,7 @@ window.getKasirProfileData = (namaKasir) => {
     if (!isStaffFlag && (cleanTarget === 'owner' || cleanTarget.includes('owner'))) {
         resolvedName = 'Owner';
         resolvedRole = 'Owner';
-        resolvedPin = resolvedPin || '888888';
+        resolvedPin = resolvedPin || '';
         isOwnerFlag = true;
         if (typeof globalMasterOwner === 'object' && globalMasterOwner) {
             for (const key in globalMasterOwner) {
@@ -7324,7 +7525,7 @@ window.bukaGantiKasir = async () => {
     // Gabungkan cache lokal dulu supaya dropdown langsung muncul instan tanpa menunggu jaringan
     if (!Array.isArray(window.todayAttendanceCache) || window.todayAttendanceCache.length === 0) {
         try {
-            const localLogs = JSON.parse(localStorage.getItem('mainstay_attendance_local_logs') || '[]');
+            const localLogs = window.safeStorageGetJson('mainstay_attendance_local_logs', []);
             const todayLocal = Array.isArray(localLogs) ? localLogs.filter(l => l && l.tanggal === tglSekarang) : [];
             if (todayLocal.length > 0) window.todayAttendanceCache = todayLocal;
         } catch (e) {}
@@ -7382,7 +7583,7 @@ window.prosesGantiKasir = async () => {
             const res = await window.verifyOwnerPinFast(pinInput);
             isOwnerPinValid = Boolean(res && res.valid);
         } else {
-            isOwnerPinValid = (pinInput === String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : '888888') || pinInput === '888888');
+            isOwnerPinValid = Boolean(window._matchOwnerPinInMemory?.(pinInput)?.valid);
         }
 
         if (isOwnerPinValid) {
@@ -7593,7 +7794,7 @@ window.cekStatusTugasStaf = (staffName, staffPin) => {
         logs = window.todayAttendanceCache;
     } else {
         try {
-            const local = JSON.parse(localStorage.getItem('mainstay_attendance_local_logs') || '[]');
+            const local = window.safeStorageGetJson('mainstay_attendance_local_logs', []);
             logs = local.filter(l => l.tanggal === tglHariIni);
         } catch(e) {}
     }
@@ -7682,7 +7883,7 @@ window.renderDaftarStatusStafAbsen = () => {
 
         const statusBadge = duty.isOnDuty ? `
             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[9px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs">
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Sedang Bertugas
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Sedang Bertugas
             </span>
         ` : `
             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[9px] font-black bg-slate-100 text-slate-600 border border-slate-200">
@@ -7736,42 +7937,8 @@ window.pilihStaffDariRoster = (staffKey) => {
 // ==========================================
 // DATA DEMO STAF & PENCARIAN IDENTITAS ABSENSI
 // ==========================================
-window.defaultDemoStaff = {
-    'staff_elmusaqi': {
-        id: 'staff_elmusaqi',
-        name: 'elmusaqi',
-        nama: 'elmusaqi',
-        pin: '123456',
-        tipeKaryawan: 'Pegawai Tetap',
-        role: 'Pegawai Tetap',
-        status: 'Pegawai Tetap',
-        shiftIn: '10:00',
-        shiftOut: '09:15',
-        photo: './assets/aistudio/elmusaqi_avatar.jpg'
-    },
-    'staff_ihsan': {
-        id: 'staff_ihsan',
-        name: 'Ihsan',
-        nama: 'Ihsan',
-        pin: '555555',
-        tipeKaryawan: 'Pegawai Tetap',
-        role: 'Pegawai Tetap',
-        status: 'Pegawai Tetap',
-        shiftIn: '10:00',
-        shiftOut: '09:15',
-        photo: './assets/aistudio/ihsan_avatar.jpg'
-    },
-    'staff_owner_demo': {
-        id: 'staff_owner_demo',
-        name: 'Owner',
-        nama: 'Owner',
-        pin: '888888',
-        tipeKaryawan: 'Owner',
-        role: 'Owner',
-        shiftIn: '08:00',
-        shiftOut: '22:00'
-    }
-};
+// Fallback PIN hardcoded dihapus demi keamanan — login & absensi wajib memakai data staff dari database
+window.defaultDemoStaff = {};
 
 window.cariStaffAbsensi = (pinInput) => {
     const cleanPin = String(pinInput || '').trim();
@@ -7795,17 +7962,11 @@ window.cariStaffAbsensi = (pinInput) => {
         if (found) return found;
     }
 
-    // 3. Cek di defaultDemoStaff (Hanya di Pusat jika belum ada data HRD)
-    if (Object.keys(effectiveStaff).length === 0 && window.defaultDemoStaff) {
-        found = Object.values(window.defaultDemoStaff).find(d => String(d.pin) === cleanPin);
-        if (found) return found;
-    }
-
-    // 4. Cek MASTER_PIN atau PIN default 888888 (khusus Pusat)
-    const masterPin = String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : "888888");
-    if (cleanPin === masterPin || cleanPin === "888888") {
+    // 3. Cek bootstrap Owner PIN hanya jika belum ada PIN asli di database/hash kustom
+    const ownerHit = window._matchOwnerPinInMemory?.(cleanPin);
+    if (ownerHit && ownerHit.valid) {
         return {
-            name: 'Owner',
+            name: ownerHit.ownerName || 'Owner',
             pin: cleanPin,
             tipeKaryawan: 'Owner',
             role: 'Owner',
@@ -7858,7 +8019,7 @@ window.handlePinInputAbsensi = (pinVal) => {
             if (statusTugasBadge) {
                 if (duty.isOnDuty) {
                     statusTugasBadge.className = "inline-flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300";
-                    statusTugasBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Sedang Bertugas`;
+                    statusTugasBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Sedang Bertugas`;
                 } else {
                     statusTugasBadge.className = "inline-flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-300";
                     statusTugasBadge.innerHTML = `⚪ Libur`;
@@ -8315,8 +8476,8 @@ window.tesNyalakanKameraInline = async () => {
         const stream = await navigator.mediaDevices.getUserMedia({
             video: {
                 facingMode: window.currentFacingMode,
-                width: { ideal: 640 },
-                height: { ideal: 480 }
+                width: { ideal: 1280 },
+                height: { ideal: 720 }
             },
             audio: false
         });
@@ -8438,8 +8599,8 @@ window.bukaKameraAbsensi = async (staffAbsen, tipeAbsen, pinInput) => {
         const stream = await navigator.mediaDevices.getUserMedia({
             video: {
                 facingMode: window.currentFacingMode,
-                width: { ideal: 640 },
-                height: { ideal: 480 }
+                width: { ideal: 1280 },
+                height: { ideal: 720 }
             },
             audio: false
         });
@@ -8669,45 +8830,12 @@ window.eksekusiSimpanAbsensi = async (staffAbsen, tipeAbsen, fotoBase64) => {
     const tglDatabase = `${yyyy}-${mm}-${dd}`;
     const namaHari = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'][now.getDay()];
 
-    // Deteksi koordinat GPS lokasi staf berdiri saat absen (non-blocking, maks 4.5 detik)
-    let lokasiData = null;
-    try {
-        if (typeof navigator !== 'undefined' && navigator.geolocation && typeof navigator.geolocation.getCurrentPosition === 'function') {
-            lokasiData = await new Promise((resolve) => {
-                let settled = false;
-                const done = (val) => {
-                    if (!settled) { settled = true; resolve(val); }
-                };
-                const timer = setTimeout(() => done(null), 4500);
-                navigator.geolocation.getCurrentPosition(
-                    (pos) => {
-                        clearTimeout(timer);
-                        const lat = Number(pos?.coords?.latitude);
-                        const lng = Number(pos?.coords?.longitude);
-                        const accuracy = Math.round(Number(pos?.coords?.accuracy || 0));
-                        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-                            done({
-                                lat: Number(lat.toFixed(6)),
-                                lng: Number(lng.toFixed(6)),
-                                accuracy,
-                                mapsUrl: `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`,
-                                capturedAt: Date.now()
-                            });
-                        } else {
-                            done(null);
-                        }
-                    },
-                    () => {
-                        clearTimeout(timer);
-                        done(null);
-                    },
-                    { enableHighAccuracy: true, timeout: 4000, maximumAge: 15000 }
-                );
-            });
-        }
-    } catch (_) {
-        lokasiData = null;
-    }
+    // Deteksi koordinat GPS lokasi staf berdiri saat absen (pakai cache segar + fallback jaringan Wi-Fi/Cell + diagnosa alasan jelas)
+    const geoRes = typeof window.ambilLokasiAbsenCerdas === 'function'
+        ? await window.ambilLokasiAbsenCerdas({ forceRefresh: false })
+        : { data: null, reason: 'unsupported' };
+    const lokasiData = geoRes?.data || null;
+    const lokasiReason = geoRes?.reason || (lokasiData ? 'ok' : 'unavailable');
 
     const payloadAbsen = {
         nama: staffAbsen.name || 'Karyawan',
@@ -8722,7 +8850,7 @@ window.eksekusiSimpanAbsensi = async (staffAbsen, tipeAbsen, fotoBase64) => {
         pin: staffAbsen.pin || '',
         foto: fotoBase64 || staffAbsen.photo || staffAbsen.foto || '',
         timestamp: now.getTime(),
-        ...(lokasiData ? { lokasi: lokasiData, lokasiStatus: 'detected' } : { lokasiStatus: 'unavailable' })
+        ...(lokasiData ? { lokasi: lokasiData, lokasiStatus: 'detected', lokasiReason: 'ok' } : { lokasiStatus: 'unavailable', lokasiReason })
     };
 
     // Metadata izin pulang awal jika ada
@@ -8738,7 +8866,7 @@ window.eksekusiSimpanAbsensi = async (staffAbsen, tipeAbsen, fotoBase64) => {
     try {
         // 1. Simpan ke Cache Lokal SEGERA (Instan & Zero-Lag Offline tanpa membengkakkan storage)
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_attendance_local_logs') || '[]');
+            const cached = window.safeStorageGetJson('mainstay_attendance_local_logs', []);
             const localRecord = { ...payloadAbsen };
             // Hindari menyimpan foto base64 raksasa di localStorage browser (kapasitas 5MB)
             if (localRecord.foto && localRecord.foto.length > 5000) {
@@ -9107,7 +9235,7 @@ const applyLayoutFixes = () => {
     const logoIcon = document.getElementById('header-logo-icon');
     let savedLogo = 'logo-192.png';
     try {
-        const cachedSt = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
+        const cachedSt = window.storeSettings || window.safeStorageGetJson('mainstay_store_settings', {});
         if (cachedSt && cachedSt.store_logo) savedLogo = cachedSt.store_logo;
     } catch (e) {}
     if (logoImg) {
@@ -9324,7 +9452,7 @@ const initFirebaseListeners = () => {
                 const statusEl = clockEl.nextElementSibling;
                 if (isStoreOpen) {
                     statusEl.className = "text-[9px] text-green-500 font-bold uppercase tracking-wider";
-                    statusEl.innerHTML = '<i class="fa-solid fa-circle text-[7px] animate-pulse"></i> Buka';
+                    statusEl.innerHTML = '<i class="fa-solid fa-circle text-[7px]"></i> Buka';
                 } else {
                     statusEl.className = "text-[9px] text-red-500 font-bold uppercase tracking-wider";
                     statusEl.innerHTML = '<i class="fa-solid fa-circle text-[7px]"></i> Tutup';
@@ -9451,7 +9579,7 @@ const initFirebaseListeners = () => {
         window._membersListenerInitialized = true;
         onValue(ref(db, 'members'), (snapshot) => {
             window._membersLoaded = true;
-            const deletedCustomerKeys = JSON.parse(localStorage.getItem('mainstay_deleted_customer_keys') || '[]');
+            const deletedCustomerKeys = window.safeStorageGetJson('mainstay_deleted_customer_keys', []);
             if (snapshot.exists() && Object.keys(snapshot.val() || {}).length > 0) {
                 const data = { ...snapshot.val() };
                 deletedCustomerKeys.forEach(k => delete data[k]);
@@ -9476,7 +9604,7 @@ const initFirebaseListeners = () => {
     // 5I. Listener Database: Loyalty Rewards
     onValue(ref(db, 'loyalty_rewards'), (snapshot) => {
         window._loyaltyRewardsLoaded = true;
-        const deletedRewardKeys = JSON.parse(localStorage.getItem('mainstay_deleted_reward_keys') || '[]');
+        const deletedRewardKeys = window.safeStorageGetJson('mainstay_deleted_reward_keys', []);
         if (snapshot.exists() && Object.keys(snapshot.val() || {}).length > 0) {
             const data = { ...snapshot.val() };
             deletedRewardKeys.forEach(k => delete data[k]);
@@ -9946,7 +10074,7 @@ window.initBackOfficeFirebaseListeners = () => {
     // 5H. Listener Database: Non-Members (Tanpa data dummy otomatis saat loading/kosong)
     onValue(ref(db, 'non_members'), (snapshot) => {
         window._nonMembersLoaded = true;
-        const deletedCustomerKeys = JSON.parse(localStorage.getItem('mainstay_deleted_customer_keys') || '[]');
+        const deletedCustomerKeys = window.safeStorageGetJson('mainstay_deleted_customer_keys', []);
         if (snapshot.exists() && Object.keys(snapshot.val() || {}).length > 0) {
             const data = { ...snapshot.val() };
             deletedCustomerKeys.forEach(k => delete data[k]);
@@ -10015,7 +10143,7 @@ window.updateVisualToggle = (statusBuka) => {
         const statusEl = clockEl.nextElementSibling;
         if (isStoreOpen) {
             statusEl.className = "text-[9px] text-green-500 font-bold uppercase tracking-wider";
-            statusEl.innerHTML = '<i class="fa-solid fa-circle text-[7px] animate-pulse"></i> Buka';
+            statusEl.innerHTML = '<i class="fa-solid fa-circle text-[7px]"></i> Buka';
         } else {
             statusEl.className = "text-[9px] text-red-500 font-bold uppercase tracking-wider";
             statusEl.innerHTML = '<i class="fa-solid fa-circle text-[7px]"></i> Tutup';
@@ -10097,7 +10225,7 @@ window.evaluasiJamOperasionalToko = (forceUpdate = false) => {
         return;
     }
 
-    const s = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
+    const s = window.storeSettings || window.safeStorageGetJson('mainstay_store_settings', {});
     
     // Cek toggle nyala/mati fitur otomatis buka tutup toko
     if (s.auto_schedule_active === false) {
@@ -10218,7 +10346,7 @@ window.cekEnterSearch = (event) => {
 };
 
 window.saveRecentSearch = (keyword) => {
-    let recent = JSON.parse(localStorage.getItem('mainstay_recent_searches') || '[]');
+    let recent = window.safeStorageGetJson('mainstay_recent_searches', []);
     // Hapus jika sudah ada agar yang terbaru pindah ke depan
     recent = recent.filter(item => item.toLowerCase() !== keyword.toLowerCase());
     recent.unshift(keyword);
@@ -10233,7 +10361,7 @@ window.renderRecentSearches = () => {
     const list = document.getElementById('recent-search-list');
     if (!container || !list) return;
 
-    const recent = JSON.parse(localStorage.getItem('mainstay_recent_searches') || '[]');
+    const recent = window.safeStorageGetJson('mainstay_recent_searches', []);
     if (recent.length === 0) {
         container.classList.add('hidden');
         return;
@@ -10707,7 +10835,7 @@ window._realBukaModalDetail = (key) => {
     }
     const allM = (typeof window.globalMenus !== 'undefined' && window.globalMenus) 
         || (typeof globalMenus !== 'undefined' && globalMenus) 
-        || JSON.parse(localStorage.getItem('mainstay_cached_menus') || '{}');
+        || window.safeStorageGetJson('mainstay_cached_menus', {});
     const menu = allM[key] || Object.values(allM).find(m => m && (m.id === key || m.key === key));
     if (!menu) return;
 
@@ -11838,7 +11966,7 @@ window.handleAutoApplyVoucherUrl = (voucherCode) => {
 
             // Tampilkan floating toast banner pemberitahuan auto-apply
             const toast = document.createElement('div');
-            toast.className = "fixed bottom-5 left-1/2 -translate-x-1/2 z-[9999] bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-indigo-500/60 flex items-center gap-3 animate-bounce max-w-sm w-[90%]";
+            toast.className = "fixed bottom-5 left-1/2 -translate-x-1/2 z-[9999] bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-indigo-500/60 flex items-center gap-3 scale-in max-w-sm w-[90%]";
             toast.innerHTML = `
                 <div class="w-8 h-8 rounded-xl bg-indigo-500 text-white flex items-center justify-center text-sm font-black shrink-0">
                     <i class="fa-solid fa-ticket"></i>
@@ -12120,7 +12248,7 @@ window.prosesCheckout = async () => {
         window.globalOrders[orderId] = payload;
     }
     try {
-        let savedOrders = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        let savedOrders = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (!Array.isArray(savedOrders)) savedOrders = [];
         savedOrders = savedOrders.filter(o => (o.orderId || o.id) !== orderId);
         savedOrders.unshift(payload);
@@ -12227,7 +12355,7 @@ window.prosesCheckout = async () => {
                 nonMemberPayload: nonMemberSnap
             });
             try {
-                let savedOrders = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+                let savedOrders = window.safeStorageGetJson('mainstay_offline_orders', []);
                 if (Array.isArray(savedOrders)) {
                     savedOrders = savedOrders.map(o => (o && (o.orderId === orderId || o.id === orderId)) ? { ...o, ...payload } : o);
                     localStorage.setItem('mainstay_offline_orders', JSON.stringify(savedOrders));
@@ -12329,7 +12457,7 @@ window.prosesCheckout = async () => {
                         update(ref(db, `orders/${fbKey}`), { firebaseKey: fbKey, synced: true, isOffline: false }).catch(() => {});
                     }
                     try {
-                        let savedOrders = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+                        let savedOrders = window.safeStorageGetJson('mainstay_offline_orders', []);
                         if (Array.isArray(savedOrders)) {
                             savedOrders = savedOrders.map(o => (o && (o.orderId === orderId || o.id === orderId)) ? { ...o, firebaseKey: fbKey, isOffline: false, synced: true } : o);
                             localStorage.setItem('mainstay_offline_orders', JSON.stringify(savedOrders));
@@ -12609,7 +12737,7 @@ window.fetchCustomerQueueEstimate = async (forceRefresh = false) => {
 
     // Gabungkan antrean offline lokal yang belum tersinkron agar estimasi tetap akurat
     try {
-        const offlineSaved = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        const offlineSaved = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(offlineSaved) && offlineSaved.length > 0) {
             const knownIds = new Set(orderEntries.map(o => o && (o.orderId || o.id)).filter(Boolean));
             offlineSaved.forEach(off => {
@@ -12839,7 +12967,7 @@ window.pesanLagiOrder = (orderId) => {
 
     const allMenus = (typeof window.globalMenus !== 'undefined' && window.globalMenus)
         || (typeof globalMenus !== 'undefined' && globalMenus)
-        || JSON.parse(localStorage.getItem('mainstay_cached_menus') || '{}');
+        || window.safeStorageGetJson('mainstay_cached_menus', {});
 
     const rebuiltItems = [];
     const skippedNames = [];
@@ -13485,7 +13613,7 @@ window.checkAndAutoCancelExpiredQrisOrders = async () => {
             }
         });
         try {
-            let saved = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            let saved = window.safeStorageGetJson('mainstay_offline_orders', []);
             saved = saved.map(o => (o && (o.orderId === oCode || o.id === oCode || o.firebaseKey === fbKey)) ? { ...o, ...updatePayload } : o);
             localStorage.setItem('mainstay_offline_orders', JSON.stringify(saved));
         } catch (e) {}
@@ -13782,18 +13910,12 @@ window.switchRoleView = (role) => {
                 }
             }
             
-            // --- PANCINGAN SUPER TOGGLE (ANTI-GAGAL) ---
-            let hitunganPancingan = 0;
-            const paksaSinkron = setInterval(() => {
-                if (typeof window.updateVisualToggle === 'function' && typeof isStoreOpen !== 'undefined') {
-                    window.updateVisualToggle(isStoreOpen);
-                }
-                hitunganPancingan++;
-                if (hitunganPancingan >= 4) {
-                    clearInterval(paksaSinkron);
-                }
-            }, 250); 
-            // ------------------------------------
+            if (typeof window.updateVisualToggle === 'function' && typeof isStoreOpen !== 'undefined') {
+                window.updateVisualToggle(isStoreOpen);
+            }
+            if (typeof window.syncOwnerKasirModeHeaderUI === 'function') {
+                window.syncOwnerKasirModeHeaderUI();
+            }
         }
     
     if (role === 'owner') {
@@ -13864,27 +13986,15 @@ window.prosesLogin = async () => {
     
     try {
         const cleanPin = String(pin || '').trim();
-        const masterPinStr = String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : '888888');
-        let isOwnerLogin = (cleanPin === masterPinStr || cleanPin === '888888');
-        let ownerSessionName = "Owner";
-
-        // 1. Cek Master Owner & Emergency PIN di memori (0ms instan)
-        if (!isOwnerLogin && typeof globalMasterOwner !== 'undefined' && globalMasterOwner) {
-            for (const k in globalMasterOwner) {
-                if (String(globalMasterOwner[k]?.pin || '').trim() === cleanPin) {
-                    isOwnerLogin = true;
-                    ownerSessionName = String(globalMasterOwner[k]?.name || "Owner").replace(/\s*\(\s*master\s*\)/i, '').trim() || "Owner";
-                    break;
-                }
+        let ownerCheck = window._matchOwnerPinInMemory(cleanPin);
+        try {
+            if (!ownerCheck.valid && typeof securityService !== 'undefined' && securityService?.hasCustomOwnerPin?.()) {
+                const secRes = await securityService.verifyOwnerPin(cleanPin, 'Login PIN Manual Owner', '');
+                if (secRes && secRes.ok) ownerCheck = { valid: true, ownerName: 'Owner' };
             }
-        }
-        if (!isOwnerLogin) {
-            const cachedS = window.storeSettings || (typeof window.safeJsonParse === 'function' ? window.safeJsonParse(localStorage.getItem('mainstay_store_settings'), {}) : {});
-            if (cachedS && cachedS.emergency_pin && String(cachedS.emergency_pin).trim() === cleanPin) {
-                isOwnerLogin = true;
-                ownerSessionName = 'Owner';
-            }
-        }
+        } catch (_) {}
+        let isOwnerLogin = ownerCheck.valid;
+        let ownerSessionName = ownerCheck.ownerName || "Owner";
 
         // 2. Cek Staff di memori (0ms instan) sebelum memanggil Firebase
         const findStaff = (mapObj) => {
@@ -14345,7 +14455,7 @@ window.bersihkanOrderanMasukDanDapurBedaHari = async (forceRun = false) => {
 
     // 2. Hapus dari localStorage mainstay_offline_orders
     try {
-        let cachedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        let cachedOffline = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(cachedOffline)) {
             const deleteIds = new Set();
             toDelete.forEach(({ key, order }) => {
@@ -15191,15 +15301,63 @@ window.renderKasirOrders = () => {
                 const toppingItems = (parsedItem.toppingsList || []).filter(Boolean);
                 const customNoteText = (parsedItem.customNotes || []).filter(Boolean).join(' • ');
 
+                const classifyVarianStyle = (txt) => {
+                    const low = String(txt || '').toLowerCase();
+                    if (/(kadar\s*es|no\s*ice|less\s*ice|normal\s*ice|extra\s*ice|more\s*ice|tanpa\s*es|sedikit\s*es|banyak\s*es|\bice\b|\biced\b|\bes\b|dingin)/.test(low)) {
+                        return { valCls: 'text-slate-700', tag: 'Kadar Es', tagCls: 'text-sky-600' };
+                    }
+                    if (/(kadar\s*gula|no\s*sugar|less\s*sugar|normal\s*sugar|half\s*sugar|extra\s*sugar|tanpa\s*gula|sugar|gula|sweet|manis|\b(0|25|30|50|75|100)\s*%)/.test(low)) {
+                        return { valCls: 'text-slate-700', tag: 'Gula', tagCls: 'text-emerald-600' };
+                    }
+                    if (/(pilih\s*ukuran|ukuran|size|small|medium|large|regular|\breg\b|jumbo|\bbig\b|mini|\bxl\b|\bxxl\b|\boz\b|\bcup\b|liter|botol|tall|grande|venti|\b(10|12|14|16|18|22|24|350|500|1000)\s*(oz|ml)\b)/.test(low)) {
+                        return { valCls: 'text-slate-700', tag: 'Ukuran', tagCls: 'text-indigo-600' };
+                    }
+                    if (/(\bhot\b|panas|\bwarm\b|hangat|suhu|temp)/.test(low)) {
+                        return { valCls: 'text-slate-700', tag: 'Suhu', tagCls: 'text-orange-600' };
+                    }
+                    if (/(pedas|level|lvl|spicy)/.test(low)) {
+                        return { valCls: 'text-slate-700', tag: 'Level', tagCls: 'text-fuchsia-600' };
+                    }
+                    if (/(topping|tambahan|extra|add[- ]?on)/.test(low)) {
+                        return { valCls: 'text-slate-700', tag: 'Topping', tagCls: 'text-amber-600' };
+                    }
+                    return { valCls: 'text-slate-700', tag: 'Varian', tagCls: 'text-violet-600' };
+                };
+
+                // Pecah string gabungan seperti "PILIH UKURAN: Regular, KADAR ES: Normal Ice" menjadi pasangan kategori:nilai terpisah
+                const expandedVarianPairs = [];
+                varianItems.forEach((rawEntry) => {
+                    const str = String(rawEntry || '').trim();
+                    if (!str) return;
+                    const parts = str.split(/\s*(?:,|;|\|)\s*(?=[A-Za-zÀ-ÿ0-9\s]{2,28}\s*:)/).map(p => p.trim()).filter(Boolean);
+                    if (parts.length > 0) {
+                        parts.forEach(p => expandedVarianPairs.push(p));
+                    } else {
+                        expandedVarianPairs.push(str);
+                    }
+                });
+
+                const varianHtml = expandedVarianPairs.map((v) => {
+                    const prefixMatch = String(v).match(/^\s*([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9\s\/\-]{0,28}?)\s*:\s*(.+)$/);
+                    if (prefixMatch) {
+                        const rawLabel = prefixMatch[1].trim();
+                        const valueText = prefixMatch[2].trim();
+                        const st = classifyVarianStyle(`${rawLabel} ${valueText}`);
+                        return `<span class="inline-flex items-baseline gap-1 whitespace-normal"><strong class="uppercase tracking-[0.06em] text-[9.5px] font-extrabold font-['Plus_Jakarta_Sans','Inter',sans-serif] ${st.tagCls}">${escHtml(rawLabel)}:</strong><span class="text-[11.5px] font-normal font-['Nunito',sans-serif] leading-snug ${st.valCls}">${escHtml(valueText)}</span></span>`;
+                    }
+                    const st = classifyVarianStyle(v);
+                    return `<span class="inline-flex items-baseline gap-1 whitespace-normal"><strong class="uppercase tracking-[0.06em] text-[9.5px] font-extrabold font-['Plus_Jakarta_Sans','Inter',sans-serif] ${st.tagCls}">${escHtml(st.tag)}:</strong><span class="text-[11.5px] font-normal font-['Nunito',sans-serif] leading-snug ${st.valCls}">${escHtml(v)}</span></span>`;
+                }).join('<span class="text-slate-300 font-normal text-[10px]">·</span>');
+
                 return `
                     <div class="flex justify-between items-start gap-2 text-xs py-1.5 border-b border-gray-100 last:border-0">
-                        <div class="min-w-0 flex-1">
-                            <div class="font-bold text-slate-900 text-[12.5px] leading-snug break-words">
-                                <span class="text-amber-600 font-black tabular-nums mr-1">${itemQty}x</span>${escHtml(parsedItem.cleanName)}
+                        <div class="min-w-0 flex-1 space-y-0.5">
+                            <div class="font-bold text-slate-950 text-[13px] leading-snug break-words font-['Plus_Jakarta_Sans','Inter',sans-serif]">
+                                <span class="text-amber-600 font-extrabold tabular-nums mr-1">${itemQty}x</span>${escHtml(parsedItem.cleanName)}
                             </div>
-                            ${varianItems.length > 0 ? `<div class="mt-0.5 pl-4 text-[11px] font-semibold text-sky-700 leading-relaxed break-words"><span class="uppercase tracking-wide text-[9.5px] font-extrabold text-sky-600 mr-1">Varian:</span>${escHtml(varianItems.join(' • '))}</div>` : ''}
-                            ${toppingItems.length > 0 ? `<div class="mt-0.5 pl-4 text-[11px] font-semibold text-amber-800 leading-relaxed break-words"><span class="uppercase tracking-wide text-[9.5px] font-extrabold text-amber-700 mr-1">Tambahan:</span>+ ${escHtml(toppingItems.join(' • '))}</div>` : ''}
-                            ${customNoteText ? `<div class="mt-0.5 pl-4 text-[10.5px] font-bold italic text-rose-600 leading-relaxed break-words">Catatan: ${escHtml(customNoteText)}</div>` : ''}
+                            ${expandedVarianPairs.length > 0 ? `<div class="pl-4 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 leading-snug break-words">${varianHtml}</div>` : ''}
+                            ${toppingItems.length > 0 ? `<div class="pl-4 flex flex-wrap items-baseline gap-x-1 gap-y-0.5 leading-snug break-words"><strong class="uppercase tracking-[0.06em] text-[9.5px] font-extrabold font-['Plus_Jakarta_Sans','Inter',sans-serif] text-amber-600">Topping:</strong><span class="text-[11.5px] font-normal font-['Nunito',sans-serif] text-slate-700">${escHtml(toppingItems.join(', '))}</span></div>` : ''}
+                            ${customNoteText ? `<div class="pl-4 flex flex-wrap items-baseline gap-x-1 gap-y-0.5 leading-snug break-words"><strong class="uppercase tracking-[0.06em] text-[9.5px] font-extrabold font-['Plus_Jakarta_Sans','Inter',sans-serif] text-rose-600">Catatan:</strong><span class="text-[11px] font-normal italic font-['Nunito',sans-serif] text-slate-700">${escHtml(customNoteText)}</span></div>` : ''}
                         </div>
                         <span class="text-xs font-bold text-gray-600 shrink-0 whitespace-nowrap tabular-nums">
                             ${formatRupiah(itemPrice * itemQty)}
@@ -15653,7 +15811,15 @@ window.renderKasirOrders = () => {
                             <p class="text-[10px] text-gray-400 font-bold"><i class="fa-regular fa-clock mr-1"></i>${orderTimeStr}</p>
                             ${activeKasirTab === 'proses' ? (() => {
                                 const brewStartTs = Number(order.prosesTimestamp) || Number(order.updatedAt) || parseOrderTime(order) || Date.now();
-                                return `<div class="mt-0.5"><span data-kasir-brew-start="${brewStartTs}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-black font-mono tabular-nums">00:00</span></div>`;
+                                const initMins = Math.floor(Math.max(0, Date.now() - brewStartTs) / 60000);
+                                const initSecs = Math.floor(Math.max(0, Date.now() - brewStartTs) / 1000) % 60;
+                                const initBucket = initMins >= 7 ? 'rose' : (initMins >= 4 ? 'amber' : 'emerald');
+                                const initCls = initBucket === 'rose'
+                                    ? 'bg-rose-600 text-white border border-rose-700 shadow-xs racik-urgent-pulse'
+                                    : (initBucket === 'amber'
+                                        ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200');
+                                return `<div class="mt-0.5"><span data-kasir-brew-start="${brewStartTs}" data-brew-bucket="${initBucket}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded ${initCls} text-[10px] font-black font-mono tabular-nums">Racik ${String(initMins).padStart(2, '0')}:${String(initSecs).padStart(2, '0')}</span></div>`;
                             })() : ''}
                             ${diskonNominal > 0 ? `
                                 <p class="text-[9px] text-slate-400 line-through font-bold">${formatRupiah(subtotalKotor)}</p>
@@ -15774,7 +15940,7 @@ window.updateKasirBrewTimers = () => {
         if (el.getAttribute('data-brew-bucket') !== nextBucket) {
             el.setAttribute('data-brew-bucket', nextBucket);
             if (nextBucket === 'rose') {
-                el.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-black font-mono tabular-nums';
+                el.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600 text-white border border-rose-700 shadow-xs text-[10px] font-black font-mono tabular-nums racik-urgent-pulse';
             } else if (nextBucket === 'amber') {
                 el.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black font-mono tabular-nums';
             } else {
@@ -15802,7 +15968,7 @@ window.tanyaDanKirimWaPesanan = (orderKey) => {
     }
     if (!order) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            const cached = window.safeStorageGetJson('mainstay_offline_orders', []);
             order = cached.find(o => (o.orderId || o.id) === orderKey);
         } catch(e) {}
     }
@@ -16155,7 +16321,7 @@ window.updateOrderStatus = async (orderKey, newStatus, opts = {}) => {
         // 1B. Jika belum ada di globalOrders, cari di cache offline
         if (!targetOrder) {
             try {
-                const offlineList = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+                const offlineList = window.safeStorageGetJson('mainstay_offline_orders', []);
                 const foundOff = offlineList.find(o => o && (o.id === safeKey || o.orderId === safeKey || o.firebaseKey === safeKey || String(o.orderId || '').toUpperCase() === safeKey.toUpperCase()));
                 if (foundOff) {
                     targetOrder = { ...foundOff, status: newStatus, updatedAt: nowTs };
@@ -16206,7 +16372,7 @@ window.updateOrderStatus = async (orderKey, newStatus, opts = {}) => {
 
         // 3. Simpan pembaruan status ke cache lokal offline
         try {
-            let saved = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            let saved = window.safeStorageGetJson('mainstay_offline_orders', []);
             let foundInSaved = false;
             saved = saved.map(o => {
                 const matchIds = [safeKey, actualFirebaseKey, targetOrder?.id, targetOrder?.orderId, targetOrder?.firebaseKey].filter(Boolean);
@@ -16562,7 +16728,7 @@ window.eksekusiBatalOrder = async (orderKey, actualFirebaseKey = null, cancelRea
         }
 
         try {
-            let saved = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            let saved = window.safeStorageGetJson('mainstay_offline_orders', []);
             saved = saved.filter(o => o.orderId !== key1 && o.id !== key1 && o.firebaseKey !== key1 && o.orderId !== key2 && o.id !== key2 && o.firebaseKey !== key2);
             localStorage.setItem('mainstay_offline_orders', JSON.stringify(saved));
         } catch (e) {}
@@ -16788,27 +16954,11 @@ window.playPreOrderH1ReminderSound = () => {
     } catch (e) {}
 };
 
-// Suara Singkat Konfirmasi Scan Kartu ID Karyawan
+// Suara Singkat Konfirmasi Scan Kartu ID Karyawan (delegasi ke chime scanner terpadu)
 window.playScanSuccessChime = () => {
-    try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        const ctx = new AudioCtx();
-        if (ctx.state === 'suspended') ctx.resume();
-        const t = ctx.currentTime;
-        [880, 1318.51].forEach((freq, i) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(freq, t + i * 0.09);
-            gain.gain.setValueAtTime(0.22, t + i * 0.09);
-            gain.gain.exponentialRampToValueAtTime(0.001, t + i * 0.09 + 0.2);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(t + i * 0.09);
-            osc.stop(t + i * 0.09 + 0.22);
-        });
-    } catch (e) {}
+    if (typeof window.playScannerBeep === 'function') {
+        window.playScannerBeep('success');
+    }
 };
 
 // ==========================================
@@ -16972,7 +17122,7 @@ window.bukaModalEditPesananMasuk = (orderKey) => {
     }
     if (!order) {
         try {
-            const saved = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            const saved = window.safeStorageGetJson('mainstay_offline_orders', []);
             order = saved.find(o => o.id === orderKey || o.orderId === orderKey || o.firebaseKey === orderKey);
         } catch(e) {}
     }
@@ -17744,7 +17894,7 @@ window.simpanEditPesananMasuk = async () => {
 
     // Update di localStorage offline orders
     try {
-        let saved = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        let saved = window.safeStorageGetJson('mainstay_offline_orders', []);
         saved = saved.map(o => {
             if (o.orderId === orderKey || o.id === orderKey || o.firebaseKey === orderKey ||
                 (targetOrder && (o.id === targetOrder.id || o.orderId === targetOrder.orderId || o.firebaseKey === targetOrder.firebaseKey))) {
@@ -17951,7 +18101,7 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
     
     toast.innerHTML = `
         <div class="w-10 h-10 ${toastIconBg} rounded-full flex items-center justify-center shrink-0">
-            <i class="fa-solid fa-bell animate-bounce"></i>
+            <i class="fa-solid fa-bell"></i>
         </div>
         <div class="flex-1 min-w-0">
             <div class="flex items-center gap-1.5 mb-0.5">
@@ -17964,18 +18114,17 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
             <p class="text-[10px] font-black text-slate-800">${escToast(amount)}</p>
         </div>
     `;
-
     toastContainer.appendChild(toast);
 
-    // Animasi masuk (slide in & pulse)
+    // Animasi masuk (slide in halus tanpa berkedip)
     setTimeout(() => {
         toast.classList.remove('translate-x-full');
-        toast.classList.add('translate-x-0', 'animate-pulse');
+        toast.classList.add('translate-x-0');
     }, 10);
 
     // Hapus toast otomatis setelah 4 detik
     setTimeout(() => {
-        toast.classList.remove('translate-x-0', 'animate-pulse');
+        toast.classList.remove('translate-x-0');
         toast.classList.add('translate-x-full');
         setTimeout(() => {
             toast.remove();
@@ -18015,7 +18164,7 @@ window.updateLiveCashDrawer = () => {
     }
 
     // Perbarui Progres Target Omzet Harian & Tingkatan Bonus Staff di Dashboard Kasir (TANPA modal/HPP/profit owner)
-    const s = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
+    const s = window.storeSettings || window.safeStorageGetJson('mainstay_store_settings', {});
     const activeBid = window.ACTIVE_BRANCH_ID || 'pusat';
     const kasirTargetSummary = typeof window.computeKasirSafeBranchTarget === 'function'
         ? window.computeKasirSafeBranchTarget(activeBid)
@@ -18649,29 +18798,23 @@ window.submitModalPinDarurat = async () => {
         return;
     }
 
-    const masterPin = String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : '888888');
-    let matched = (rawPin === masterPin || rawPin === '888888');
-
-    if (!matched && typeof globalMasterOwner !== 'undefined' && globalMasterOwner) {
-        for (const k in globalMasterOwner) {
-            if (String(globalMasterOwner[k]?.pin || '') === rawPin) {
-                matched = true;
-                break;
+    let matched = Boolean(window._matchOwnerPinInMemory?.(rawPin)?.valid);
+    if (!matched) {
+        try {
+            if (typeof securityService !== 'undefined' && securityService?.hasCustomOwnerPin?.()) {
+                const secRes = await securityService.verifyOwnerPin(rawPin, 'PIN Darurat Owner', '');
+                matched = Boolean(secRes && secRes.ok);
             }
-        }
+        } catch (_) {}
     }
-
     if (!matched) {
         try {
             const ownerSnap = await get(ref(db, 'master_owner'));
             if (ownerSnap.exists()) {
-                const owners = ownerSnap.val() || {};
-                for (const k in owners) {
-                    if (String(owners[k]?.pin || '') === rawPin) {
-                        matched = true;
-                        break;
-                    }
-                }
+                globalMasterOwner = ownerSnap.val() || {};
+                window.globalMasterOwner = globalMasterOwner;
+                window._masterOwnerLoaded = true;
+                matched = Boolean(window._matchOwnerPinInMemory?.(rawPin)?.valid);
             }
         } catch (e) {}
     }
@@ -19265,18 +19408,70 @@ window.openPanel = (panelId) => {
         'panel-analitik': () => { if (typeof window.renderPanelAnalitik === 'function') window.renderPanelAnalitik(); },
         'panel-ojol': () => { if (typeof window.renderPanelAnalitik === 'function') window.renderPanelAnalitik(); },
         'panel-qr-meja': () => {
-            const panelEl = document.getElementById('panel-qr-meja');
-            if (typeof window.renderPanelQrMeja === 'function') {
-                window.renderPanelQrMeja();
+            const panelContainer = document.getElementById('owner-inner-panels-container');
+            const renderQrFallback = (errMsg = '') => {
+                if (!panelContainer) return;
+                const safeDetail = String(errMsg || 'Periksa koneksi internet lalu coba lagi.').replace(/[<>&"]/g, '');
+                panelContainer.innerHTML = `
+                    <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in">
+                        <div class="bg-slate-900 text-white p-4 flex items-center gap-3 shrink-0">
+                            <button type="button" onclick="window.closePanel()" class="w-10 h-10 shrink-0 bg-slate-800 rounded-xl hover:bg-slate-700 transition flex items-center justify-center cursor-pointer">
+                                <i class="fa-solid fa-arrow-left"></i>
+                            </button>
+                            <h2 class="font-black text-base">Generator QR Meja</h2>
+                        </div>
+                        <div class="flex-1 p-6 flex flex-col items-center justify-center text-center gap-3">
+                            <div class="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center text-2xl">
+                                <i class="fa-solid fa-triangle-exclamation"></i>
+                            </div>
+                            <h3 class="text-sm font-black text-slate-900">Gagal membuka Panel QR Meja</h3>
+                            <p class="text-xs text-slate-500 max-w-xs">${safeDetail}</p>
+                            <div class="flex items-center gap-2 mt-2">
+                                <button type="button" onclick="window.openPanel('panel-qr-meja')" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition cursor-pointer">Coba Lagi</button>
+                                <button type="button" onclick="window.location.reload()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black transition cursor-pointer">Muat Ulang</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            };
+            const invokeRenderQr = () => {
+                Promise.resolve().then(() => window.renderPanelQrMeja()).catch((err) => {
+                    console.error('[QR Meja] Gagal render panel:', err);
+                    window.tampilkanNotifikasi?.('Gagal memuat tampilan Panel QR Meja.', 'error');
+                    renderQrFallback(err?.message || 'Terjadi kendala saat menyiapkan generator QR Meja.');
+                });
+            };
+            if (typeof window.renderPanelQrMeja === 'function' && window.qrMejaState) {
+                invokeRenderQr();
                 return;
             }
-            if (panelEl) {
-                panelEl.innerHTML = '<div class="py-12 text-center text-xs font-bold text-slate-500"><i class="fa-solid fa-circle-notch fa-spin text-amber-500 mr-2"></i>Memuat modul QR Meja...</div>';
+            if (panelContainer) {
+                panelContainer.innerHTML = `
+                    <div class="fixed inset-0 bg-slate-50 z-[300] flex flex-col fade-in">
+                        <div class="bg-slate-950 text-white p-4 flex items-center gap-3 shrink-0">
+                            <button type="button" onclick="window.closePanel()" class="w-10 h-10 shrink-0 bg-slate-800 rounded-xl hover:bg-slate-700 transition flex items-center justify-center cursor-pointer">
+                                <i class="fa-solid fa-arrow-left"></i>
+                            </button>
+                            <h2 class="font-black text-base flex items-center gap-2"><i class="fa-solid fa-qrcode text-amber-400"></i> Generator QR Meja</h2>
+                        </div>
+                        <div class="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
+                            <i class="fa-solid fa-circle-notch fa-spin text-amber-500 text-2xl"></i>
+                            <p class="text-xs font-bold text-slate-500">Memuat modul QR Meja...</p>
+                        </div>
+                    </div>
+                `;
             }
             window.ensureQrMejaModule().then(() => {
-                if (typeof window.renderPanelQrMeja === 'function') window.renderPanelQrMeja();
-            }).catch(() => {
-                if (panelEl) panelEl.innerHTML = '<div class="py-10 text-center text-xs font-bold text-rose-600">Gagal memuat modul QR Meja. Silakan coba lagi.</div>';
+                if (typeof window.renderPanelQrMeja === 'function') {
+                    invokeRenderQr();
+                } else {
+                    window.tampilkanNotifikasi?.('Modul QR Meja belum siap digunakan.', 'error');
+                    renderQrFallback('Modul QR Meja belum tersedia setelah dimuat.');
+                }
+            }).catch((err) => {
+                console.error('[QR Meja] Gagal load modul:', err);
+                window.tampilkanNotifikasi?.('Gagal memuat modul QR Meja. Coba muat ulang halaman.', 'error');
+                renderQrFallback('File modul QR Meja gagal dimuat. Jika baru ada pembaruan aplikasi, tekan Muat Ulang.');
             });
         }
     };
@@ -19379,7 +19574,7 @@ window.hapusNode = async (nodeString, dataKey, callbackFunctionName) => {
             if (nodeString === 'menus') {
                 delete globalMenus[dataKey];
                 if (window.globalMenus) delete window.globalMenus[dataKey];
-                const deletedMenuKeys = JSON.parse(localStorage.getItem('mainstay_deleted_menu_keys') || '[]');
+                const deletedMenuKeys = window.safeStorageGetJson('mainstay_deleted_menu_keys', []);
                 if (!deletedMenuKeys.includes(dataKey)) {
                     deletedMenuKeys.push(dataKey);
                     localStorage.setItem('mainstay_deleted_menu_keys', JSON.stringify(deletedMenuKeys));
@@ -19459,7 +19654,7 @@ window.hapusSemuaDummyMenu = async () => {
     });
     if (!okHapusDummy) return;
     const dummyKeys = ['menu_americano', 'menu_thai_tea', 'menu_taro_milk', 'menu_vanilla', 'menu_pukis', 'menu_kopi_susu', 'menu_es_teh', 'menu_matcha'];
-    const deletedMenus = JSON.parse(localStorage.getItem('mainstay_deleted_menu_keys') || '[]');
+    const deletedMenus = window.safeStorageGetJson('mainstay_deleted_menu_keys', []);
     for (const k of dummyKeys) {
         await remove(ref(db, `menus/${k}`)).catch(() => {});
         delete globalMenus[k];
@@ -19578,7 +19773,7 @@ window.renderPanelMenu = () => {
     const availMenusCount = menuKeysList.filter(k => realDbMenus[k].isAvailable !== false).length;
     let totalVarianCount = 0;
     try {
-        const mv = window.masterVarian || JSON.parse(localStorage.getItem('master_varian') || '[]');
+        const mv = window.masterVarian || window.safeStorageGetJson('master_varian', []);
         totalVarianCount = Array.isArray(mv) ? mv.length : 0;
     } catch (e) {}
     const editingTargetName = window.editMenuKeyTarget && realDbMenus[window.editMenuKeyTarget]
@@ -19630,7 +19825,7 @@ window.renderPanelMenu = () => {
                 if (typeof window.resolveTopping === 'function') {
                     return window.resolveTopping(tid).nama;
                 }
-                let masterTop = window.masterTopping || JSON.parse(localStorage.getItem('master_topping')) || [];
+                let masterTop = window.masterTopping || window.safeStorageGetJson('master_topping', []);
                 let match = masterTop.find(mt => mt.id === tid || mt.nama === tid);
                 return match ? (match.name || match.nama) : tid;
             }).join(', ');
@@ -19644,7 +19839,7 @@ window.renderPanelMenu = () => {
                     const res = window.resolveVarian(vid);
                     return res ? (res.name || res.nama) : vid;
                 }
-                let masterVar = window.masterVarian || JSON.parse(localStorage.getItem('master_varian')) || [];
+                let masterVar = window.masterVarian || window.safeStorageGetJson('master_varian', []);
                 let match = masterVar.find(mv => mv.id === vid);
                 return match ? (match.name || match.nama) : vid;
             }).join(', ');
@@ -20724,28 +20919,18 @@ window.simpanDataStaffModal = async () => {
             savedKey = pushedRef?.key || `staff_${Date.now()}`;
         }
 
-        if (typeof globalStaff === 'object' && globalStaff) {
-            globalStaff[savedKey] = { ...dataBaru, id: savedKey };
-        }
-        if (window.globalStaff) {
-            window.globalStaff[savedKey] = { ...dataBaru, id: savedKey };
-        }
-        try { localStorage.setItem('mainstay_cached_staff', JSON.stringify(globalStaff || {})); } catch (e) {}
-
-        if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.upsertBranchStaff === 'function') {
-            await window.mainstayIndexedDB.upsertBranchStaff(branchId, savedKey, { ...dataBaru, id: savedKey });
-        }
-
-        if (typeof window.populateStaffSelectAbsen === 'function') window.populateStaffSelectAbsen();
-        if (typeof window.renderDaftarStatusStafAbsen === 'function') window.renderDaftarStatusStafAbsen();
-        if (typeof window.updateOwnerDashboard === 'function') window.updateOwnerDashboard();
+        await window.syncStaffPayrollStateEverywhere({
+            branchId,
+            staffKey: savedKey,
+            staffPatch: dataBaru,
+            refreshFinanceHub: true
+        });
 
         const wasEdit = !!window.editStaffKeyTarget;
         window.tutupModalStaffHRD();
-        if (typeof window.renderPanelHRD === 'function') window.renderPanelHRD();
         if (typeof window.tampilkanNotifikasi === 'function') {
             window.tampilkanNotifikasi(
-                wasEdit ? `Data staf "${name}" berhasil diperbarui & tersinkron ke IndexedDB.` : `Staf baru "${name}" berhasil ditambahkan & siap digunakan di Absensi.`,
+                wasEdit ? `Data staf "${name}" berhasil diperbarui & tersinkron ke HRD, Absensi & Keuangan.` : `Staf baru "${name}" berhasil ditambahkan & tersinkron ke seluruh modul.`,
                 'success'
             );
         }
@@ -20755,6 +20940,62 @@ window.simpanDataStaffModal = async () => {
         if (btn) {
             btn.disabled = false;
             btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Simpan';
+        }
+    }
+};
+
+// Sinkronisasi terpusat 1 sumber data untuk profil, gaji & uang makan karyawan (HRD <-> Absensi <-> IndexedDB <-> Finance Hub <-> Dashboard)
+window.syncStaffPayrollStateEverywhere = async ({ branchId, staffKey, staffPatch, refreshFinanceHub = true } = {}) => {
+    if (!staffKey || !staffPatch || typeof staffPatch !== 'object') return;
+    const activeBranch = String(window.ACTIVE_BRANCH_ID || 'pusat');
+    const targetBranch = String(branchId || activeBranch || 'pusat');
+    const isActiveBranch = targetBranch === activeBranch;
+
+    if (isActiveBranch) {
+        if (typeof globalStaff === 'object' && globalStaff) {
+            globalStaff[staffKey] = { ...(globalStaff[staffKey] || {}), ...staffPatch, id: staffKey };
+        }
+        if (window.globalStaff && typeof window.globalStaff === 'object') {
+            window.globalStaff[staffKey] = { ...(window.globalStaff[staffKey] || {}), ...staffPatch, id: staffKey };
+        }
+        try { localStorage.setItem('mainstay_cached_staff', JSON.stringify(globalStaff || {})); } catch (e) {}
+    }
+
+    if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.upsertBranchStaff === 'function') {
+        try {
+            const fullRecord = isActiveBranch && globalStaff?.[staffKey] ? globalStaff[staffKey] : { ...staffPatch, id: staffKey };
+            await window.mainstayIndexedDB.upsertBranchStaff(targetBranch, staffKey, fullRecord);
+        } catch (e) {}
+    }
+
+    // Invalidasi & sinkronkan cache Finance Hub secara langsung agar angka gaji/target selalu 1 sumber
+    if (Array.isArray(window._financeHubBundles)) {
+        const bIdx = window._financeHubBundles.findIndex(b => String(b.id || 'pusat') === targetBranch);
+        if (bIdx >= 0) {
+            window._financeHubBundles[bIdx].staff = window._financeHubBundles[bIdx].staff || {};
+            window._financeHubBundles[bIdx].staff[staffKey] = {
+                ...(window._financeHubBundles[bIdx].staff[staffKey] || {}),
+                ...staffPatch
+            };
+        }
+    }
+    window._financeHubLoadedAt = 0;
+
+    if (typeof window.populateStaffSelectAbsen === 'function') window.populateStaffSelectAbsen();
+    if (typeof window.renderDaftarStatusStafAbsen === 'function') window.renderDaftarStatusStafAbsen();
+    if (typeof window.renderPanelHRD === 'function') window.renderPanelHRD();
+    if (typeof window.updateOwnerDashboard === 'function') window.updateOwnerDashboard();
+    if (typeof window.updateLaporanOwner === 'function') window.updateLaporanOwner();
+
+    if (refreshFinanceHub && typeof window.ensureFinanceHubDataState === 'function') {
+        const fhOpen = Boolean(document.getElementById('finance-hub-body') && !document.getElementById('laporan-subview-pusat')?.classList.contains('hidden'));
+        if (fhOpen || window._financeHubActiveTab === 'gaji') {
+            try {
+                await window.ensureFinanceHubDataState(true);
+                if (fhOpen && typeof window.renderFinanceHubTabContent === 'function') {
+                    window.renderFinanceHubTabContent();
+                }
+            } catch (e) {}
         }
     }
 };
@@ -20798,6 +21039,12 @@ window.simpanDataStaffBaru = async () => {
     }
 
     const branchId = String(window.ACTIVE_BRANCH_ID || 'pusat');
+    const existingStaff = window.editStaffKeyTarget ? (globalStaff?.[window.editStaffKeyTarget] || {}) : {};
+    const makanInputEl = document.getElementById('fm-staff-uang-makan');
+    const preservedUangMakan = makanInputEl
+        ? Math.max(0, Math.round(Number(makanInputEl.value || 0)))
+        : Math.max(0, Math.round(Number(existingStaff.uangMakanHarian || 0)));
+
     const dataBaru = {
         name: name,
         nama: name,
@@ -20810,10 +21057,12 @@ window.simpanDataStaffBaru = async () => {
         shiftOut: document.getElementById('fm-staff-shift-out')?.value || '16:00',
         payType: document.getElementById('fm-staff-pay-type')?.value || 'Per Bulan',
         salary: document.getElementById('fm-staff-salary')?.value.trim() || '',
+        uangMakanHarian: preservedUangMakan,
         target: document.getElementById('fm-staff-target')?.value.trim() || '',
         bank: document.getElementById('fm-staff-bank')?.value.trim() || '',
         rekening: document.getElementById('fm-staff-rekening')?.value.trim() || '',
-        branchId: branchId
+        branchId: branchId,
+        updatedAt: Date.now()
     };
 
     try {
@@ -20822,15 +21071,16 @@ window.simpanDataStaffBaru = async () => {
             await update(ref(db, `staff/${savedKey}`), dataBaru);
             window.editStaffKeyTarget = null;
         } else {
+            dataBaru.createdAt = Date.now();
             const pushedRef = await push(ref(db, 'staff'), dataBaru);
             savedKey = pushedRef?.key || `staff_${Date.now()}`;
         }
-        if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.upsertBranchStaff === 'function') {
-            await window.mainstayIndexedDB.upsertBranchStaff(branchId, savedKey, dataBaru);
-        }
-        if (typeof window.populateStaffSelectAbsen === 'function') window.populateStaffSelectAbsen();
-        if (typeof window.renderDaftarStatusStafAbsen === 'function') window.renderDaftarStatusStafAbsen();
-        if (typeof window.renderPanelHRD === 'function') window.renderPanelHRD();
+        await window.syncStaffPayrollStateEverywhere({
+            branchId,
+            staffKey: savedKey,
+            staffPatch: dataBaru,
+            refreshFinanceHub: true
+        });
     } catch(e) {
         alert("Gagal terhubung ke database!");
         if(typeof window.renderPanelHRD === 'function') window.renderPanelHRD();
@@ -21079,6 +21329,48 @@ window._generateIdCardQrDataUrl = async (key, staffObj, size = 320) => {
     return '';
 };
 
+window._getIdCardThemeByRole = (roleStr) => {
+    const r = String(roleStr || '').toLowerCase();
+    if (/(owner|pemilik|master|founder|direktur|manager|manajer)/.test(r)) {
+        return {
+            gradFrom: '#0f172a', gradMid: '#78350f', gradTo: '#b45309',
+            twGrad: 'from-slate-950 via-amber-900 to-amber-700',
+            accentHex: '#f59e0b', accentSoft: '#fef3c7', accentText: '#92400e',
+            tagBg: 'bg-amber-100', tagText: 'text-amber-900', tagBorder: 'border-amber-300',
+            ringHex: '#f59e0b', cornerHex: '#d97706', labelColor: '#fde68a', subColor: '#fef3c7',
+            dotColor: '#f59e0b', icon: 'fa-crown'
+        };
+    }
+    if (/(kasir|cashier|front|pelayan|admin)/.test(r)) {
+        return {
+            gradFrom: '#0f172a', gradMid: '#1d4ed8', gradTo: '#0891b2',
+            twGrad: 'from-slate-950 via-blue-700 to-cyan-600',
+            accentHex: '#06b6d4', accentSoft: '#cffafe', accentText: '#155e75',
+            tagBg: 'bg-sky-100', tagText: 'text-sky-900', tagBorder: 'border-sky-300',
+            ringHex: '#38bdf8', cornerHex: '#0284c7', labelColor: '#7dd3fc', subColor: '#e0f2fe',
+            dotColor: '#22c55e', icon: 'fa-cash-register'
+        };
+    }
+    if (/(barista|kitchen|dapur|cook|chef|brewer|produksi)/.test(r)) {
+        return {
+            gradFrom: '#042f2e', gradMid: '#0f766e', gradTo: '#059669',
+            twGrad: 'from-teal-950 via-teal-700 to-emerald-600',
+            accentHex: '#10b981', accentSoft: '#d1fae5', accentText: '#065f46',
+            tagBg: 'bg-emerald-100', tagText: 'text-emerald-900', tagBorder: 'border-emerald-300',
+            ringHex: '#34d399', cornerHex: '#059669', labelColor: '#6ee7b7', subColor: '#d1fae5',
+            dotColor: '#10b981', icon: 'fa-mug-hot'
+        };
+    }
+    return {
+        gradFrom: '#1e1b4b', gradMid: '#4f46e5', gradTo: '#a21caf',
+        twGrad: 'from-indigo-950 via-indigo-600 to-fuchsia-700',
+        accentHex: '#a855f7', accentSoft: '#f3e8ff', accentText: '#6b21a8',
+        tagBg: 'bg-indigo-100', tagText: 'text-indigo-900', tagBorder: 'border-indigo-300',
+        ringHex: '#c084fc', cornerHex: '#6366f1', labelColor: '#fde047', subColor: '#e0e7ff',
+        dotColor: '#22c55e', icon: 'fa-id-badge'
+    };
+};
+
 window.bukaModalIdCardKaryawan = async (key) => {
     const effectiveMap = typeof window.getEffectiveBranchStaffMap === 'function' ? window.getEffectiveBranchStaffMap() : (globalStaff || {});
     const s = effectiveMap[key] || globalStaff?.[key];
@@ -21086,11 +21378,12 @@ window.bukaModalIdCardKaryawan = async (key) => {
 
     document.getElementById('modal-id-card-karyawan')?.remove();
     const brand = window._getIdCardBrandInfo();
-    const qrUrl = await window._generateIdCardQrDataUrl(key, s, 320);
+    const qrUrl = await window._generateIdCardQrDataUrl(key, s, 360);
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const photo = s.photo || s.foto || s.avatar || 'logo-192.png';
     const roleLabel = s.tipeKaryawan || s.role || 'Staff';
-    const shiftTxt = s.shiftIn ? `${s.shiftIn}–${s.shiftOut || '16:00'} WIB` : 'Sesuai Jadwal';
+    const theme = window._getIdCardThemeByRole(roleLabel);
+    const shiftTxt = s.shiftIn ? `${s.shiftIn}–${s.shiftOut || '16:00'}` : 'Jadwal';
     const codeShort = String(key).replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase() || 'STAFF';
 
     const modalHtml = `
@@ -21098,35 +21391,62 @@ window.bukaModalIdCardKaryawan = async (key) => {
         <div class="bg-white w-full max-w-sm rounded-3xl overflow-hidden shadow-2xl border border-slate-200 flex flex-col max-h-[92vh]">
             <div class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between gap-2 shrink-0">
                 <div class="min-w-0">
-                    <h3 class="text-sm font-black truncate">Kartu ID Karyawan</h3>
-                    <p class="text-[10px] text-purple-300 font-semibold truncate">Scan untuk absen cepat tanpa ketik PIN</p>
+                    <h3 class="text-sm font-black truncate font-['Plus_Jakarta_Sans','Inter',sans-serif]">Kartu ID Karyawan</h3>
+                    <p class="text-[10px] text-amber-300 font-semibold truncate">Modern ID Pass • Scan untuk absen instan</p>
                 </div>
                 <button type="button" onclick="document.getElementById('modal-id-card-karyawan')?.remove()" class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer shrink-0">
                     <i class="fa-solid fa-xmark text-sm"></i>
                 </button>
             </div>
-            <div class="p-4 overflow-y-auto flex justify-center bg-slate-100">
-                <div class="w-[260px] rounded-2xl overflow-hidden shadow-xl border border-slate-200 bg-white flex flex-col text-center">
-                    <div class="bg-gradient-to-br from-slate-900 via-purple-900 to-indigo-900 text-white px-4 pt-3.5 pb-7 relative">
-                        <div class="w-8 h-1 rounded-full bg-white/30 mx-auto mb-2.5"></div>
-                        <p class="text-[11px] font-black tracking-widest uppercase text-amber-300 truncate">${esc(brand.storeTitle)}</p>
-                        <p class="text-[9.5px] font-semibold text-purple-200 truncate">${esc(brand.branchName)}</p>
+            <div class="p-5 overflow-y-auto flex justify-center bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200">
+                <div class="w-[276px] rounded-[26px] overflow-hidden shadow-[0_24px_50px_-15px_rgba(15,23,42,0.38)] border border-white/80 bg-white flex flex-col text-center relative">
+                    <div class="bg-gradient-to-br ${theme.twGrad} text-white px-4 pt-3 pb-[66px] relative overflow-hidden">
+                        <div class="absolute -top-8 -right-8 w-28 h-28 rounded-full bg-white/10"></div>
+                        <div class="absolute -bottom-6 -left-6 w-20 h-20 rounded-full bg-white/10"></div>
+                        <div class="absolute top-6 right-5 w-3.5 h-3.5 rounded-full" style="background:${theme.accentHex}; opacity:0.6;"></div>
+                        <div class="w-12 h-2 rounded-full bg-slate-950/35 border border-white/30 mx-auto mb-3 shadow-inner relative z-10"></div>
+                        <div class="relative z-10 flex items-center justify-center gap-2 mb-1.5">
+                            <span class="w-7 h-7 rounded-xl bg-white p-1 shadow-md flex items-center justify-center shrink-0">
+                                <img src="${esc(brand.logo || brand.storeLogo || 'logo-192.png')}" onerror="this.src='logo-192.png'" class="w-full h-full object-contain">
+                            </span>
+                            <p class="text-[12px] font-black tracking-[0.13em] uppercase truncate font-['Plus_Jakarta_Sans','Inter',sans-serif]" style="color:${theme.labelColor};">${esc(brand.storeTitle)}</p>
+                        </div>
+                        <div class="relative z-10 flex justify-center">
+                            <span class="inline-block px-3 py-0.5 rounded-full bg-white/15 border border-white/20 text-[9px] font-bold tracking-wide truncate max-w-[220px]" style="color:${theme.subColor};">${esc(brand.branchName)}</span>
+                        </div>
+                        <div class="absolute inset-x-0 -bottom-px h-5 bg-white rounded-t-[24px]"></div>
                     </div>
-                    <div class="w-20 h-20 rounded-full border-4 border-white shadow-md bg-slate-100 mx-auto -mt-10 overflow-hidden relative z-10">
-                        <img src="${esc(photo)}" onerror="this.src='logo-192.png'" class="w-full h-full object-cover">
+                    <div class="relative z-10 mx-auto -mt-[46px] w-[86px] h-[86px]">
+                        <div class="w-full h-full rounded-full p-1 bg-white shadow-xl">
+                            <div class="w-full h-full rounded-full p-[2.5px]" style="background:linear-gradient(135deg,${theme.gradMid},${theme.accentHex});">
+                                <img src="${esc(photo)}" onerror="this.src='logo-192.png'" class="w-full h-full rounded-full object-cover object-top border-2 border-white bg-slate-100">
+                            </div>
+                        </div>
+                        <span class="absolute bottom-0.5 right-0.5 w-6 h-6 rounded-full border-2 border-white shadow-md flex items-center justify-center text-[10px] text-white" style="background:${theme.dotColor};">
+                            <i class="fa-solid fa-check"></i>
+                        </span>
                     </div>
-                    <div class="px-4 pt-2 pb-4 space-y-2.5">
+                    <div class="px-4 pt-2.5 pb-4 space-y-2.5">
                         <div>
-                            <h4 class="text-base font-black text-slate-900 leading-tight truncate">${esc(s.name || 'Karyawan')}</h4>
-                            <span class="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-black uppercase tracking-wide">${esc(roleLabel)}</span>
+                            <h4 class="text-[19px] font-black text-slate-900 leading-tight truncate font-['Nunito',sans-serif]">${esc(s.name || 'Karyawan')}</h4>
+                            <span class="inline-flex items-center gap-1 mt-1 px-3 py-0.5 rounded-full ${theme.tagBg} ${theme.tagText} border ${theme.tagBorder} text-[10px] font-black uppercase tracking-wider font-['Plus_Jakarta_Sans','Inter',sans-serif]">
+                                <i class="fa-solid ${theme.icon} text-[9px]"></i> ${esc(roleLabel)}
+                            </span>
                         </div>
-                        <div class="p-2 bg-slate-50 rounded-xl border border-slate-200 inline-block mx-auto">
-                            ${qrUrl ? `<img src="${qrUrl}" alt="QR Absensi" class="w-36 h-36 mx-auto rounded-lg">` : '<p class="text-[10px] text-rose-600 p-4">QR gagal dibuat</p>'}
+                        <div class="p-2.5 bg-white rounded-2xl border border-slate-200 shadow-sm inline-flex flex-col items-center mx-auto">
+                            <div class="relative p-2">
+                                <span class="absolute top-0 left-0 w-3.5 h-3.5 border-t-[3px] border-l-[3px] rounded-tl-md" style="border-color:${theme.cornerHex};"></span>
+                                <span class="absolute top-0 right-0 w-3.5 h-3.5 border-t-[3px] border-r-[3px] rounded-tr-md" style="border-color:${theme.cornerHex};"></span>
+                                <span class="absolute bottom-0 left-0 w-3.5 h-3.5 border-b-[3px] border-l-[3px] rounded-bl-md" style="border-color:${theme.cornerHex};"></span>
+                                <span class="absolute bottom-0 right-0 w-3.5 h-3.5 border-b-[3px] border-r-[3px] rounded-br-md" style="border-color:${theme.cornerHex};"></span>
+                                ${qrUrl ? `<img src="${qrUrl}" alt="QR Absensi" class="w-28 h-28 mx-auto rounded-md block">` : '<p class="text-[10px] text-rose-600 p-4">QR gagal dibuat</p>'}
+                            </div>
+                            <span class="mt-1 text-[8.5px] font-black uppercase tracking-[0.18em] text-slate-500">Scan Untuk Absen</span>
                         </div>
-                        <div class="text-[10px] font-bold text-slate-500 flex items-center justify-between border-t border-slate-100 pt-2">
-                            <span>Shift: <b class="text-slate-800">${esc(shiftTxt)}</b></span>
-                            <span class="font-mono text-slate-700">ID-${esc(codeShort)}</span>
-                        </div>
+                    </div>
+                    <div class="px-4 py-2.5 border-t border-slate-100 flex items-center justify-between text-[10px]" style="background:${theme.accentSoft};">
+                        <span class="font-extrabold inline-flex items-center gap-1" style="color:${theme.accentText};"><i class="fa-regular fa-clock"></i> ${esc(shiftTxt)} WIB</span>
+                        <span class="font-mono font-black px-2 py-0.5 rounded-md bg-white/85 text-slate-900 border border-black/5">ID-${esc(codeShort)}</span>
                     </div>
                 </div>
             </div>
@@ -21149,7 +21469,9 @@ window.unduhIdCardPng = async (key) => {
     if (!s) return;
 
     const brand = window._getIdCardBrandInfo();
-    const qrUrl = await window._generateIdCardQrDataUrl(key, s, 420);
+    const roleRaw = s.tipeKaryawan || s.role || 'Staff';
+    const theme = window._getIdCardThemeByRole(roleRaw);
+    const qrUrl = await window._generateIdCardQrDataUrl(key, s, 440);
     const W = 638, H = 1012;
     const canvas = document.createElement('canvas');
     canvas.width = W;
@@ -21159,30 +21481,40 @@ window.unduhIdCardPng = async (key) => {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, W, H);
 
-    // Header gradient
-    const grad = ctx.createLinearGradient(0, 0, W, 290);
-    grad.addColorStop(0, '#0f172a');
-    grad.addColorStop(0.55, '#581c87');
-    grad.addColorStop(1, '#312e81');
+    // Header gradient adaptive per role
+    const headerH = 336;
+    const grad = ctx.createLinearGradient(0, 0, W, headerH);
+    grad.addColorStop(0, theme.gradFrom);
+    grad.addColorStop(0.55, theme.gradMid);
+    grad.addColorStop(1, theme.gradTo);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, 270);
+    ctx.fillRect(0, 0, W, headerH);
 
-    // Lanyard slot
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    // Decorative geometric circles
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
     ctx.beginPath();
-    ctx.roundRect(W / 2 - 48, 30, 96, 16, 8);
+    ctx.arc(W - 40, 35, 130, 0, Math.PI * 2);
     ctx.fill();
+    ctx.beginPath();
+    ctx.arc(30, 270, 90, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = theme.accentHex;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.arc(W - 88, 128, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
 
-    // Brand text
-    ctx.fillStyle = '#fcd34d';
-    ctx.font = 'bold 30px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(brand.storeTitle.toUpperCase(), W / 2, 108);
-    ctx.fillStyle = '#e9d5ff';
-    ctx.font = '600 20px sans-serif';
-    ctx.fillText(brand.branchName, W / 2, 142);
+    // Lanyard punch slot with rim
+    ctx.fillStyle = 'rgba(15,23,42,0.38)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - 54, 26, 108, 22, 11);
+    ctx.fill();
+    ctx.stroke();
 
-    // Load helper
+    // Load & cover/contain helpers
     const loadImg = (src) => new Promise((resolve) => {
         const img = new Image();
         img.crossOrigin = 'anonymous';
@@ -21190,79 +21522,193 @@ window.unduhIdCardPng = async (key) => {
         img.onerror = () => resolve(null);
         img.src = src;
     });
+    const drawImageCover = (img, x, y, w, h, focusY = 0.25) => {
+        const iw = img.naturalWidth || img.width || 1;
+        const ih = img.naturalHeight || img.height || 1;
+        const imgRatio = iw / ih;
+        const boxRatio = w / h;
+        let sx = 0, sy = 0, sw = iw, sh = ih;
+        if (imgRatio > boxRatio) {
+            sw = ih * boxRatio;
+            sx = (iw - sw) / 2;
+        } else {
+            sh = iw / boxRatio;
+            sy = Math.max(0, Math.min(ih - sh, (ih - sh) * focusY));
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+    };
+    const drawImageContain = (img, x, y, w, h) => {
+        const iw = img.naturalWidth || img.width || 1;
+        const ih = img.naturalHeight || img.height || 1;
+        const scale = Math.min(w / iw, h / ih);
+        const dw = iw * scale, dh = ih * scale;
+        ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    };
 
-    // Avatar circle
-    const avatarSrc = s.photo || s.foto || s.avatar || 'logo-192.png';
-    const avImg = await loadImg(avatarSrc);
-    const avR = 90, avY = 265;
-    ctx.save();
-    ctx.fillStyle = '#f1f5f9';
-    ctx.beginPath();
-    ctx.arc(W / 2, avY, avR + 10, 0, Math.PI * 2);
-    ctx.fill();
+    // Store logo pill + title (DEAD-CENTERED as a group)
+    const logoImg = await loadImg(brand.logo || brand.storeLogo || 'logo-192.png');
+    const titleStr = brand.storeTitle.toUpperCase().slice(0, 20);
+    ctx.font = '900 28px "Plus Jakarta Sans", system-ui, sans-serif';
+    const titleW = Math.min(420, ctx.measureText(titleStr).width);
+    const logoBoxSize = 54, logoGap = 16;
+    const groupW = logoBoxSize + logoGap + titleW;
+    const groupStartX = (W - groupW) / 2;
+
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(W / 2, avY, avR + 9, 0, Math.PI * 2);
+    ctx.roundRect(groupStartX, 72, logoBoxSize, logoBoxSize, 14);
     ctx.fill();
+    if (logoImg) {
+        drawImageContain(logoImg, groupStartX + 7, 79, logoBoxSize - 14, logoBoxSize - 14);
+    }
+    ctx.fillStyle = theme.labelColor;
+    ctx.textAlign = 'left';
+    ctx.fillText(titleStr, groupStartX + logoBoxSize + logoGap, 109, 420);
+
+    // Branch pill (well ABOVE avatar ring)
+    ctx.font = '700 17px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    const branchTxt = brand.branchName.slice(0, 34);
+    const bPillW = Math.min(460, Math.max(196, ctx.measureText(branchTxt).width + 44));
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - bPillW / 2, 142, bPillW, 34, 17);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = theme.subColor;
+    ctx.fillText(branchTxt, W / 2, 165);
+
+    // Curved white transition into body
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(0, 290, W, 90, [48, 48, 0, 0]);
+    ctx.fill();
+
+    // Avatar double ring + check dot (top edge at 198 -> 22px clean gap below branch pill at 176!)
+    const avatarSrc = s.photo || s.foto || s.avatar || 'logo-192.png';
+    const avImg = await loadImg(avatarSrc);
+    const avR = 82, avY = 292;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(W / 2, avY, avR + 12, 0, Math.PI * 2);
+    ctx.fill();
+    const ringGrad = ctx.createLinearGradient(W / 2 - avR, avY - avR, W / 2 + avR, avY + avR);
+    ringGrad.addColorStop(0, theme.gradMid);
+    ringGrad.addColorStop(1, theme.accentHex);
+    ctx.fillStyle = ringGrad;
+    ctx.beginPath();
+    ctx.arc(W / 2, avY, avR + 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
     ctx.beginPath();
     ctx.arc(W / 2, avY, avR, 0, Math.PI * 2);
     ctx.clip();
     if (avImg) {
-        ctx.drawImage(avImg, W / 2 - avR, avY - avR, avR * 2, avR * 2);
+        drawImageCover(avImg, W / 2 - avR, avY - avR, avR * 2, avR * 2, 0.22);
     } else {
-        ctx.fillStyle = '#7e22ce';
+        ctx.fillStyle = theme.gradMid;
         ctx.fillRect(W / 2 - avR, avY - avR, avR * 2, avR * 2);
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 64px sans-serif';
+        ctx.font = '900 60px system-ui, sans-serif';
+        ctx.textAlign = 'center';
         ctx.fillText(String(s.name || 'ST').slice(0, 2).toUpperCase(), W / 2, avY + 22);
     }
     ctx.restore();
 
-    // Name & role
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 40px sans-serif';
-    ctx.fillText(String(s.name || 'Karyawan').slice(0, 22), W / 2, 418);
-
-    const roleLabel = String(s.tipeKaryawan || s.role || 'Staff').toUpperCase();
-    ctx.fillStyle = '#f3e8ff';
+    // Verified badge dot
+    ctx.fillStyle = theme.dotColor;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 6;
     ctx.beginPath();
-    ctx.roundRect(W / 2 - 125, 438, 250, 44, 22);
+    ctx.arc(W / 2 + 64, avY + 62, 20, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#6b21a8';
-    ctx.font = 'bold 20px sans-serif';
-    ctx.fillText(roleLabel, W / 2, 467);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 21px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('✓', W / 2 + 64, avY + 69);
 
-    // QR Code box
+    // Name & fun role badge
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '900 42px "Nunito", system-ui, sans-serif';
+    ctx.fillText(String(s.name || 'Karyawan').slice(0, 22), W / 2, 434);
+
+    const roleLabel = String(roleRaw).toUpperCase();
+    ctx.font = '900 20px "Plus Jakarta Sans", system-ui, sans-serif';
+    const rPillW = Math.min(360, Math.max(196, ctx.measureText(roleLabel).width + 60));
+    ctx.fillStyle = theme.accentSoft;
+    ctx.strokeStyle = theme.accentHex;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - rPillW / 2, 456, rPillW, 42, 21);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = theme.accentText;
+    ctx.fillText(roleLabel, W / 2, 484);
+
+    // QR Code card with scanner corner brackets tightly framing ONLY the QR image
+    const qx = W / 2 - 178, qy = 526, qw = 356, qh = 368;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(qx, qy, qw, qh, 28);
+    ctx.fill();
+    ctx.stroke();
+
+    const qrSize = 270;
+    const qrX = W / 2 - qrSize / 2;
+    const qrY = qy + 28;
+    const bLen = 26, bPad = 14;
+    const bx1 = qrX - bPad, by1 = qrY - bPad;
+    const bx2 = qrX + qrSize + bPad, by2 = qrY + qrSize + bPad;
+    ctx.strokeStyle = theme.cornerHex;
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx1, by1 + bLen); ctx.lineTo(bx1, by1); ctx.lineTo(bx1 + bLen, by1);
+    ctx.moveTo(bx2 - bLen, by1); ctx.lineTo(bx2, by1); ctx.lineTo(bx2, by1 + bLen);
+    ctx.moveTo(bx1, by2 - bLen); ctx.lineTo(bx1, by2); ctx.lineTo(bx1 + bLen, by2);
+    ctx.moveTo(bx2 - bLen, by2); ctx.lineTo(bx2, by2); ctx.lineTo(bx2, by2 - bLen);
+    ctx.stroke();
+
     if (qrUrl) {
         const qrImg = await loadImg(qrUrl);
-        if (qrImg) {
-            ctx.fillStyle = '#f8fafc';
-            ctx.strokeStyle = '#cbd5e1';
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            ctx.roundRect(W / 2 - 190, 506, 380, 380, 24);
-            ctx.fill();
-            ctx.stroke();
-            ctx.drawImage(qrImg, W / 2 - 165, 531, 330, 330);
-        }
+        if (qrImg) ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
     }
+    ctx.fillStyle = '#64748b';
+    ctx.font = '800 16px system-ui, sans-serif';
+    ctx.fillText('SCAN UNTUK ABSEN', W / 2, qy + qh - 20);
 
-    // Footer info
+    // Bottom themed footer bar
+    ctx.fillStyle = theme.accentSoft;
+    ctx.fillRect(0, 928, W, H - 928);
     ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(48, 922);
-    ctx.lineTo(W - 48, 922);
+    ctx.moveTo(0, 928);
+    ctx.lineTo(W, 928);
     ctx.stroke();
 
     const shiftTxt = s.shiftIn ? `Shift ${s.shiftIn}–${s.shiftOut || '16:00'} WIB` : 'Sesuai Jadwal';
     const codeShort = String(key).replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase() || 'STAFF';
-    ctx.fillStyle = '#475569';
-    ctx.font = 'bold 20px sans-serif';
+    const idLabel = `ID-${codeShort}`;
+    ctx.fillStyle = theme.accentText;
+    ctx.font = '800 22px system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(shiftTxt, 52, 962);
-    ctx.textAlign = 'right';
-    ctx.fillText(`ID-${codeShort}`, W - 52, 962);
+    ctx.fillText(shiftTxt, 38, 978);
+
+    ctx.font = '900 20px monospace';
+    const idPillW = Math.max(150, ctx.measureText(idLabel).width + 38);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(W - 38 - idPillW, 948, idPillW, 44, 12);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.textAlign = 'center';
+    ctx.fillText(idLabel, W - 38 - idPillW / 2, 977);
 
     const a = document.createElement('a');
     a.href = canvas.toDataURL('image/png');
@@ -21276,46 +21722,83 @@ window.unduhIdCardPng = async (key) => {
 window._buildPrintableIdCardsHtml = (cards) => {
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const brand = window._getIdCardBrandInfo();
-    const cardsHtml = cards.map(c => `
+    const cardsHtml = cards.map(c => {
+        const th = window._getIdCardThemeByRole(c.role);
+        return `
         <div class="card">
-            <div class="head">
+            <div class="head" style="background:linear-gradient(135deg,${th.gradFrom},${th.gradMid},${th.gradTo});">
+                <div class="orb1"></div>
+                <div class="orb2"></div>
                 <div class="slot"></div>
-                <div class="brand">${esc(brand.storeTitle)}</div>
-                <div class="branch">${esc(brand.branchName)}</div>
+                <div class="brand-row">
+                    <span class="logo-pill"><img src="${esc(brand.logo || brand.storeLogo || 'logo-192.png')}" onerror="this.src='logo-192.png'" alt=""></span>
+                    <span class="brand" style="color:${th.labelColor};">${esc(brand.storeTitle)}</span>
+                </div>
+                <div class="branch" style="color:${th.subColor};">${esc(brand.branchName)}</div>
+                <div class="curve"></div>
             </div>
-            <div class="avatar"><img src="${esc(c.photo)}" onerror="this.src='logo-192.png'" alt=""></div>
+            <div class="avatar-wrap">
+                <div class="avatar-ring" style="background:linear-gradient(135deg,${th.gradMid},${th.accentHex});">
+                    <img src="${esc(c.photo)}" onerror="this.src='logo-192.png'" alt="">
+                </div>
+                <span class="dot" style="background:${th.dotColor};">✓</span>
+            </div>
             <div class="body">
                 <div class="name">${esc(c.name)}</div>
-                <div class="role">${esc(c.role)}</div>
-                <div class="qr-box"><img src="${c.qrUrl}" alt="QR"></div>
-                <div class="foot">
-                    <span>Shift: <b>${esc(c.shift)}</b></span>
-                    <span class="mono">ID-${esc(c.code)}</span>
+                <div class="role" style="background:${th.accentSoft};color:${th.accentText};border-color:${th.accentHex};">${esc(c.role)}</div>
+                <div class="qr-box">
+                    <div class="qr-img-wrap">
+                        <span class="c tl" style="border-color:${th.cornerHex};"></span>
+                        <span class="c tr" style="border-color:${th.cornerHex};"></span>
+                        <span class="c bl" style="border-color:${th.cornerHex};"></span>
+                        <span class="c br" style="border-color:${th.cornerHex};"></span>
+                        <img src="${c.qrUrl}" alt="QR">
+                    </div>
+                    <div class="qr-cap">SCAN UNTUK ABSEN</div>
                 </div>
             </div>
-        </div>
-    `).join('');
+            <div class="foot" style="background:${th.accentSoft};color:${th.accentText};">
+                <span>Shift ${esc(c.shift)}</span>
+                <span class="mono">ID-${esc(c.code)}</span>
+            </div>
+        </div>`;
+    }).join('');
 
     return `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Cetak ID Card Karyawan</title>
     <style>
-        *{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;}
-        body{margin:0;padding:14mm;background:#fff;color:#0f172a;}
-        .grid{display:flex;flex-wrap:wrap;gap:8mm;justify-content:flex-start;}
-        .card{width:54mm;height:86mm;border:1px solid #cbd5e1;border-radius:4mm;overflow:hidden;page-break-inside:avoid;break-inside:avoid;display:flex;flex-direction:column;text-align:center;background:#fff;}
-        .head{background:linear-gradient(135deg,#0f172a,#581c87,#312e81);color:#fff;padding:3mm 2mm 6.5mm;}
-        .slot{width:9mm;height:1.4mm;border-radius:1mm;background:rgba(255,255,255,.35);margin:0 auto 2mm;}
-        .brand{font-size:8pt;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:#fcd34d;}
-        .branch{font-size:6.2pt;color:#e9d5ff;margin-top:.5mm;}
-        .avatar{width:14mm;height:14mm;border-radius:999px;border:2.5px solid #fff;margin:-7mm auto 0;overflow:hidden;background:#f1f5f9;}
-        .avatar img{width:100%;height:100%;object-fit:cover;}
-        .body{padding:2mm 3mm 2.5mm;flex:1;display:flex;flex-direction:column;justify-content:space-between;align-items:center;}
-        .name{font-size:9.2pt;font-weight:900;line-height:1.15;color:#0f172a;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-        .role{font-size:6pt;font-weight:800;text-transform:uppercase;background:#f3e8ff;color:#6b21a8;padding:.8mm 2.4mm;border-radius:99px;}
-        .qr-box{border:1px solid #e2e8f0;background:#f8fafc;border-radius:2.5mm;padding:1.6mm;}
-        .qr-box img{width:30mm;height:30mm;display:block;}
-        .foot{width:100%;border-top:1px solid #e2e8f0;padding-top:1.5mm;display:flex;justify-content:space-between;font-size:5.6pt;color:#475569;}
-        .mono{font-family:monospace;font-weight:700;color:#0f172a;}
-        @media print { body{padding:8mm;} }
+        *{box-sizing:border-box;font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;}
+        body{margin:0;padding:12mm;background:#fff;color:#0f172a;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+        .grid{display:flex;flex-wrap:wrap;gap:7mm;justify-content:flex-start;}
+        .card{width:54mm;height:86mm;border:1px solid #cbd5e1;border-radius:4.5mm;overflow:hidden;page-break-inside:avoid;break-inside:avoid;display:flex;flex-direction:column;text-align:center;background:#fff;box-shadow:0 2mm 6mm rgba(15,23,42,.12);}
+        .head{position:relative;color:#fff;padding:2.4mm 2.5mm 11mm;overflow:hidden;}
+        .orb1{position:absolute;top:-5mm;right:-5mm;width:16mm;height:16mm;border-radius:99px;background:rgba(255,255,255,.12);}
+        .orb2{position:absolute;bottom:-4mm;left:-4mm;width:12mm;height:12mm;border-radius:99px;background:rgba(255,255,255,.10);}
+        .slot{position:relative;z-index:2;width:10mm;height:1.8mm;border-radius:1mm;background:rgba(15,23,42,.38);border:.3mm solid rgba(255,255,255,.4);margin:0 auto 2mm;}
+        .brand-row{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;gap:1.2mm;}
+        .logo-pill{width:4.6mm;height:4.6mm;border-radius:1.2mm;background:#fff;padding:.4mm;display:inline-flex;align-items:center;justify-content:center;shrink:0;}
+        .logo-pill img{width:100%;height:100%;object-fit:contain;}
+        .brand{font-size:7.4pt;font-weight:900;letter-spacing:.08em;text-transform:uppercase;}
+        .branch{position:relative;z-index:2;display:inline-block;margin-top:1mm;padding:.3mm 2mm;border-radius:99px;background:rgba(255,255,255,.16);border:.25mm solid rgba(255,255,255,.25);font-size:5.3pt;font-weight:700;max-width:44mm;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+        .curve{position:absolute;left:0;right:0;bottom:-.3mm;height:3.6mm;background:#fff;border-radius:4mm 4mm 0 0;}
+        .avatar-wrap{position:relative;width:14.8mm;height:14.8mm;margin:-8.2mm auto 0;z-index:3;padding:.7mm;border-radius:999px;background:#fff;box-shadow:0 1mm 3mm rgba(15,23,42,.18);}
+        .avatar-ring{width:100%;height:100%;border-radius:999px;padding:.5mm;}
+        .avatar-ring img{width:100%;height:100%;border-radius:999px;object-fit:cover;object-position:center 20%;border:.4mm solid #fff;background:#f1f5f9;}
+        .dot{position:absolute;right:0;bottom:0;width:3.6mm;height:3.6mm;border-radius:99px;border:.5mm solid #fff;color:#fff;font-size:5.2pt;font-weight:900;display:flex;align-items:center;justify-content:center;}
+        .body{padding:1.4mm 3mm 2mm;flex:1;display:flex;flex-direction:column;justify-content:space-between;align-items:center;}
+        .name{font-size:9.4pt;font-weight:900;line-height:1.1;color:#0f172a;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+        .role{font-size:5.6pt;font-weight:900;text-transform:uppercase;letter-spacing:.06em;border:.3mm solid;padding:.55mm 2.6mm;border-radius:99px;}
+        .qr-box{border:.3mm solid #e2e8f0;background:#fff;border-radius:2.5mm;padding:1.6mm 1.6mm 1.2mm;}
+        .qr-img-wrap{position:relative;padding:1.2mm;}
+        .qr-img-wrap img{width:24mm;height:24mm;display:block;margin:0 auto;}
+        .qr-cap{font-size:4.5pt;font-weight:900;letter-spacing:.14em;color:#64748b;margin-top:.8mm;}
+        .c{position:absolute;width:2.5mm;height:2.5mm;border-style:solid;border-width:0;}
+        .tl{top:0;left:0;border-top-width:.6mm;border-left-width:.6mm;border-top-left-radius:1mm;}
+        .tr{top:0;right:0;border-top-width:.6mm;border-right-width:.6mm;border-top-right-radius:1mm;}
+        .bl{bottom:0;left:0;border-bottom-width:.6mm;border-left-width:.6mm;border-bottom-left-radius:1mm;}
+        .br{bottom:0;right:0;border-bottom-width:.6mm;border-right-width:.6mm;border-bottom-right-radius:1mm;}
+        .foot{width:100%;border-top:.3mm solid #e2e8f0;padding:1.8mm 2.8mm;display:flex;align-items:center;justify-content:space-between;font-size:5.4pt;font-weight:800;}
+        .mono{font-family:monospace;font-weight:900;color:#0f172a;background:#fff;padding:.4mm 1.4mm;border-radius:1mm;}
+        @media print { body{padding:7mm;} .card{box-shadow:none;} }
     </style></head><body><div class="grid">${cardsHtml}</div></body></html>`;
 };
 
@@ -21723,7 +22206,7 @@ window.renderPanelHRD = () => {
                                 <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Kredensial Login Master Owner</label>
                                 <input type="text" id="fm-owner-name" placeholder="Nama Lengkap Owner" value="${String(firstOwner?.name || 'Owner').replace(/\s*\(\s*master\s*\)/i, '').trim()}" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:ring-2 focus:ring-amber-400 outline-none transition">
                                 
-                                <input type="text" inputmode="numeric" id="fm-owner-pin" maxlength="6" oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 6)" placeholder="PIN Akses Owner (Wajib 6 Digit Angka, default 888888)" value="${firstOwner?.pin || '888888'}" class="w-full p-3 bg-amber-50/60 border border-amber-200 rounded-xl text-sm font-black text-amber-700 tracking-[0.3em] focus:ring-2 focus:ring-amber-400 outline-none transition text-center">
+                                <input type="text" inputmode="numeric" id="fm-owner-pin" maxlength="6" oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 6)" placeholder="Masukkan 6 Digit PIN Akses Owner" value="${firstOwner?.pin || ''}" class="w-full p-3 bg-amber-50/60 border border-amber-200 rounded-xl text-sm font-black text-amber-700 tracking-[0.3em] focus:ring-2 focus:ring-amber-400 outline-none transition text-center">
                             </div>
 
                             <!-- KONTAK -->
@@ -22955,7 +23438,7 @@ window.buildOwnerInventoryItemsHtml = () => {
         if (isHabis) {
             badgeStatus = `<span class="bg-red-100 text-red-700 border border-red-200 text-[9px] font-black px-2 py-0.5 rounded-md flex items-center gap-1"><i class="fa-solid fa-circle-xmark"></i> STOK HABIS (0)</span>`;
         } else if (isMenipis) {
-            badgeStatus = `<span class="bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 animate-pulse"><i class="fa-solid fa-triangle-exclamation"></i> STOK MENIPIS (Min: ${minQty})</span>`;
+            badgeStatus = `<span class="bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-black px-2 py-0.5 rounded-md flex items-center gap-1"><i class="fa-solid fa-triangle-exclamation"></i> STOK MENIPIS (Min: ${minQty})</span>`;
         } else {
             badgeStatus = `<span class="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1"><i class="fa-solid fa-circle-check"></i> STOK AMAN</span>`;
         }
@@ -24507,7 +24990,7 @@ window.fetchFinancialBundleForScope = async (scope) => {
         if (isCurrentActiveOutlet) {
             const ordersMap = { ...(window._latestOrdersSnapshot || globalOrders || {}) };
             try {
-                const cachedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+                const cachedOffline = window.safeStorageGetJson('mainstay_offline_orders', []);
                 if (Array.isArray(cachedOffline)) {
                     cachedOffline.forEach((o, i) => {
                         if (!o) return;
@@ -26923,12 +27406,20 @@ window.renderFinanceHubTabContent = async () => {
                 <div class="bg-white p-4 rounded-2xl shadow-sm border border-purple-200 space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-purple-100 pb-2.5">
                         <div>
-                            <h3 class="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                                <i class="fa-solid fa-users-gear text-purple-600"></i> Pengaturan Gaji &amp; Uang Makan Harian Staf (Terhubung HRD)
-                            </h3>
-                            <p class="text-[10px] text-slate-500 font-semibold mt-0.5">Edit gaji pokok dan uang makan harian langsung dari sini. Perubahan otomatis masuk ke kalkulasi target omzet dan laporan laba rugi.</p>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h3 class="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                                    <i class="fa-solid fa-users-gear text-purple-600"></i> Pengaturan Gaji &amp; Uang Makan Harian Staf
+                                </h3>
+                                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[9px] font-black uppercase tracking-wider">1 Sumber Data Terpusat</span>
+                            </div>
+                            <p class="text-[10px] text-slate-500 font-semibold mt-0.5">Terhubung langsung ke profil HRD &amp; Absensi. Edit di sini atau di HRD akan mengubah data yang sama dan otomatis masuk ke kalkulasi target omzet serta laba rugi.</p>
                         </div>
-                        <span class="px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-black">${staffRows.length} Karyawan</span>
+                        <div class="flex items-center gap-2">
+                            <span class="px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-black">${staffRows.length} Karyawan</span>
+                            <button type="button" onclick="if (typeof window.openPanel === 'function') window.openPanel('panel-hrd');" class="px-2.5 py-1 rounded-xl bg-slate-900 hover:bg-black text-white text-[10px] font-black cursor-pointer transition active:scale-95 whitespace-nowrap">
+                                <i class="fa-solid fa-id-card mr-1"></i> Kelola Profil di HRD
+                            </button>
+                        </div>
                     </div>
                     <div class="space-y-2.5">
                         ${staffRows.length === 0 ? '<p class="text-xs text-slate-400 italic text-center py-6">Belum ada data staf terdaftar di HRD.</p>' : staffRows.map(s => `
@@ -27200,18 +27691,21 @@ window.simpanGajiStaffDariHub = async (outletId, staffKey) => {
     const payType = document.getElementById(`fh-paytype-${outletId}-${staffKey}`)?.value || 'Per Bulan';
     const salary = Math.max(0, Math.round(Number(document.getElementById(`fh-salary-${outletId}-${staffKey}`)?.value || 0)));
     const uangMakanHarian = Math.max(0, Math.round(Number(document.getElementById(`fh-makan-${outletId}-${staffKey}`)?.value || 0)));
+    const targetBranch = outletId || window.ACTIVE_BRANCH_ID || 'pusat';
+    const patch = { payType, salary, uangMakanHarian, updatedAt: Date.now() };
 
     try {
         const rawRefFn = window._rawFirebaseRef || _firebaseRef;
-        const prefix = (!outletId || outletId === 'pusat') ? '' : `branch_data/${outletId}/`;
-        await update(rawRefFn(db, `${prefix}staff/${staffKey}`), { payType, salary, uangMakanHarian });
-        if ((!outletId || outletId === 'pusat' || outletId === (window.ACTIVE_BRANCH_ID || 'pusat')) && globalStaff?.[staffKey]) {
-            Object.assign(globalStaff[staffKey], { payType, salary, uangMakanHarian });
-            try { localStorage.setItem('mainstay_cached_staff', JSON.stringify(globalStaff)); } catch (e) {}
-        }
-        await window.ensureFinanceHubDataState(true);
+        const prefix = (!targetBranch || targetBranch === 'pusat') ? '' : `branch_data/${targetBranch}/`;
+        await update(rawRefFn(db, `${prefix}staff/${staffKey}`), patch);
+        await window.syncStaffPayrollStateEverywhere({
+            branchId: targetBranch,
+            staffKey,
+            staffPatch: patch,
+            refreshFinanceHub: true
+        });
         if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi('Gaji & uang makan harian karyawan berhasil diperbarui.', 'success');
+            window.tampilkanNotifikasi('Gaji & uang makan tersimpan dan langsung tersinkron ke HRD, Absensi & Keuangan.', 'success');
         }
     } catch (e) {
         console.error('Gagal simpan gaji hub:', e);
@@ -27910,7 +28404,7 @@ window.getOjolAllOrders = () => {
     }
     // 2. Dari cache localStorage offline kasir
     try {
-        const local = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        const local = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(local)) {
             local.forEach(o => {
                 if (o && (o.id || o.orderId)) {
@@ -28971,7 +29465,7 @@ window.unduhGambarQRVoucher = async (voucherId) => {
         link.remove();
 
         const toast = document.createElement('div');
-        toast.className = "fixed bottom-5 left-1/2 -translate-x-1/2 z-[9999] bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-black flex items-center gap-2 animate-bounce";
+        toast.className = "fixed bottom-5 left-1/2 -translate-x-1/2 z-[9999] bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-black flex items-center gap-2 scale-in";
         toast.innerHTML = `<i class="fa-solid fa-circle-check"></i> Gambar QR Voucher "${v.kode}" berhasil diunduh!`;
         document.body.appendChild(toast);
         setTimeout(() => toast?.remove(), 3500);
@@ -29202,7 +29696,7 @@ window.bukaMenuDariCarousel = (menuKeyOrQuery) => {
     }
     const allM = (typeof window.globalMenus !== 'undefined' && window.globalMenus)
         || (typeof globalMenus !== 'undefined' && globalMenus)
-        || JSON.parse(localStorage.getItem('mainstay_cached_menus') || '{}');
+        || window.safeStorageGetJson('mainstay_cached_menus', {});
 
     let matchedKey = '';
     if (allM[qRaw]) {
@@ -30810,7 +31304,7 @@ window.syncStoreHoursText = () => {
 };
 
 window.renderPanelSettings = () => {
-    const rawSettings = window.rawBranchStoreSettings || window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
+    const rawSettings = window.rawBranchStoreSettings || window.storeSettings || window.safeStorageGetJson('mainstay_store_settings', {});
     const s = window.resolveEffectiveBranchSettings ? window.resolveEffectiveBranchSettings(rawSettings) : rawSettings;
     window._tempCarouselSlides = (s.carousel_slides && Array.isArray(s.carousel_slides) && s.carousel_slides.length > 0)
         ? JSON.parse(JSON.stringify(s.carousel_slides))
@@ -31545,8 +32039,13 @@ window.renderPanelSettings = () => {
 
                     <div class="pt-4 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-5">
                         <div class="space-y-2">
-                            <h4 class="text-xs font-semibold text-slate-900">Target Omzet Harian</h4>
-                            <p class="text-[11px] text-slate-500">Tampil sebagai progres pencapaian di dashboard kasir.</p>
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <h4 class="text-xs font-semibold text-slate-900">Target Omzet Harian</h4>
+                                <button type="button" onclick="if (typeof window.openPanel === 'function') window.openPanel('panel-laporan'); setTimeout(() => { if (typeof window.renderPanelLaporan === 'function') window.renderPanelLaporan('pusat', 'target'); }, 80);" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold transition active:scale-95 cursor-pointer whitespace-nowrap">
+                                    <i class="fa-solid fa-layer-group text-[9px]"></i> Atur Bonus Target Omzet →
+                                </button>
+                            </div>
+                            <p class="text-[11px] text-slate-500">Tampil sebagai progres pencapaian &amp; tingkatan bonus staff di dashboard kasir.</p>
                             <input type="number" id="fset-target-omzet-harian" value="${targetOmzetHarian}" placeholder="Contoh: 1500000" min="0" class="${fieldCls} tabular-nums font-semibold">
                         </div>
 
@@ -32260,7 +32759,7 @@ window.renderCarouselSlidesEditor = () => {
 
     const allMenusMap = (typeof window.globalMenus === 'object' && window.globalMenus)
         || (typeof globalMenus === 'object' && globalMenus)
-        || JSON.parse(localStorage.getItem('mainstay_cached_menus') || '{}');
+        || window.safeStorageGetJson('mainstay_cached_menus', {});
     const menuOptions = Object.entries(allMenusMap)
         .filter(([, m]) => m && m.name)
         .sort((a, b) => String(a[1].name || '').localeCompare(String(b[1].name || '')))
@@ -32272,7 +32771,7 @@ window.renderCarouselSlidesEditor = () => {
 
     const allVouchersMap = (typeof window.cachedVouchers === 'object' && window.cachedVouchers)
         || (typeof globalVouchers === 'object' && globalVouchers)
-        || JSON.parse(localStorage.getItem('mainstay_cached_vouchers') || '{}');
+        || window.safeStorageGetJson('mainstay_cached_vouchers', {});
     const voucherOptions = Object.values(allVouchersMap)
         .filter(v => v && (v.kode || v.code))
         .map(v => {
@@ -32933,6 +33432,12 @@ window.simpanSemuaPengaturanToko = async () => {
         window.applyThermalMarginsToCssVars(window.storeSettings);
     }
     if (typeof window.updateLiveCashDrawer === 'function') window.updateLiveCashDrawer();
+    if (typeof window.syncBranchDailyTargetToFinanceConfig === 'function' && Number(payload.target_omzet_harian) >= 0) {
+        const targetBranchId = window.ACTIVE_BRANCH_ID || 'pusat';
+        if (Number(prevSettingsSnap.target_omzet_harian || 0) !== Number(payload.target_omzet_harian || 0)) {
+            window.syncBranchDailyTargetToFinanceConfig(targetBranchId, Number(payload.target_omzet_harian || 0)).catch(() => {});
+        }
+    }
 
     if (receiptFooterUpdated && typeof window.catatLogAktivitas === 'function') {
         const footerPreview = window.getFormattedReceiptFooter(payload);
@@ -34869,7 +35374,7 @@ window.fetchMemberByPhoneRemote = async (rawPhone) => {
     const noZeroPhone = cleanLookup.startsWith('0') ? cleanLookup.slice(1) : cleanLookup;
     const candidateKeys = Array.from(new Set([cleanLookup, rawPhone ? String(rawPhone).trim() : '', cleanDigits, intlPhone, noZeroPhone].filter(Boolean)));
     const deletedKeys = (() => {
-        try { return JSON.parse(localStorage.getItem('mainstay_deleted_customer_keys') || '[]'); } catch (e) { return []; }
+        try { return window.safeStorageGetJson('mainstay_deleted_customer_keys', []); } catch (e) { return []; }
     })();
 
     const cacheAndReturn = (key, data) => {
@@ -35262,7 +35767,7 @@ window.renderPanelMember = () => {
                                 <p class="text-[11px] text-slate-500 font-medium mt-0.5">Konfigurasi perolehan Points per transaksi, minimal belanja, dan template WhatsApp</p>
                             </div>
                             <span class="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 font-black text-[10px] border border-emerald-200 flex items-center gap-1.5">
-                                <i class="fa-solid fa-circle text-[6px] text-emerald-500 animate-pulse"></i> Sistem Aktif
+                                <i class="fa-solid fa-circle text-[6px] text-emerald-500"></i> Sistem Aktif
                             </span>
                         </div>
 
@@ -35615,29 +36120,67 @@ window.renderPanelMember = () => {
             </div>
         </div>
 
-        <!-- MODAL LIHAT QR MEMBER (MASTER OWNER) -->
-        <div id="modal-owner-member-qr" onclick="if(event.target===this) this.classList.add('hidden')" class="hidden fixed inset-0 z-[410] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
-            <div class="bg-white rounded-3xl p-5 w-full max-w-sm shadow-2xl border border-slate-200 space-y-4">
-                <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <!-- MODAL LIHAT KARTU QR MEMBER (MASTER OWNER) -->
+        <div id="modal-owner-member-qr" onclick="if(event.target===this) this.classList.add('hidden')" class="hidden fixed inset-0 z-[410] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+            <div class="bg-white rounded-3xl p-4 sm:p-5 w-full max-w-[460px] shadow-2xl border border-slate-200 space-y-4">
+                <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
                     <h3 class="font-black text-sm text-slate-900 flex items-center gap-2">
-                        <i class="fa-solid fa-qrcode text-amber-600"></i> Kartu QR Member
+                        <i class="fa-solid fa-id-card text-amber-600"></i> Kartu Member
                     </h3>
                     <button type="button" onclick="document.getElementById('modal-owner-member-qr').classList.add('hidden')" class="w-8 h-8 shrink-0 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 flex items-center justify-center font-black cursor-pointer">&times;</button>
                 </div>
-                <div class="bg-gradient-to-br from-amber-50 to-white border border-amber-200 rounded-2xl p-4 text-center space-y-3">
-                    <div class="space-y-0.5">
-                        <p id="owner-qr-member-name" class="text-sm font-black text-slate-900 break-words">Nama Member</p>
-                        <p id="owner-qr-member-phone" class="text-xs font-mono font-bold text-slate-500 tabular-nums">08xxx</p>
-                        <p id="owner-qr-member-tier" class="text-[11px] font-black text-amber-700 pt-0.5">0 Points • Classic</p>
+
+                <!-- Bentuk Fisik Kartu Member -->
+                <div id="owner-member-card-preview" class="w-full rounded-2xl border border-amber-300/80 bg-white shadow-lg overflow-hidden flex items-stretch select-none min-h-[205px] sm:min-h-[222px]">
+                    <!-- Strip Kiri Tier + Brand -->
+                    <div id="owner-qr-card-strip" class="w-[106px] sm:w-[126px] shrink-0 relative overflow-hidden flex flex-col justify-between gap-2 pl-3 pr-5 py-3.5 text-white" style="background: linear-gradient(155deg, #f59e0b 0%, #d97706 55%, #92400e 100%);">
+                        <div class="w-24 h-24 rounded-full bg-white/10 absolute -right-10 top-6 pointer-events-none"></div>
+                        <div class="w-20 h-20 rounded-full bg-black/10 absolute -left-7 bottom-4 pointer-events-none"></div>
+                        <div class="relative z-10 flex flex-col items-start gap-1">
+                            <span class="w-8 h-8 rounded-xl bg-white p-1 shadow-xs flex items-center justify-center">
+                                <img id="owner-qr-card-logo" src="./logo-192.png" alt="Logo" class="w-full h-full object-contain rounded-md" onerror="this.src='./logo-192.png';">
+                            </span>
+                            <span id="owner-qr-card-brand" class="text-[11px] font-black tracking-tight text-white drop-shadow-xs leading-tight break-words mt-0.5">Mainstay</span>
+                            <span id="owner-qr-card-tier-label" class="text-[8px] font-extrabold uppercase tracking-wider text-white/95 leading-tight">Classic Card</span>
+                        </div>
+                        <div class="relative z-10">
+                            <span class="inline-block text-[7.5px] font-black uppercase tracking-widest text-white/90 bg-black/15 px-1.5 py-0.5 rounded-md">Member Card</span>
+                        </div>
                     </div>
-                    <div class="bg-white p-1.5 rounded-xl border border-slate-200 shadow-2xs inline-flex items-center justify-center">
-                        <img id="owner-qr-member-img" src="" alt="QR Member" class="w-48 h-48 object-contain">
+
+                    <!-- Panel Kanan Identitas + QR Code -->
+                    <div class="flex-1 min-w-0 bg-white rounded-l-[1.15rem] -ml-3 relative z-10 pl-4 pr-3.5 py-3.5 flex flex-col justify-between gap-2.5">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0 flex-1">
+                                <p class="text-[8.5px] font-bold uppercase tracking-wider text-slate-400">Pemegang Kartu</p>
+                                <p id="owner-qr-member-name" class="text-sm font-black text-slate-900 leading-tight break-words">Nama Member</p>
+                                <p id="owner-qr-member-phone" class="text-[11px] font-mono font-bold text-slate-500 tabular-nums mt-0.5">08xxx</p>
+                            </div>
+                            <div class="bg-white p-1.5 rounded-xl border border-slate-200 shadow-xs shrink-0 flex flex-col items-center">
+                                <img id="owner-qr-member-img" src="" alt="QR Member" class="w-[88px] h-[88px] sm:w-[100px] sm:h-[100px] object-contain block">
+                                <span class="text-[7px] font-black uppercase tracking-wider text-slate-400 mt-0.5">Scan Kasir</span>
+                            </div>
+                        </div>
+
+                        <div class="pt-2 border-t border-slate-100 flex items-end justify-between gap-2">
+                            <div class="min-w-0">
+                                <p class="text-[8.5px] font-bold uppercase tracking-wider text-slate-400">Saldo Poin</p>
+                                <p id="owner-qr-member-points" class="text-lg font-black text-slate-900 tabular-nums leading-none mt-0.5">0 poin</p>
+                                <p id="owner-qr-member-tier" class="text-[10px] font-extrabold text-amber-700 mt-1">Tingkat Classic</p>
+                            </div>
+                            <div class="text-right shrink-0">
+                                <p class="text-[8px] font-bold uppercase tracking-wider text-slate-400">Masa Berlaku</p>
+                                <p id="owner-qr-member-expiry" class="text-[10px] font-extrabold text-slate-700 tabular-nums mt-0.5">Aktif</p>
+                            </div>
+                        </div>
                     </div>
-                    <p class="text-[10px] font-bold text-slate-500">Scan QR di mesin kasir POS untuk isi/tukar poin otomatis</p>
                 </div>
+
+                <p class="text-[10.5px] font-semibold text-slate-500 text-center">Tunjukkan atau unduh kartu ini untuk scan poin &amp; promo di mesin kasir POS.</p>
+
                 <div class="flex items-center gap-2">
                     <button type="button" onclick="window.unduhQrMemberOwner()" class="flex-1 min-h-[42px] px-4 py-2 rounded-xl text-xs font-black bg-amber-500 hover:bg-amber-600 text-slate-950 transition cursor-pointer flex items-center justify-center gap-1.5">
-                        <i class="fa-solid fa-download"></i> Unduh QR PNG
+                        <i class="fa-solid fa-download"></i> Unduh Kartu PNG
                     </button>
                     <button type="button" onclick="document.getElementById('modal-owner-member-qr').classList.add('hidden')" class="min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer">
                         Tutup
@@ -36301,17 +36844,52 @@ window.bukaModalQrMemberOwner = async (memberKey) => {
         : ((Number(cust.sessions || 0) * 10) + Number(cust.stamps || 0));
     const tierInfoOwner = typeof window.getMemberTierInfo === 'function' ? window.getMemberTierInfo(cust) : null;
     const tierName = tierInfoOwner?.currentTier?.name || (pts >= 40 ? 'Legend' : (pts >= 25 ? 'Master' : (pts >= 10 ? 'Super' : 'Classic')));
+    const tierTheme = tierInfoOwner?.currentTier?.theme || (window.MEMBER_TIER_THEMES && window.MEMBER_TIER_THEMES.gold) || null;
+    const stripGradient = tierTheme?.stripGradient || 'linear-gradient(155deg, #f59e0b 0%, #d97706 55%, #92400e 100%)';
+    const accentTextColor = tierTheme?.accentText || '#b45309';
+
+    const storeSettingsObj = window.storeSettings || window.defaultStoreSettings || {};
+    const storeShortName = String(storeSettingsObj.store_title || storeSettingsObj.store_name || 'Mainstay').split(/\s+/)[0] || 'Mainstay';
+    const storeLogoSrc = storeSettingsObj.receipt_logo || storeSettingsObj.store_logo || './logo-192.png';
+
+    const expiryDays = Number(window.loyaltyConfig?.expiryDays ?? 365);
+    let expiryLabel = 'Aktif Selamanya';
+    if (expiryDays > 0) {
+        const baseTs = Number(cust.lastActive || cust.lastTransactionAt || cust.updatedAt || cust.registeredAt || Date.now());
+        const expDate = new Date(baseTs + (expiryDays * 86400000));
+        const dd = String(expDate.getDate()).padStart(2, '0');
+        const mm = String(expDate.getMonth() + 1).padStart(2, '0');
+        const yyyy = expDate.getFullYear();
+        expiryLabel = Number(cust.lastExpiredPoints || 0) > 0 && Number(cust.points || 0) === 0
+            ? `Reset ${dd}/${mm}/${yyyy}`
+            : `Exp: ${dd}/${mm}/${yyyy}`;
+    }
 
     const modal = document.getElementById('modal-owner-member-qr');
     const nameEl = document.getElementById('owner-qr-member-name');
     const phoneEl = document.getElementById('owner-qr-member-phone');
     const tierEl = document.getElementById('owner-qr-member-tier');
+    const pointsEl = document.getElementById('owner-qr-member-points');
+    const expiryEl = document.getElementById('owner-qr-member-expiry');
+    const stripEl = document.getElementById('owner-qr-card-strip');
+    const brandEl = document.getElementById('owner-qr-card-brand');
+    const tierLabelEl = document.getElementById('owner-qr-card-tier-label');
+    const logoEl = document.getElementById('owner-qr-card-logo');
     const imgEl = document.getElementById('owner-qr-member-img');
     if (!modal || !imgEl) return;
 
     if (nameEl) nameEl.innerText = displayName;
     if (phoneEl) phoneEl.innerText = displayPhone;
-    if (tierEl) tierEl.innerText = `${pts.toLocaleString('id-ID')} Points • Tingkat ${tierName}${tierInfoOwner?.isManualOverride ? ' (Manual)' : ''}`;
+    if (pointsEl) pointsEl.innerText = `${pts.toLocaleString('id-ID')} poin`;
+    if (tierEl) {
+        tierEl.innerText = `Tingkat ${tierName}${tierInfoOwner?.isManualOverride ? ' (Manual)' : ''}`;
+        tierEl.style.color = accentTextColor;
+    }
+    if (expiryEl) expiryEl.innerText = expiryLabel;
+    if (stripEl) stripEl.style.background = stripGradient;
+    if (brandEl) brandEl.innerText = storeShortName;
+    if (tierLabelEl) tierLabelEl.innerText = `${tierName} Card`;
+    if (logoEl) logoEl.src = storeLogoSrc;
 
     const qrPayload = `member:${displayPhone}`;
     let qrUrl = '';
@@ -36319,31 +36897,190 @@ window.bukaModalQrMemberOwner = async (memberKey) => {
         const qrLib = await window.ensureQrCode();
         if (qrLib && typeof qrLib.toDataURL === 'function') {
             qrUrl = await qrLib.toDataURL(qrPayload, {
-                width: 420,
+                width: 480,
                 margin: 1,
                 errorCorrectionLevel: 'M',
                 color: { dark: '#0f172a', light: '#ffffff' }
             });
         } else {
-            qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=1&data=${encodeURIComponent(qrPayload)}`;
+            qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=420x420&margin=1&data=${encodeURIComponent(qrPayload)}`;
         }
     } catch (e) {
-        qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=1&data=${encodeURIComponent(qrPayload)}`;
+        qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=420x420&margin=1&data=${encodeURIComponent(qrPayload)}`;
     }
     imgEl.src = qrUrl;
-    window._ownerActiveQrDownload = { url: qrUrl, name: displayName, phone: displayPhone };
+    window._ownerActiveQrDownload = {
+        url: qrUrl,
+        name: displayName,
+        phone: displayPhone,
+        points: pts,
+        tierName,
+        expiryLabel,
+        storeShortName,
+        storeLogoSrc,
+        stripGradient,
+        accentTextColor
+    };
     modal.classList.remove('hidden');
 };
 
-window.unduhQrMemberOwner = () => {
+window.unduhQrMemberOwner = async () => {
     const info = window._ownerActiveQrDownload;
     if (!info || !info.url) return;
-    const a = document.createElement('a');
-    a.href = info.url;
-    a.download = `qr-member-${(info.phone || 'member').replace(/[^0-9a-zA-Z_-]/g, '')}.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+
+    const triggerDownload = (href, filename) => {
+        const a = document.createElement('a');
+        a.href = href;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    };
+    const safePhone = (info.phone || 'member').replace(/[^0-9a-zA-Z_-]/g, '');
+    const fileName = `kartu-member-${safePhone}.png`;
+
+    try {
+        const loadImg = (src) => new Promise((resolve) => {
+            if (!src) return resolve(null);
+            const im = new Image();
+            im.crossOrigin = 'anonymous';
+            im.onload = () => resolve(im);
+            im.onerror = () => resolve(null);
+            im.src = src;
+        });
+
+        const [qrImg, logoImg] = await Promise.all([
+            loadImg(info.url),
+            loadImg(info.storeLogoSrc || './logo-192.png')
+        ]);
+
+        const W = 1080;
+        const H = 640;
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext('2d');
+
+        // Card outer clip
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.roundRect(0, 0, W, H, 42);
+        ctx.fill();
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(0, 0, W, H, 42);
+        ctx.clip();
+
+        // Parse strip gradient stops safely
+        const hexMatches = String(info.stripGradient || '').match(/#[0-9a-fA-F]{3,8}/g) || ['#f59e0b', '#d97706', '#92400e'];
+        const grad = ctx.createLinearGradient(0, 0, 320, H);
+        grad.addColorStop(0, hexMatches[0] || '#f59e0b');
+        grad.addColorStop(0.55, hexMatches[1] || hexMatches[0] || '#d97706');
+        grad.addColorStop(1, hexMatches[2] || hexMatches[1] || hexMatches[0] || '#92400e');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 330, H);
+
+        // Decorative translucent circles
+        ctx.fillStyle = 'rgba(255,255,255,0.10)';
+        ctx.beginPath(); ctx.arc(280, 190, 110, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(0,0,0,0.08)';
+        ctx.beginPath(); ctx.arc(40, 520, 120, 0, Math.PI * 2); ctx.fill();
+
+        // Brand Logo + Name on strip
+        if (logoImg) {
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.roundRect(44, 52, 86, 86, 20); ctx.fill();
+            ctx.drawImage(logoImg, 54, 62, 66, 66);
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 38px Nunito, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(String(info.storeShortName || 'Mainstay').slice(0, 16), 44, 192);
+        ctx.font = '800 22px Nunito, system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.fillText(`${String(info.tierName || 'Classic').toUpperCase()} CARD`, 44, 228);
+
+        ctx.fillStyle = 'rgba(0,0,0,0.18)';
+        ctx.beginPath(); ctx.roundRect(44, H - 96, 178, 42, 10); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 18px Nunito, system-ui, sans-serif';
+        ctx.fillText('MEMBER CARD', 62, H - 69);
+
+        // Curved white right panel overlap
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.roundRect(286, 0, W - 286, H, [42, 0, 0, 42]); ctx.fill();
+
+        // Member Identity
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '800 19px Nunito, system-ui, sans-serif';
+        ctx.fillText('PEMEGANG KARTU', 340, 88);
+
+        ctx.fillStyle = '#0f172a';
+        let nameSize = 46;
+        ctx.font = `900 ${nameSize}px Nunito, system-ui, sans-serif`;
+        const memberNameTxt = String(info.name || 'Member');
+        while (nameSize > 26 && ctx.measureText(memberNameTxt).width > 395) {
+            nameSize -= 2;
+            ctx.font = `900 ${nameSize}px Nunito, system-ui, sans-serif`;
+        }
+        ctx.fillText(memberNameTxt, 340, 146);
+
+        ctx.fillStyle = '#475569';
+        ctx.font = '700 30px ui-monospace, monospace';
+        ctx.fillText(String(info.phone || ''), 340, 198);
+
+        // QR Frame on right
+        const qrBoxX = 762;
+        const qrBoxY = 66;
+        const qrBoxS = 264;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.roundRect(qrBoxX, qrBoxY, qrBoxS, qrBoxS + 42, 24); ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.stroke();
+        if (qrImg) ctx.drawImage(qrImg, qrBoxX + 18, qrBoxY + 18, qrBoxS - 36, qrBoxS - 36);
+        ctx.fillStyle = '#64748b';
+        ctx.font = '800 18px Nunito, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('SCAN DI KASIR POS', qrBoxX + qrBoxS / 2, qrBoxY + qrBoxS + 22);
+
+        // Divider line
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(340, 428); ctx.lineTo(1024, 428); ctx.stroke();
+
+        // Points & Expiry
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '800 19px Nunito, system-ui, sans-serif';
+        ctx.fillText('SALDO POIN', 340, 474);
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '900 58px Nunito, system-ui, sans-serif';
+        ctx.fillText(`${Number(info.points || 0).toLocaleString('id-ID')} poin`, 340, 536);
+        ctx.fillStyle = info.accentTextColor || '#b45309';
+        ctx.font = '800 24px Nunito, system-ui, sans-serif';
+        ctx.fillText(`Tingkat ${info.tierName || 'Classic'}`, 340, 578);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '800 19px Nunito, system-ui, sans-serif';
+        ctx.fillText('MASA BERLAKU', 1024, 474);
+        ctx.fillStyle = '#334155';
+        ctx.font = '900 28px Nunito, system-ui, sans-serif';
+        ctx.fillText(String(info.expiryLabel || 'Aktif'), 1024, 520);
+
+        ctx.restore();
+
+        // Outer border
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 8;
+        ctx.beginPath(); ctx.roundRect(4, 4, W - 8, H - 8, 40); ctx.stroke();
+
+        triggerDownload(canvas.toDataURL('image/png'), fileName);
+    } catch (_) {
+        triggerDownload(info.url, fileName);
+    }
 };
 
 window.accMemberPendingPOS = async (memberKey) => {
@@ -36938,7 +37675,7 @@ window.hapusCustomer = async (key, isMember) => {
             const path = isMember ? `members/${key}` : `non_members/${key}`;
             await remove(ref(db, path));
             
-            const deletedCustomerKeys = JSON.parse(localStorage.getItem('mainstay_deleted_customer_keys') || '[]');
+            const deletedCustomerKeys = window.safeStorageGetJson('mainstay_deleted_customer_keys', []);
             if (!deletedCustomerKeys.includes(key)) {
                 deletedCustomerKeys.push(key);
                 localStorage.setItem('mainstay_deleted_customer_keys', JSON.stringify(deletedCustomerKeys));
@@ -37636,7 +38373,7 @@ window.batchHapusCustomer = async () => {
         confirmText: "Ya, Hapus Massal",
         isDanger: true,
         onConfirm: async () => {
-            const deletedCustomerKeys = JSON.parse(localStorage.getItem('mainstay_deleted_customer_keys') || '[]');
+            const deletedCustomerKeys = window.safeStorageGetJson('mainstay_deleted_customer_keys', []);
             for (const key of keys) {
                 const path = isMember ? `members/${key}` : `non_members/${key}`;
                 await remove(ref(db, path));
@@ -38047,7 +38784,7 @@ window.hapusRewardTier = async (id) => {
         isDanger: true,
         onConfirm: async () => {
             await remove(ref(db, `loyalty_rewards/${id}`));
-            const deletedRewardKeys = JSON.parse(localStorage.getItem('mainstay_deleted_reward_keys') || '[]');
+            const deletedRewardKeys = window.safeStorageGetJson('mainstay_deleted_reward_keys', []);
             if (!deletedRewardKeys.includes(id)) {
                 deletedRewardKeys.push(id);
                 localStorage.setItem('mainstay_deleted_reward_keys', JSON.stringify(deletedRewardKeys));
@@ -38084,7 +38821,7 @@ window.hapusSemuaDataDummy = async () => {
         const sampleNonMemberKeys = Object.keys(DEFAULT_SAMPLE_NON_MEMBERS || {});
         const sampleRewardKeys = Object.keys(initialDefaultLoyaltyRewards || {});
 
-        const deletedCustomerKeys = JSON.parse(localStorage.getItem('mainstay_deleted_customer_keys') || '[]');
+        const deletedCustomerKeys = window.safeStorageGetJson('mainstay_deleted_customer_keys', []);
         for (const k of sampleMemberKeys) {
             try { await remove(ref(db, `members/${k}`)); } catch(e) {}
             if (!deletedCustomerKeys.includes(k)) deletedCustomerKeys.push(k);
@@ -38100,7 +38837,7 @@ window.hapusSemuaDataDummy = async () => {
         localStorage.setItem('mainstay_deleted_customer_keys', JSON.stringify(deletedCustomerKeys));
         localStorage.setItem('mainstay_members_initialized', 'true');
 
-        const deletedRewardKeys = JSON.parse(localStorage.getItem('mainstay_deleted_reward_keys') || '[]');
+        const deletedRewardKeys = window.safeStorageGetJson('mainstay_deleted_reward_keys', []);
         for (const k of sampleRewardKeys) {
             try { await remove(ref(db, `loyalty_rewards/${k}`)); } catch(e) {}
             if (!deletedRewardKeys.includes(k)) deletedRewardKeys.push(k);
@@ -39103,25 +39840,32 @@ window.mainstayBackupEngine = {
             const todayStr = this._getLocalDateKey(now);
             const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
             if (sched.enabled && sched.lastRunDate !== todayStr && nowHHMM >= sched.time) {
-                this.saveDailySchedule({ lastRunDate: todayStr });
                 this.saveBackup({
                     source: 'daily_schedule',
                     target: sched.target,
                     silent: true,
                     interactiveDrive: false
                 }).then((res) => {
+                    const hasToken = Boolean(window.googleDriveAuth?.getAccessToken?.());
+                    const targetOk = sched.target === 'cloud'
+                        ? Boolean(res?.cloudSaved)
+                        : sched.target === 'drive'
+                            ? Boolean(res?.driveSaved)
+                            : Boolean(res?.driveSaved || (res?.cloudSaved && !hasToken));
+                    if (targetOk) {
+                        this.saveDailySchedule({ lastRunDate: todayStr });
+                    }
                     this._setDailyStatus({
                         date: todayStr,
                         at: Date.now(),
                         target: sched.target,
-                        cloudSaved: res.cloudSaved,
-                        driveSaved: res.driveSaved,
-                        localSaved: res.localSaved,
-                        error: res.driveError || ''
+                        cloudSaved: Boolean(res?.cloudSaved),
+                        driveSaved: Boolean(res?.driveSaved),
+                        localSaved: Boolean(res?.localSaved),
+                        error: res?.driveError || ''
                     });
-                    const hasToken = Boolean(window.googleDriveAuth?.getAccessToken?.());
-                    if ((sched.target === 'drive' || sched.target === 'both') && !res.driveSaved && hasToken) {
-                        this.recordDriveFailure(res.driveError || 'Backup harian ke Google Drive gagal.', { source: 'daily_schedule', target: sched.target });
+                    if ((sched.target === 'drive' || sched.target === 'both') && !res?.driveSaved && hasToken) {
+                        this.recordDriveFailure(res?.driveError || 'Backup harian ke Google Drive gagal.', { source: 'daily_schedule', target: sched.target });
                     }
                     if (typeof window._refreshBackupJobsDashboard === 'function') {
                         window._refreshBackupJobsDashboard();
@@ -39130,6 +39874,7 @@ window.mainstayBackupEngine = {
                         window.renderPanelDatabase();
                     }
                 }).catch((err) => {
+                    console.warn('[AutoBackup] Jadwal harian gagal:', err?.message || err);
                     if (sched.target === 'drive' || sched.target === 'both') {
                         this.recordDriveFailure(err?.message || 'Backup harian Google Drive gagal dijalankan.', { source: 'daily_schedule', target: sched.target });
                     }
@@ -39154,8 +39899,14 @@ window.mainstayBackupEngine = {
                 } catch (e) {}
             }
             if (Date.now() - lastAt > sixHours) {
-                localStorage.setItem(this.LAST_AUTO_KEY, String(Date.now()));
-                await this.saveBackup({ source: 'auto', target: 'all', silent: true, interactiveDrive: false }).catch(() => {});
+                try {
+                    const autoRes = await this.saveBackup({ source: 'auto', target: 'all', silent: true, interactiveDrive: false });
+                    if (autoRes?.cloudSaved || autoRes?.driveSaved || autoRes?.localSaved) {
+                        localStorage.setItem(this.LAST_AUTO_KEY, String(Date.now()));
+                    }
+                } catch (autoErr) {
+                    console.warn('[AutoBackup] Backup periodik gagal:', autoErr?.message || autoErr);
+                }
             }
         } finally {
             window._autoBackupChecking = false;
@@ -39489,7 +40240,7 @@ window.renderDriveSyncLogTable = () => {
             if (entry.status === 'success') {
                 statusPill = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[9.5px] font-black whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Berhasil</span>`;
             } else if (entry.status === 'pending') {
-                statusPill = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[9.5px] font-black whitespace-nowrap drive-sync-pulse-badge"><span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>Proses</span>`;
+                statusPill = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[9.5px] font-black whitespace-nowrap drive-sync-pulse-badge"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Proses</span>`;
             } else {
                 statusPill = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 text-[9.5px] font-black whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Gagal</span>`;
             }
@@ -39580,8 +40331,52 @@ window.renderUnifiedGoogleAuthCard = () => {
         return `<span class="${sizeClass} rounded-xl bg-blue-600 text-white font-black text-sm flex items-center justify-center shrink-0">${initial}</span>`;
     };
 
+    const diag = window.googleDriveAuth?.getDiagnostics?.() || {
+        host: window.location.hostname || '(lokal)',
+        projectId: 'atthoriqi-154406',
+        consoleAuthUrl: 'https://console.firebase.google.com/project/atthoriqi-154406/authentication/settings',
+        tokenExpiresInMin: 0,
+        lastError: ''
+    };
+    const isBasicOnly = isSignedIn && scopeMode === 'basic';
+    const tokenRemainingLabel = hasToken && diag.tokenExpiresInMin > 0 ? ` (~${diag.tokenExpiresInMin} mnt)` : '';
+
+    const diagnosticsBannerHtml = `
+        ${diag.lastError ? `
+            <div class="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[10.5px] font-bold text-rose-800 space-y-1.5">
+                <div class="flex items-start gap-1.5">
+                    <i class="fa-solid fa-circle-exclamation text-rose-600 mt-0.5 shrink-0"></i>
+                    <span class="break-words leading-snug">${esc(diag.lastError)}</span>
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                    <button type="button" onclick="window.googleDriveAuth.copyCurrentDomain()" class="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[9.5px] font-black transition cursor-pointer inline-flex items-center gap-1">
+                        <i class="fa-solid fa-copy"></i> Salin Domain (${esc(diag.host)})
+                    </button>
+                    <a href="${esc(diag.consoleAuthUrl)}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded-lg bg-white hover:bg-rose-100 text-rose-700 border border-rose-200 text-[9.5px] font-black transition inline-flex items-center gap-1">
+                        <i class="fa-solid fa-arrow-up-right-from-square"></i> Buka Authorized Domains
+                    </a>
+                </div>
+            </div>
+        ` : ''}
+        <div class="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-200/70 text-[9.5px] font-bold text-slate-500">
+            <div class="flex items-center gap-x-2 gap-y-0.5 flex-wrap min-w-0">
+                <span>Domain: <strong class="text-slate-700 font-mono">${esc(diag.host)}</strong></span>
+                <span class="text-slate-300">&bull;</span>
+                <span>Auth Project: <strong class="text-slate-700 font-mono">${esc(diag.projectId)}</strong></span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" onclick="window.googleDriveAuth.copyCurrentDomain()" class="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-black transition cursor-pointer inline-flex items-center gap-1">
+                    <i class="fa-solid fa-copy text-[8.5px]"></i> Salin Domain
+                </button>
+                <a href="${esc(diag.consoleAuthUrl)}" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-black transition inline-flex items-center gap-1">
+                    <i class="fa-solid fa-shield-halved text-[8.5px]"></i> Cek Konsol
+                </a>
+            </div>
+        </div>
+    `;
+
     const servicesPills = ['Drive', 'Sheets', 'Picker', 'Docs', 'Chat', 'Calendar', 'Gmail', 'Firestore']
-        .map(s => `<span class="px-1.5 py-0.5 rounded-md text-[9px] font-black ${hasToken ? 'bg-emerald-100 text-emerald-800' : (isSignedIn ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500')}">${s}</span>`)
+        .map(s => `<span class="px-1.5 py-0.5 rounded-md text-[9px] font-black ${hasToken && !isBasicOnly ? 'bg-emerald-100 text-emerald-800' : (isSignedIn ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500')}">${s}</span>`)
         .join('');
 
     const recentAccountsHtml = otherAccounts.length > 0 ? `
@@ -39613,13 +40408,13 @@ window.renderUnifiedGoogleAuthCard = () => {
                                 <i class="fa-brands fa-google"></i>
                             </span>
                             <div class="min-w-0">
-                                <h3 class="text-xs sm:text-sm font-black text-slate-900">Akun Google Terpadu (Satu Jalur)</h3>
-                                <p class="text-[10px] font-bold text-slate-500">Login 1 kali untuk semua layanan &bull; Mendukung beragam akun Google &bull; Tetap login sampai Logout</p>
+                                <h3 class="text-xs sm:text-sm font-black text-slate-900">Akun Google Terpadu</h3>
+                                <p class="text-[10px] font-bold text-slate-500">Login dasar ringan lebih dulu &bull; Izin Drive/Gmail/Chat diminta saat fitur digunakan</p>
                             </div>
                         </div>
                         <div class="flex flex-wrap gap-1 pt-1">${servicesPills}</div>
                     </div>
-                    <button type="button" onclick="window.googleDriveAuth.connect({ forceAccountPicker: true }).catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal login Google', 'error'))" class="gsi-material-button shrink-0" aria-label="Sign in with Google">
+                    <button type="button" onclick="window.googleDriveAuth.connect({ forceAccountPicker: true, scopeMode: 'basic' }).catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal login Google', 'error'))" class="gsi-material-button shrink-0" aria-label="Sign in with Google">
                         <div class="gsi-material-button-state"></div>
                         <div class="gsi-material-button-content-wrapper">
                             <div class="gsi-material-button-icon">
@@ -39634,6 +40429,7 @@ window.renderUnifiedGoogleAuthCard = () => {
                         </div>
                     </button>
                 </div>
+                ${diagnosticsBannerHtml}
                 ${recentAccountsHtml}
             </div>
         `;
@@ -39648,29 +40444,33 @@ window.renderUnifiedGoogleAuthCard = () => {
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5 flex-wrap">
                             <h3 class="text-xs sm:text-sm font-black text-slate-900 truncate">${esc(user?.displayName || 'Akun Google')}</h3>
-                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black border ${hasToken ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-amber-100 text-amber-900 border-amber-300'}">
-                                <span class="w-1.5 h-1.5 rounded-full ${hasToken ? 'bg-emerald-600' : 'bg-amber-500'}"></span>
-                                ${hasToken ? 'Aktif (Semua Layanan)' : 'Tetap Login • Token Perlu Disegarkan'}
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black border ${hasToken && !isBasicOnly ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : (isBasicOnly ? 'bg-sky-100 text-sky-800 border-sky-300' : 'bg-amber-100 text-amber-900 border-amber-300')}">
+                                <span class="w-1.5 h-1.5 rounded-full ${hasToken && !isBasicOnly ? 'bg-emerald-600' : (isBasicOnly ? 'bg-sky-600' : 'bg-amber-500')}"></span>
+                                ${hasToken && !isBasicOnly ? `Workspace Aktif${tokenRemainingLabel}` : (isBasicOnly ? 'Login Dasar Aktif (Tanpa Izin Gmail/Drive)' : 'Token Kedaluwarsa • Perlu Hubungkan Ulang')}
                             </span>
-                            ${scopeMode === 'core' ? `<span class="px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-800 text-[8.5px] font-black">Mode Multi-Akun</span>` : ''}
                         </div>
-                        <p class="text-[10.5px] font-bold text-slate-600 truncate">${esc(user?.email || '')} &bull; Tidak keluar otomatis sampai Anda menekan Logout</p>
+                        <p class="text-[10.5px] font-bold text-slate-600 truncate">${esc(user?.email || '')}</p>
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 flex-wrap shrink-0">
-                    ${!hasToken ? `
-                        <button type="button" onclick="window.googleDriveAuth.refreshSession({ interactive: true }).catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal menyegarkan token', 'error'))" class="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-slate-950 rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
-                            <i class="fa-solid fa-arrows-rotate"></i> Segarkan Token
+                    ${isBasicOnly ? `
+                        <button type="button" onclick="window.googleDriveAuth.connectWorkspaceScopes().catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal mengaktifkan izin Workspace', 'error'))" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
+                            <i class="fa-solid fa-key"></i> Aktifkan Izin Workspace
                         </button>
-                    ` : ''}
+                    ` : (!hasToken ? `
+                        <button type="button" onclick="window.googleDriveAuth.refreshSession({ interactive: true }).catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal menyegarkan token', 'error'))" class="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-slate-950 rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
+                            <i class="fa-solid fa-arrows-rotate"></i> Hubungkan Ulang Token
+                        </button>
+                    ` : '')}
                     <button type="button" onclick="window.googleDriveAuth.switchAccount().catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal ganti akun', 'error'))" class="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
-                        <i class="fa-solid fa-user-group"></i> Ganti / Tambah Akun
+                        <i class="fa-solid fa-user-group"></i> Ganti Akun
                     </button>
                     <button type="button" onclick="window.googleDriveAuth.disconnect()" class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-[10px] font-black transition cursor-pointer flex items-center gap-1">
                         <i class="fa-solid fa-right-from-bracket"></i> Logout
                     </button>
                 </div>
             </div>
+            ${diagnosticsBannerHtml}
             <div class="flex flex-wrap items-center gap-1">
                 <span class="text-[9px] font-black text-slate-500 mr-1">Terhubung 1 jalur:</span>
                 ${servicesPills}
@@ -39799,7 +40599,7 @@ window.renderGoogleDriveBackupSection = () => {
                     <button type="button" onclick="window.mainstayDriveBackup.listBackups({ interactive: true, force: true })" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[10px] font-black transition cursor-pointer" title="Muat Ulang Daftar Drive">
                         <i class="fa-solid fa-rotate"></i>
                     </button>
-                    <button type="button" onclick="window.googleDriveAuth.switchAccount()" class="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-[10px] font-black transition cursor-pointer" title="Ganti akun Google Drive">
+                    <button type="button" onclick="window.googleDriveAuth.switchAccount().catch(e => window.tampilkanNotifikasi?.(e.message || 'Gagal ganti akun', 'error'))" class="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-[10px] font-black transition cursor-pointer" title="Ganti akun Google Drive">
                         Ganti Akun
                     </button>
                     <button type="button" onclick="window.googleDriveAuth.disconnect()" class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-[10px] font-black transition cursor-pointer">
@@ -40436,14 +41236,7 @@ window._verifySensitiveOwnerPin = (rawPin, actionLabel = 'Tindakan Sensitif') =>
     }
 
     const cleanPin = String(rawPin || '').trim();
-    const masterPinStr = String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : '888888');
-    const emergencyPinStr = String(window.storeSettings?.emergency_pin || '').trim();
-    const moObj = (typeof globalMasterOwner !== 'undefined' && globalMasterOwner) ? globalMasterOwner : (window.globalMasterOwner || {});
-    const isMatch = Boolean(cleanPin) && (
-        cleanPin === masterPinStr ||
-        (emergencyPinStr && cleanPin === emergencyPinStr) ||
-        Object.values(moObj || {}).some(o => o && String(o.pin || '').trim() === cleanPin)
-    );
+    const isMatch = Boolean(cleanPin) && Boolean(window._matchOwnerPinInMemory?.(cleanPin)?.valid);
 
     if (isMatch) {
         try {
@@ -40584,7 +41377,85 @@ window.prosesTutupBukuHarianOrders = () => {
 // MODAL KAMERA ABSENSI (KASIR & HRD)
 // ============================================================================
 
+window._absenGeoCache = window._absenGeoCache || null;
+window._absenGeoInflight = null;
+
+window.ambilLokasiAbsenCerdas = async ({ forceRefresh = false } = {}) => {
+    const cache = window._absenGeoCache;
+    if (!forceRefresh && cache && (Date.now() - cache.capturedAt) < 60000) {
+        return { data: cache, reason: 'ok' };
+    }
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+        return { data: null, reason: 'insecure_context' };
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
+        return { data: null, reason: 'unsupported' };
+    }
+    if (window._absenGeoInflight) return window._absenGeoInflight;
+
+    const tryOnce = (opts) => new Promise((resolve) => {
+        let done = false;
+        const finish = (res) => { if (!done) { done = true; resolve(res); } };
+        const guardTimer = setTimeout(() => finish({ data: null, reason: 'timeout' }), (opts.timeout || 6000) + 500);
+        try {
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    clearTimeout(guardTimer);
+                    const lat = Number(pos?.coords?.latitude);
+                    const lng = Number(pos?.coords?.longitude);
+                    const accuracy = Math.round(Number(pos?.coords?.accuracy || 0));
+                    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                        const obj = {
+                            lat: Number(lat.toFixed(6)),
+                            lng: Number(lng.toFixed(6)),
+                            accuracy,
+                            mapsUrl: `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`,
+                            capturedAt: Date.now()
+                        };
+                        window._absenGeoCache = obj;
+                        finish({ data: obj, reason: 'ok' });
+                    } else {
+                        finish({ data: null, reason: 'position_unavailable' });
+                    }
+                },
+                (err) => {
+                    clearTimeout(guardTimer);
+                    const code = Number(err?.code || 0);
+                    if (code === 1) finish({ data: null, reason: 'permission_denied' });
+                    else if (code === 2) finish({ data: null, reason: 'position_unavailable' });
+                    else if (code === 3) finish({ data: null, reason: 'timeout' });
+                    else finish({ data: null, reason: 'unavailable' });
+                },
+                opts
+            );
+        } catch (e) {
+            clearTimeout(guardTimer);
+            finish({ data: null, reason: 'unavailable' });
+        }
+    });
+
+    window._absenGeoInflight = (async () => {
+        try {
+            // Tahap 1: Akurasi tinggi GPS (7 detik)
+            const hi = await tryOnce({ enableHighAccuracy: true, timeout: 7000, maximumAge: 30000 });
+            if (hi.data || hi.reason === 'permission_denied') return hi;
+            // Tahap 2: Fallback cepat jaringan Wi-Fi/Cell (6 detik) untuk dalam ruangan
+            const lo = await tryOnce({ enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 });
+            return lo.data ? lo : hi;
+        } finally {
+            window._absenGeoInflight = null;
+        }
+    })();
+
+    return window._absenGeoInflight;
+};
+
+window.prefetchLokasiAbsen = () => {
+    try { window.ambilLokasiAbsenCerdas({ forceRefresh: false }).catch(() => {}); } catch (e) {}
+};
+
 window.bukaModalAbsensi = () => {
+    window.prefetchLokasiAbsen();
     if (typeof window.bukaHalamanKerja === 'function') {
         window.bukaHalamanKerja();
     }
@@ -40605,19 +41476,12 @@ window.closeModalAbsensi = () => {
     window.pendingKasirLoginStaff = null;
 };
 
-window.prosesAbsensiCam = () => {
-    if (typeof window.submitAbsensiFace === 'function') {
-        window.submitAbsensiFace('Masuk');
-    }
-};
-
-// ============================================================================
-// THERMAL PRINTER ESC/POS (Menerapkan ID dari HTML)
-// ============================================================================
-
 window.cetakStruk = (orderKey) => {
     const order = globalOrders[orderKey];
-    if (!order) return alert('Pesanan tidak ditemukan.');
+    if (!order) {
+        if (typeof window.tampilkanNotifikasi === 'function') window.tampilkanNotifikasi('Pesanan tidak ditemukan.', 'error');
+        return;
+    }
     
     const s = window.storeSettings || window.globalStoreSettings || window.defaultStoreSettings || {};
     const storeName = s.receipt_store_name || s.store_name || "MAINSTAY DRINK";
@@ -40752,19 +41616,21 @@ if (typeof window.switchRoleView === 'function') {
     const originalSwitchRoleView = window.switchRoleView;
     window.switchRoleView = (role) => {
         if (role === 'kasir') {
+            const isOwnerSandbox = typeof window.isOwnerInKasirMode === 'function' && window.isOwnerInKasirMode();
             window.safeSetItem('mainstay_session_role', 'kasir');
-            if (typeof activeStaff !== 'undefined' && activeStaff) {
+            if (!isOwnerSandbox && typeof activeStaff !== 'undefined' && activeStaff && !activeStaff.isOwnerSandbox) {
                 const cleanS = { name: activeStaff.name, role: activeStaff.role || activeStaff.tipeKaryawan, pin: activeStaff.pin };
                 window.safeSetItem('mainstay_session_staff', JSON.stringify(cleanS));
             }
-            if (!window._hasShownUnclockedWarningOnce && typeof window.cekNotifikasiStaffBelumAbsen === 'function') {
+            if (!isOwnerSandbox && !window._hasShownUnclockedWarningOnce && typeof window.cekNotifikasiStaffBelumAbsen === 'function') {
                 setTimeout(() => {
-                    if (typeof window.cekNotifikasiStaffBelumAbsen === 'function') {
+                    if (typeof window.cekNotifikasiStaffBelumAbsen === 'function' && !(typeof window.isOwnerInKasirMode === 'function' && window.isOwnerInKasirMode())) {
                         window.cekNotifikasiStaffBelumAbsen();
                     }
                 }, 1000);
             }
         } else if (role === 'owner') {
+            localStorage.removeItem('mainstay_owner_kasir_mode');
             localStorage.setItem('mainstay_session_role', 'owner');
             if (typeof window.tutupSidePopupStaffBelumAbsen === 'function') {
                 window.tutupSidePopupStaffBelumAbsen();
@@ -40774,6 +41640,9 @@ if (typeof window.switchRoleView === 'function') {
                 window.tutupSidePopupStaffBelumAbsen();
             }
             if (window._isExplicitRoleSwitch) {
+                localStorage.removeItem('mainstay_owner_kasir_mode');
+                localStorage.removeItem('mainstay_owner_prev_staff_session');
+                localStorage.removeItem('mainstay_owner_prev_staff_name');
                 localStorage.removeItem('mainstay_session_role');
                 localStorage.removeItem('mainstay_session_staff');
                 localStorage.removeItem('mainstay_is_kasir_open');
@@ -40849,6 +41718,8 @@ const restorePersistentSession = () => {
 // Listener utama yang memicu seluruh ekosistem aplikasi
 // --- PASTIKAN STRUKTUR INI BERSIH & AMAN ---
 const initApp = () => {
+    if (window._appBootInitialized) return;
+    window._appBootInitialized = true;
     try {
         applyLayoutFixes();
         startClock();
@@ -40871,23 +41742,11 @@ const initApp = () => {
         }
         if (currentRole === 'customer') {
             try {
-                const cachedSettings = window.storeSettings || JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}');
+                const cachedSettings = window.storeSettings || window.safeStorageGetJson('mainstay_store_settings', {});
                 if (typeof window.applyStoreSettingsToUI === 'function' && cachedSettings && Object.keys(cachedSettings).length > 0) {
                     window.applyStoreSettingsToUI(cachedSettings);
                 }
             } catch(e) {}
-            if (typeof window.renderKatalog === 'function') {
-                window.renderKatalog();
-            }
-            if (typeof window.renderCustomerOrderHub === 'function') {
-                window.renderCustomerOrderHub();
-            }
-            if (typeof window.syncCustomerTrackedOrdersListeners === 'function') {
-                window.syncCustomerTrackedOrdersListeners();
-            }
-            if (typeof window.fetchCustomerQueueEstimate === 'function') {
-                window.fetchCustomerQueueEstimate(false);
-            }
 
             // Deteksi otomatis promo voucher dari URL query param (?voucher=... atau ?v=... atau hash #voucher=...)
             try {
@@ -41751,7 +42610,7 @@ window.populateStaffSelectAbsen = () => {
     let staffList = Object.entries(effectiveMap);
     if (staffList.length === 0) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_cached_staff') || '{}');
+            const cached = window.safeStorageGetJson('mainstay_cached_staff', {});
             if (cached && Object.keys(cached).length > 0) {
                 staffList = Object.entries(cached);
             }
@@ -41867,7 +42726,7 @@ window.handleStaffSelectAbsen = (staffKey, shouldFocusPin = true) => {
             const duty = window.cekStatusTugasStaf(staffName, staff.pin);
             if (duty.isOnDuty) {
                 statusTugasBadge.className = "inline-flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300";
-                statusTugasBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Sedang Bertugas`;
+                statusTugasBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Sedang Bertugas`;
             } else {
                 statusTugasBadge.className = "inline-flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-300";
                 statusTugasBadge.innerHTML = `⚪ Libur`;
@@ -41963,7 +42822,7 @@ window.renderRiwayatAbsensiHariIni = async () => {
     // Jika kosong, periksa cache lokal
     if (dataHariIni.length === 0) {
         try {
-            const localCache = JSON.parse(localStorage.getItem('mainstay_attendance_local_logs') || '[]');
+            const localCache = window.safeStorageGetJson('mainstay_attendance_local_logs', []);
             dataHariIni = localCache.filter(l => l.tanggal === tglHariIni);
         } catch(e) {}
     }
@@ -44398,7 +45257,6 @@ window.cetakStrukTutupShift = () => {
     if (!window._shiftDataMemori) {
         if (typeof window.renderTabShift === 'function') window.renderTabShift();
     }
-window.cetakStrukShift = window.cetakStrukTutupShift;
 
     const d = window._shiftDataMemori || {
         date: new Date().toISOString().split('T')[0],
@@ -45789,7 +46647,7 @@ window.kumpulkanDataLaporanHarian = () => {
     let staffList = Object.values(effectiveMapDash);
     if (staffList.length === 0) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_cached_staff') || '{}');
+            const cached = window.safeStorageGetJson('mainstay_cached_staff', {});
             if (cached && Object.keys(cached).length > 0) staffList = Object.values(cached);
         } catch(e) {}
     }
@@ -45801,8 +46659,7 @@ window.kumpulkanDataLaporanHarian = () => {
         if (!s) return false;
         const role = String(s.role || s.tipeKaryawan || s.status || '').toLowerCase();
         const name = String(s.name || s.nama || '').toLowerCase();
-        const pin = String(s.pin || '');
-        return role !== 'owner' && !role.includes('owner') && name !== 'owner' && pin !== '888888';
+        return role !== 'owner' && !role.includes('owner') && name !== 'owner';
     });
 
     let hadirCount = 0;
@@ -45810,9 +46667,7 @@ window.kumpulkanDataLaporanHarian = () => {
     const staffAttendanceList = [];
 
     operationalStaff.forEach(s => {
-        let staffName = (s.name || s.nama || '').trim();
-        if (!staffName || staffName.toLowerCase() === 'kasir utama') staffName = s.pin === '654321' ? 'Ihsan' : (s.pin === '123456' ? 'Elmusaqi' : 'Staff');
-        if (staffName.toLowerCase() === 'barista utama') staffName = 'Elmusaqi';
+        const staffName = String(s.name || s.nama || '').trim() || 'Staff';
 
         const role = s.tipeKaryawan || s.role || s.status || 'Staff';
         const duty = (typeof window.cekStatusTugasStaf === 'function')
@@ -45981,7 +46836,7 @@ window.eksekusiKirimLaporanHarianOtomatis = async (options = { isManual: false }
 
         // Simpan arsip riwayat ke localStorage
         try {
-            const hist = JSON.parse(localStorage.getItem('mainstay_daily_reports_history') || '[]');
+            const hist = window.safeStorageGetJson('mainstay_daily_reports_history', []);
             hist.unshift({
                 dateIso: data.dateIso,
                 waktuStr: data.waktuStr,
@@ -46364,7 +47219,7 @@ window.simpanLaporanTutupShift = async () => {
     } catch (e) {}
     if (attLogsToday.length === 0) {
         try {
-            const localLogs = JSON.parse(localStorage.getItem('mainstay_attendance_local_logs') || '[]');
+            const localLogs = window.safeStorageGetJson('mainstay_attendance_local_logs', []);
             if (Array.isArray(localLogs)) {
                 attLogsToday = localLogs.filter(l => l && l.tanggal === tglGuard);
             }
@@ -46640,7 +47495,7 @@ window.ambilDataOrderUntukStruk = (orderKey) => {
     }
 
     try {
-        const cachedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        const cachedOffline = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(cachedOffline)) {
             cachedOffline.forEach(o => {
                 if (o && (
@@ -47162,32 +48017,27 @@ window.tutupStruk = () => {
         modalStruk.classList.remove('struk-modal-open');
     }
 
-    const loadingState = document.getElementById('struk-loading-state');
-    const errorState = document.getElementById('struk-error-state');
-    const kertasStruk = document.getElementById('kertas-struk');
-    if (loadingState) loadingState.classList.add('hidden');
-    if (errorState) errorState.classList.add('hidden');
-    if (kertasStruk) {
-        kertasStruk.classList.remove('hidden', 'struk-paper-enter');
-    }
-
-    const wadahManual = document.getElementById('wadah-wa-manual');
-    if (wadahManual) {
-        wadahManual.classList.add('hidden');
-    }
-
-    const inputWA = document.getElementById('input-wa-manual');
-    if (inputWA) {
-        inputWA.value = "";
-    }
-
     if (typeof window.clearPrecachedShareFile === 'function') {
         window.clearPrecachedShareFile('kertas-struk');
     }
 
-    if (typeof window.cleanupTemporaryPrintNodes === 'function') {
-        window.cleanupTemporaryPrintNodes();
-    }
+    setTimeout(() => {
+        const loadingState = document.getElementById('struk-loading-state');
+        const errorState = document.getElementById('struk-error-state');
+        const kertasStruk = document.getElementById('kertas-struk');
+        if (loadingState) loadingState.classList.add('hidden');
+        if (errorState) errorState.classList.add('hidden');
+        if (kertasStruk) {
+            kertasStruk.classList.remove('hidden', 'struk-paper-enter');
+        }
+        const wadahManual = document.getElementById('wadah-wa-manual');
+        if (wadahManual) wadahManual.classList.add('hidden');
+        const inputWA = document.getElementById('input-wa-manual');
+        if (inputWA) inputWA.value = "";
+        if (typeof window.cleanupTemporaryPrintNodes === 'function') {
+            window.cleanupTemporaryPrintNodes();
+        }
+    }, 0);
 };
 
 window.kirimStrukWA = () => {
@@ -47267,22 +48117,26 @@ window._fitUniversalA4Preview = () => {
 
     if (!st || st.mode !== 'a4') return;
 
-    const sheet = previewEl.querySelector('.qr-batch-a4-sheet');
-    if (!sheet) return;
+    const batchSheet = previewEl.querySelector('.qr-batch-a4-sheet');
+    const singleSheet = previewEl.querySelector('.qr-single-a4-sheet');
+    if (!batchSheet && !singleSheet) return;
 
-    const targetSheetW = 768;
-    const availW = Math.max(240, scrollEl.clientWidth - 28);
+    const targetSheetW = batchSheet ? 768 : 448;
+    const availW = Math.max(240, scrollEl.clientWidth - (batchSheet ? 28 : 20));
     previewEl.style.width = targetSheetW + 'px';
+    previewEl.style.minWidth = '0';
+    previewEl.style.padding = singleSheet ? '6px' : '';
     const scale = Math.min(1, availW / targetSheetW);
 
     if (scale < 0.999) {
-        const naturalH = previewEl.scrollHeight || 960;
+        const naturalH = Math.max(previewEl.scrollHeight, previewEl.offsetHeight, singleSheet ? 480 : 960);
         outerEl.style.width = Math.round(targetSheetW * scale) + 'px';
         outerEl.style.height = Math.ceil(naturalH * scale) + 'px';
         previewEl.style.transform = `scale(${scale})`;
         previewEl.style.transformOrigin = 'top left';
     } else {
         outerEl.style.width = targetSheetW + 'px';
+        outerEl.style.height = '';
     }
 };
 
@@ -47296,6 +48150,8 @@ window.tutupModalCetakUniversal = () => {
         previewEl.style.transform = '';
         previewEl.style.transformOrigin = '';
         previewEl.style.width = '';
+        previewEl.style.minWidth = '';
+        previewEl.style.padding = '';
         previewEl.innerHTML = '';
     }
     if (outerEl) {
@@ -47317,7 +48173,7 @@ window._buildUniversalStandaloneDoc = ({ title = 'Struk Mainstay POS', htmlConte
         ? window.getThermalReceiptMargins()
         : { top: 2, right: 2, bottom: 4, left: 2 };
     const pageCss = mode === 'a4'
-        ? `@page { size: A4 portrait; margin: 8mm; } body { margin: 0; padding: 8px; background: #fff; color: #000; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }`
+        ? `@page { size: A4 portrait; margin: 8mm; } body { margin: 0; padding: 8px; background: #fff; color: #000; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; } @media print { .qr-single-a4-sheet { width: 100% !important; min-height: 92vh !important; padding: 10mm !important; } }`
         : `:root { --thermal-pad-top: ${tm.top}mm; --thermal-pad-right: ${tm.right}mm; --thermal-pad-bottom: ${tm.bottom}mm; --thermal-pad-left: ${tm.left}mm; } @page { size: ${activeWidth} auto; margin: ${tm.top}mm ${tm.right}mm ${tm.bottom}mm ${tm.left}mm; } body { margin: 0; padding: 4px; background: #fff; color: #000; font-family: 'Courier New', Courier, monospace; font-size: ${fontSizePx}; overflow-wrap: break-word; } .cetak-khusus-thermal { width: ${activeWidth} !important; max-width: ${activeWidth} !important; margin: 0 auto !important; padding: var(--thermal-pad-top) var(--thermal-pad-right) var(--thermal-pad-bottom) var(--thermal-pad-left) !important; box-sizing: border-box !important; font-size: ${fontSizePx} !important; overflow-wrap: break-word !important; } @media print { .cetak-khusus-thermal { width: 100% !important; max-width: ${activeWidth} !important; padding: 0 !important; margin: 0 !important; } }`;
     const tailwindTag = mode === 'a4' ? '<script src="https://cdn.tailwindcss.com"><\/script>' : '';
 
@@ -47433,6 +48289,10 @@ window._bukaModalCetakUniversal = ({ title = 'Struk Mainstay POS', htmlContent =
 
     modal.classList.remove('hidden');
     requestAnimationFrame(() => window._fitUniversalA4Preview?.());
+    if (mode === 'a4') {
+        setTimeout(() => window._fitUniversalA4Preview?.(), 160);
+        setTimeout(() => window._fitUniversalA4Preview?.(), 420);
+    }
     if (!window._universalPrintResizeBound) {
         window._universalPrintResizeBound = true;
         window.addEventListener('resize', () => {
@@ -48547,13 +49407,32 @@ window.cetakLangsungAtauPindaiBluetooth = async ({ title = 'Struk Mainstay POS',
 window._activeShareSheetData = null;
 window._precachedShareCache = window._precachedShareCache || {};
 window._precachingSharePromises = window._precachingSharePromises || {};
+window._sharePrecacheSeq = window._sharePrecacheSeq || {};
+window._sharePrecacheTimers = window._sharePrecacheTimers || {};
 
 window.clearPrecachedShareFile = (elementId) => {
     if (!elementId) {
+        Object.keys(window._sharePrecacheTimers || {}).forEach((k) => {
+            const t = window._sharePrecacheTimers[k];
+            if (t && t.type === 'idle' && typeof cancelIdleCallback === 'function') cancelIdleCallback(t.id);
+            else if (t && t.id) clearTimeout(t.id);
+        });
+        window._sharePrecacheTimers = {};
+        Object.keys(window._sharePrecacheSeq || {}).forEach((k) => {
+            window._sharePrecacheSeq[k] = (window._sharePrecacheSeq[k] || 0) + 1;
+        });
         window._precachedShareCache = {};
         return;
     }
+    window._sharePrecacheSeq[elementId] = (window._sharePrecacheSeq[elementId] || 0) + 1;
+    const pending = window._sharePrecacheTimers[elementId];
+    if (pending) {
+        if (pending.type === 'idle' && typeof cancelIdleCallback === 'function') cancelIdleCallback(pending.id);
+        else if (pending.id) clearTimeout(pending.id);
+        delete window._sharePrecacheTimers[elementId];
+    }
     if (window._precachedShareCache) delete window._precachedShareCache[elementId];
+    if (window._precachingSharePromises) delete window._precachingSharePromises[elementId];
 };
 
 window._renderElementToSharePngFile = async (targetEl, safeName) => {
@@ -48612,24 +49491,36 @@ window._renderElementToSharePngFile = async (targetEl, safeName) => {
     return blob ? new File([blob], `${safeName}.png`, { type: 'image/png' }) : null;
 };
 
+window._isShareTargetVisible = (targetEl) => {
+    if (!targetEl || targetEl.classList.contains('hidden')) return false;
+    const parentModal = targetEl.closest('#modal-struk, #modal-struk-dapur, #modal-struk-shift, #modal-struk-stok');
+    if (parentModal && parentModal.classList.contains('hidden')) return false;
+    return true;
+};
+
 window.precacheShareReceiptFile = ({ elementId = '', filename = 'Mainstay_Struk' } = {}) => {
     if (!elementId || typeof html2canvas !== 'function') return;
+    window.clearPrecachedShareFile(elementId);
+    const seq = (window._sharePrecacheSeq[elementId] || 0) + 1;
+    window._sharePrecacheSeq[elementId] = seq;
     const safeName = String(filename || 'Mainstay_Struk').replace(/[^a-zA-Z0-9_-]+/g, '_');
 
     const run = () => {
+        delete window._sharePrecacheTimers[elementId];
+        if (window._sharePrecacheSeq[elementId] !== seq) return;
         const targetEl = document.getElementById(elementId);
-        if (!targetEl || targetEl.classList.contains('hidden')) return;
+        if (!window._isShareTargetVisible(targetEl)) return;
 
         const p = (async () => {
             try {
                 const file = await window._renderElementToSharePngFile(targetEl, safeName);
-                if (file) {
+                if (file && window._sharePrecacheSeq[elementId] === seq && window._isShareTargetVisible(targetEl)) {
                     window._precachedShareCache[elementId] = { file, safeName, ts: Date.now() };
                 }
             } catch (e) {
                 // Abaikan error precache diam-diam
             } finally {
-                if (window._precachingSharePromises) {
+                if (window._precachingSharePromises && window._sharePrecacheSeq[elementId] === seq) {
                     delete window._precachingSharePromises[elementId];
                 }
             }
@@ -48637,11 +49528,19 @@ window.precacheShareReceiptFile = ({ elementId = '', filename = 'Mainstay_Struk'
         window._precachingSharePromises[elementId] = p;
     };
 
-    if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => setTimeout(run, 65));
-    } else {
-        setTimeout(run, 80);
-    }
+    // Tunda render background html2canvas agar tombol Tutup / interaksi modal selalu responsif 0ms
+    const kickoff = () => {
+        if (window._sharePrecacheSeq[elementId] !== seq) return;
+        if (typeof requestIdleCallback === 'function') {
+            const idleId = requestIdleCallback(run, { timeout: 1500 });
+            window._sharePrecacheTimers[elementId] = { type: 'idle', id: idleId };
+        } else {
+            const tId = setTimeout(run, 500);
+            window._sharePrecacheTimers[elementId] = { type: 'timeout', id: tId };
+        }
+    };
+    const delayId = setTimeout(kickoff, 380);
+    window._sharePrecacheTimers[elementId] = { type: 'timeout', id: delayId };
 };
 
 window._downloadSharePngFallback = (file, safeName) => {
@@ -49653,7 +50552,7 @@ window.ambilDataOrderDapur = (orderKey) => {
     let found = globalOrders[orderKey] || null;
     if (!found) {
         try {
-            const cachedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            const cachedOffline = window.safeStorageGetJson('mainstay_offline_orders', []);
             found = cachedOffline.find(o => (o.orderId || o.id) === orderKey) || null;
             if (found) {
                 globalOrders[orderKey] = found;
@@ -49811,9 +50710,11 @@ window.tutupStrukDapur = () => {
     if (typeof window.clearPrecachedShareFile === 'function') {
         window.clearPrecachedShareFile('kertas-struk-dapur');
     }
-    if (typeof window.cleanupTemporaryPrintNodes === 'function') {
-        window.cleanupTemporaryPrintNodes();
-    }
+    setTimeout(() => {
+        if (typeof window.cleanupTemporaryPrintNodes === 'function') {
+            window.cleanupTemporaryPrintNodes();
+        }
+    }, 0);
 };
 
 window.bukaStrukDariDapur = () => {
@@ -50125,7 +51026,7 @@ window.tampilkanPopupBerhasil = (orderId, metode, total, nama, skipPreOrderQris 
         : ((typeof globalOrders !== 'undefined' && globalOrders[orderId]) || null);
     if (!ordObj) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            const cached = window.safeStorageGetJson('mainstay_offline_orders', []);
             ordObj = cached.find(o => o && ((o.orderId || o.id) === orderId)) || null;
         } catch(e) {}
     }
@@ -50485,9 +51386,9 @@ window.tutupPopupBatal = () => {
 // ==========================================
 // TAHAP 1: MESIN DATA MASTER (KATEGORI, TOPPING, VARIAN)
 // ==========================================
-window.masterKategori = JSON.parse(localStorage.getItem('master_kategori')) || [];
-window.masterTopping = JSON.parse(localStorage.getItem('master_topping')) || [];
-window.masterVarian = JSON.parse(localStorage.getItem('master_varian')) || [];
+window.masterKategori = window.safeStorageGetJson('master_kategori', []);
+window.masterTopping = window.safeStorageGetJson('master_topping', []);
+window.masterVarian = window.safeStorageGetJson('master_varian', []);
 
 // 1. Penerjemah Nama Topping (Menjamin Boba, Telur, Keju tampil normal)
 window.resolveTopping = (tid) => {
@@ -52035,7 +52936,10 @@ window.renderClientKategoriButtons = () => {
 // PENDETEKSI SESI OTOMATIS (ANTI REFRESH ULTIMATE)
 // ==========================================
 const restoreSessionRoleUI = () => {
+    // Hindari pemuatan ulang sesi ganda bila initApp() sudah menjalankan restorePersistentSession()
+    if (window._appBootInitialized) return;
     setTimeout(() => {
+        if (window._appBootInitialized) return;
         const sesiAktif = localStorage.getItem('mainstay_session_role');
         const isKasirOpen = localStorage.getItem('mainstay_is_kasir_open') === 'true';
         if (sesiAktif === 'owner' || sesiAktif === 'kasir' || isKasirOpen) {
@@ -53484,7 +54388,7 @@ window.fetchLiveLogAbsensi = (isManualRefresh = false) => {
 
             // Tambahkan juga dari local cache jika ada yang belum tersinkron
             try {
-                const localCache = JSON.parse(localStorage.getItem('mainstay_attendance_local_logs') || '[]');
+                const localCache = window.safeStorageGetJson('mainstay_attendance_local_logs', []);
                 if (Array.isArray(localCache)) {
                     localCache.forEach(l => parseSingle(l));
                 }
@@ -53511,7 +54415,7 @@ window.fetchLiveLogAbsensi = (isManualRefresh = false) => {
             console.error("Gagal menarik log absensi:", err);
             // Fallback ke cache lokal
             try {
-                const localCache = JSON.parse(localStorage.getItem('mainstay_attendance_local_logs') || '[]');
+                const localCache = window.safeStorageGetJson('mainstay_attendance_local_logs', []);
                 if (Array.isArray(localCache) && localCache.length > 0) {
                     window._attendanceRawLogs = localCache;
                     window.populateFilterAbsenNama();
@@ -53804,11 +54708,19 @@ window.renderFilteredLogAbsensi = () => {
             </div>
         `;
 
+        const reasonLabelMap = {
+            permission_denied: 'Izin lokasi ditolak browser/HP',
+            timeout: 'Sinyal GPS timeout',
+            position_unavailable: 'GPS tidak tersedia di perangkat',
+            insecure_context: 'Perlu koneksi HTTPS untuk GPS',
+            unsupported: 'Browser tidak mendukung GPS'
+        };
+        const alasanLokasi = reasonLabelMap[String(log.lokasiReason || '')] || 'Lokasi tidak terdeteksi';
         const lokasiBadge = (log.lokasi && Number.isFinite(Number(log.lokasi.lat)) && Number.isFinite(Number(log.lokasi.lng)))
             ? `<a href="${log.lokasi.mapsUrl || `https://www.google.com/maps?q=${log.lokasi.lat},${log.lokasi.lng}`}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded font-bold text-[10.5px] transition" title="Buka lokasi absen di Google Maps">
                     <i class="fa-solid fa-location-dot text-emerald-600"></i> ${Number(log.lokasi.lat).toFixed(5)}, ${Number(log.lokasi.lng).toFixed(5)}${log.lokasi.accuracy ? ` (±${log.lokasi.accuracy}m)` : ''}
                </a>`
-            : `<span class="inline-flex items-center gap-1 text-slate-400 text-[10.5px] font-medium"><i class="fa-solid fa-location-dot"></i> Lokasi tidak terdeteksi</span>`;
+            : `<span class="inline-flex items-center gap-1 text-slate-500 text-[10.5px] font-medium"><i class="fa-solid fa-location-dot text-slate-400"></i> ${alasanLokasi}</span>`;
 
         cardsHtml += `
             <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md transition flex items-center gap-3 sm:gap-4">
@@ -54646,7 +55558,7 @@ window.bukaModalEditItemKeranjangPOS = (index) => {
 
     if (!menuData) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_cached_menus') || '{}');
+            const cached = window.safeStorageGetJson('mainstay_cached_menus', {});
             if (item.rawMenuKey && cached[item.rawMenuKey]) {
                 menuData = { key: item.rawMenuKey, ...cached[item.rawMenuKey] };
             } else {
@@ -55310,8 +56222,103 @@ window.setUangCepat = (nominal) => {
     if (nominal === 'pas') inputUang.value = posTotalTagihan;
     else if (nominal === 'clear') inputUang.value = '';
     else inputUang.value = nominal;
+    if (typeof window.playPosClickSound === 'function') window.playPosClickSound('tap');
     hitungKembalian();
 };
+
+// ==========================================
+// PRESET PECAHAN UANG CEPAT KUSTOM POS
+// ==========================================
+window._DEFAULT_POS_CASH_PRESETS = [5000, 10000, 20000, 50000, 100000];
+
+window.getPosCashPresets = () => {
+    try {
+        const raw = localStorage.getItem('mainstay_pos_cash_presets');
+        if (!raw) return [...window._DEFAULT_POS_CASH_PRESETS];
+        const arr = JSON.parse(raw);
+        if (!Array.isArray(arr) || arr.length === 0) return [...window._DEFAULT_POS_CASH_PRESETS];
+        const clean = [...new Set(arr.map(n => Math.floor(Number(n) || 0)).filter(n => n >= 100 && n <= 10000000))].sort((a, b) => a - b);
+        return clean.length > 0 ? clean : [...window._DEFAULT_POS_CASH_PRESETS];
+    } catch (e) {
+        return [...window._DEFAULT_POS_CASH_PRESETS];
+    }
+};
+
+window._savePosCashPresets = (list) => {
+    const clean = [...new Set(list.map(n => Math.floor(Number(n) || 0)).filter(n => n >= 100 && n <= 10000000))].sort((a, b) => a - b).slice(0, 12);
+    try { localStorage.setItem('mainstay_pos_cash_presets', JSON.stringify(clean)); } catch (e) {}
+    return clean;
+};
+
+window.renderPosCashPresets = () => {
+    const grid = document.getElementById('pos-cash-presets-grid');
+    const chips = document.getElementById('pos-cash-preset-chips');
+    const presets = window.getPosCashPresets();
+    if (grid) {
+        const presetBtns = presets.map(val => {
+            const label = val.toLocaleString('id-ID');
+            return `<button type="button" onclick="setUangCepat(${val})" class="min-h-[42px] py-2 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 text-slate-800 font-extrabold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75 cursor-pointer tabular-nums">${label}</button>`;
+        }).join('');
+        grid.innerHTML = `
+            <button type="button" onclick="setUangCepat('pas')" class="col-span-3 min-h-[42px] py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-black rounded-xl border border-blue-200 transition-all active:scale-95 active:opacity-75 text-xs sm:text-sm cursor-pointer">Uang Pas</button>
+            ${presetBtns}
+            <button type="button" onclick="setUangCepat('clear')" class="min-h-[42px] py-2 bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs sm:text-sm rounded-xl border border-red-200 transition-all active:scale-95 active:opacity-75 flex items-center justify-center gap-1 cursor-pointer"><i class="fa-solid fa-delete-left"></i> Hapus</button>
+        `;
+    }
+    if (chips) {
+        chips.innerHTML = presets.map(val => `
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-slate-300 text-[10.5px] font-bold text-slate-700 tabular-nums">
+                Rp ${val.toLocaleString('id-ID')}
+                <button type="button" onclick="window.removePosCashPreset(${val})" class="text-slate-400 hover:text-rose-600 cursor-pointer leading-none" title="Hapus pecahan">×</button>
+            </span>
+        `).join('');
+    }
+};
+
+window.togglePosCashPresetEditor = () => {
+    const ed = document.getElementById('pos-cash-preset-editor');
+    if (!ed) return;
+    ed.classList.toggle('hidden');
+    if (!ed.classList.contains('hidden')) {
+        window.renderPosCashPresets();
+        setTimeout(() => document.getElementById('pos-custom-preset-input')?.focus(), 40);
+    }
+};
+
+window.addPosCashPreset = () => {
+    const inp = document.getElementById('pos-custom-preset-input');
+    const val = Math.floor(Number(inp?.value || 0));
+    if (!val || val < 100) {
+        window.tampilkanNotifikasi?.('Masukkan nominal minimal Rp 100.', 'warning');
+        return;
+    }
+    const list = window.getPosCashPresets();
+    if (!list.includes(val)) {
+        list.push(val);
+        window._savePosCashPresets(list);
+    }
+    if (inp) inp.value = '';
+    window.renderPosCashPresets();
+    window.tampilkanNotifikasi?.(`Pecahan Rp ${val.toLocaleString('id-ID')} ditambahkan.`, 'success');
+};
+
+window.removePosCashPreset = (val) => {
+    const list = window.getPosCashPresets().filter(v => v !== Number(val));
+    window._savePosCashPresets(list.length > 0 ? list : [...window._DEFAULT_POS_CASH_PRESETS]);
+    window.renderPosCashPresets();
+};
+
+window.resetPosCashPresets = () => {
+    window._savePosCashPresets([...window._DEFAULT_POS_CASH_PRESETS]);
+    window.renderPosCashPresets();
+    window.tampilkanNotifikasi?.('Pecahan uang cepat dikembalikan ke default.', 'info');
+};
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => window.renderPosCashPresets(), { once: true });
+} else {
+    setTimeout(() => window.renderPosCashPresets(), 0);
+}
 
 window.toggleSubPayPosPreorder = () => {
     const subPay = document.querySelector('input[name="pos_preorder_subpay"]:checked')?.value || 'Tunai';
@@ -55540,7 +56547,7 @@ window.prosesOrderanPOS = async () => {
         }
         const pinCheck = typeof window.verifyOwnerPinFast === 'function'
             ? await window.verifyOwnerPinFast(cleanPinSuguhan)
-            : { valid: cleanPinSuguhan === String(typeof MASTER_PIN !== 'undefined' ? MASTER_PIN : '888888') || cleanPinSuguhan === '888888', ownerName: 'Owner' };
+            : (window._matchOwnerPinInMemory?.(cleanPinSuguhan) || { valid: false, ownerName: '' });
         if (!pinCheck || !pinCheck.valid) {
             window.tampilkanNotifikasi?.('PIN Owner salah! Orderan Suguhan dibatalkan.', 'error');
             return;
@@ -55660,7 +56667,7 @@ window.prosesOrderanPOS = async () => {
             window.globalOrders[sghOrderId] = sghOrderRecord;
         }
         try {
-            let savedOrders = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            let savedOrders = window.safeStorageGetJson('mainstay_offline_orders', []);
             if (!Array.isArray(savedOrders)) savedOrders = [];
             savedOrders = savedOrders.filter(o => (o.orderId || o.id) !== sghOrderId);
             savedOrders.unshift(sghOrderRecord);
@@ -55829,7 +56836,7 @@ window.prosesOrderanPOS = async () => {
     }
 
     try {
-        let savedOrders = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        let savedOrders = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (!Array.isArray(savedOrders)) savedOrders = [];
         savedOrders = savedOrders.filter(o => (o.orderId || o.id) !== idTransaksi);
         savedOrders.unshift(transaksiBaru);
@@ -56023,7 +57030,7 @@ window.prosesOrderanPOS = async () => {
                     delete globalOrders[idTransaksi];
                 }
                 try {
-                    let saved = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+                    let saved = window.safeStorageGetJson('mainstay_offline_orders', []);
                     saved = saved.map(o => (o.orderId === idTransaksi || o.id === idTransaksi ? { ...o, firebaseKey: orderFirebaseKey, synced: true } : o));
                     localStorage.setItem('mainstay_offline_orders', JSON.stringify(saved));
                 } catch (e) {}
@@ -56074,32 +57081,54 @@ let posHtml5QrScanner = null;
 let posScannerFacingMode = "environment";
 let isPosScannerRunning = false;
 
-// Web Audio API Beep Synthesizer (Anti-Lag, Murni Client, Zero External File)
+// Web Audio API Pleasant Chime Synthesizer (Shared AudioContext, Anti-Lag, Zero External File)
 window.playScannerBeep = (type = 'success') => {
     try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
+        if (!window._posFeedbackAudioCtx || window._posFeedbackAudioCtx.state === 'closed') {
+            window._posFeedbackAudioCtx = new AudioCtx();
+        }
+        const ctx = window._posFeedbackAudioCtx;
+        if (ctx.state === 'suspended') {
+            ctx.resume().catch(() => {});
+        }
+        const now = ctx.currentTime;
         if (type === 'success') {
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(880, ctx.currentTime);
-            osc.frequency.exponentialRampToValueAtTime(1760, ctx.currentTime + 0.12);
-            gain.gain.setValueAtTime(0.3, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.14);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.15);
+            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                try { navigator.vibrate(40); } catch (e) {}
+            }
+            // Pleasant two-note harmonic chime (C6 -> E6)
+            const notes = [
+                { freq: 1046.5, delay: 0, dur: 0.14, peak: 0.18 },
+                { freq: 1318.51, delay: 0.085, dur: 0.22, peak: 0.2 }
+            ];
+            notes.forEach(({ freq, delay, dur, peak }) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now + delay);
+                gain.gain.setValueAtTime(0.0001, now + delay);
+                gain.gain.exponentialRampToValueAtTime(peak, now + delay + 0.015);
+                gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now + delay);
+                osc.stop(now + delay + dur + 0.02);
+            });
         } else {
-            osc.type = 'square';
-            osc.frequency.setValueAtTime(320, ctx.currentTime);
-            osc.frequency.setValueAtTime(220, ctx.currentTime + 0.1);
-            gain.gain.setValueAtTime(0.25, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.22);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.24);
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(310, now);
+            osc.frequency.setValueAtTime(220, now + 0.09);
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.exponentialRampToValueAtTime(0.16, now + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.24);
         }
     } catch (e) {
         // Audio context muted / autoplay policy
@@ -57668,7 +58697,7 @@ window.cekMemberPOS = (phoneInput) => {
                 window._loyaltyRewardsLoaded = true;
                 if (snap.exists() && snap.val()) {
                     let deletedRewardKeys = [];
-                    try { deletedRewardKeys = JSON.parse(localStorage.getItem('mainstay_deleted_reward_keys') || '[]'); } catch (e) {}
+                    try { deletedRewardKeys = window.safeStorageGetJson('mainstay_deleted_reward_keys', []); } catch (e) {}
                     const data = { ...snap.val() };
                     deletedRewardKeys.forEach(k => delete data[k]);
                     window.cachedLoyaltyRewards = data;
@@ -58616,7 +59645,7 @@ window.cekNotifikasiStaffBelumAbsen = (force = false) => {
         // 2. Fallback dari local cache mainstay_cached_staff jika masih kosong
         if (Object.keys(staffMap).length === 0) {
             try {
-                const cached = JSON.parse(localStorage.getItem('mainstay_cached_staff') || '{}');
+                const cached = window.safeStorageGetJson('mainstay_cached_staff', {});
                 if (cached && typeof cached === 'object' && Object.keys(cached).length > 0) {
                     staffMap = { ...cached };
                 }
@@ -58636,7 +59665,7 @@ window.cekNotifikasiStaffBelumAbsen = (force = false) => {
             const role = String(s.role || s.tipeKaryawan || s.status || '').toLowerCase();
             const name = String(s.name || s.nama || '').toLowerCase();
             const pin = String(s.pin || '');
-            const isOwner = role === 'owner' || role.includes('owner') || name === 'owner' || pin === '888888';
+            const isOwner = role === 'owner' || role.includes('owner') || name === 'owner';
             return !isOwner && pin.length >= 4;
         });
 
@@ -58648,8 +59677,8 @@ window.cekNotifikasiStaffBelumAbsen = (force = false) => {
 
         // Cek siapa saja staf yang belum absen hari ini menggunakan data riil nama & PIN dari profil HRD & Owner
         const unclockedStaff = operationalStaff.filter(s => {
-            const staffName = s.name || s.nama || (s.pin === '555555' || s.pin === '654321' ? 'Ihsan' : (s.pin === '123456' ? 'elmusaqi' : 'Staff'));
-            const staffPin = s.pin || (staffName.toLowerCase().includes('ihsan') ? '555555' : '123456');
+            const staffName = String(s.name || s.nama || 'Staff').trim();
+            const staffPin = String(s.pin || '').trim();
             const duty = typeof window.cekStatusTugasStaf === 'function' 
                 ? window.cekStatusTugasStaf(staffName, staffPin) 
                 : { hasClockedInToday: false };
@@ -58687,26 +59716,14 @@ window.tampilkanSidePopupStaffBelumAbsen = (list) => {
     let itemsHtml = '';
     list.forEach(s => {
         // Ambil data profil akurat dari HRD & database Owner (tanpa nama generik peran)
-        let staffName = (s.name || s.nama || '').trim();
-        if (!staffName || staffName.toLowerCase() === 'kasir utama') {
-            staffName = (s.pin === '555555' || s.pin === '654321') ? 'Ihsan' : (s.pin === '123456' ? 'elmusaqi' : 'Staff');
-        } else if (staffName.toLowerCase() === 'barista utama') {
-            staffName = 'elmusaqi';
-        }
+        let staffName = String(s.name || s.nama || '').trim() || 'Staff';
 
         const statusText = (s.status || s.tipeKaryawan || s.role || 'Pegawai Tetap').trim();
         const shiftIn = s.shiftIn || s.jamMasuk || '10:00';
         const shiftOut = s.shiftOut || s.jamPulang || '09:15';
-        let photoSrc = s.photo || s.foto || s.faceData;
-        if (!photoSrc) {
-            if (staffName.toLowerCase().includes('ihsan')) {
-                photoSrc = './assets/aistudio/ihsan_avatar.jpg';
-            } else if (staffName.toLowerCase().includes('elmusaqi')) {
-                photoSrc = './assets/aistudio/elmusaqi_avatar.jpg';
-            }
-        }
+        let photoSrc = s.photo || s.foto || s.faceData || '';
         const initial = (staffName.length >= 2 ? staffName.slice(0, 2) : staffName).toUpperCase();
-        const pinCode = s.pin || (staffName.toLowerCase().includes('ihsan') ? '555555' : '123456');
+        const pinCode = String(s.pin || '').trim();
 
         // Badge status sesuai HRD profil
         let roleBadgeColor = 'bg-purple-100 text-purple-700 border-purple-200';
@@ -59072,7 +60089,7 @@ window.renderDaftarPreOrder = () => {
     const historyPreOrders = [];
 
     try {
-        const cachedOffline = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        const cachedOffline = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(cachedOffline)) {
             const existingCodes = new Set(allOrders.map(o => String(o?.orderId || o?.id || '').toUpperCase().trim()).filter(Boolean));
             cachedOffline.forEach(ord => {
@@ -59367,7 +60384,7 @@ window.kirimBuktiWaPreOrderDirect = async (orderId) => {
     let order = (typeof globalOrders !== 'undefined' && globalOrders[orderId]) || null;
     if (!order) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            const cached = window.safeStorageGetJson('mainstay_offline_orders', []);
             order = cached.find(o => (o.orderId || o.id) === orderId);
         } catch(e) {}
     }
@@ -59407,7 +60424,7 @@ window.konfirmasiPembayaranPreOrder = (orderId, onConfirmedCb = null) => {
     }
     if (!order) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            const cached = window.safeStorageGetJson('mainstay_offline_orders', []);
             order = cached.find(o => o && ((o.orderId || o.id) === orderId || o.firebaseKey === orderId));
         } catch (e) {}
     }
@@ -59498,7 +60515,7 @@ window.konfirmasiPembayaranPreOrder = (orderId, onConfirmedCb = null) => {
                 });
             }
             try {
-                let saved = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+                let saved = window.safeStorageGetJson('mainstay_offline_orders', []);
                 if (Array.isArray(saved)) {
                     saved = saved.map(o => (o && (o.orderId === orderCode || o.id === order.id)) ? { ...o, ...patch } : o);
                     localStorage.setItem('mainstay_offline_orders', JSON.stringify(saved));
@@ -59543,7 +60560,7 @@ window.kirimPreOrderKeTabMasuk = async (orderId) => {
     }
     if (!order) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            const cached = window.safeStorageGetJson('mainstay_offline_orders', []);
             order = cached.find(o => (o.orderId || o.id) === orderId);
         } catch(e) {}
     }
@@ -59585,7 +60602,7 @@ window.kirimPreOrderKeTabMasuk = async (orderId) => {
 
     // Update local storage
     try {
-        let cached = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        let cached = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(cached)) {
             const idx = cached.findIndex(o => (o.orderId || o.id) === orderId || o.firebaseKey === actualKey);
             if (idx >= 0) {
@@ -59632,7 +60649,7 @@ window.kirimPreOrderKeDapur = window.kirimPreOrderKeTabMasuk;
 // ==========================================
 window.cekKelayakanBatalPreOrder = (ord) => {
     const s = window.storeSettings || (() => {
-        try { return JSON.parse(localStorage.getItem('mainstay_store_settings') || '{}'); } catch(e) { return {}; }
+        try { return window.safeStorageGetJson('mainstay_store_settings', {}); } catch(e) { return {}; }
     })();
     const jamBukaStr = String(s.jam_buka || '10:00').trim();
     const jamTutupStr = String(s.jam_tutup || '22:00').trim();
@@ -59759,7 +60776,7 @@ window.bukaModalBatalkanPreOrder = (orderId) => {
     }
     if (!order) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            const cached = window.safeStorageGetJson('mainstay_offline_orders', []);
             order = cached.find(o => o && ((o.orderId || o.id) === orderId || o.firebaseKey === orderId));
         } catch (e) {}
     }
@@ -59929,7 +60946,7 @@ window.eksekusiBatalkanPreOrderRefund = async (orderId, actualFirebaseKey = null
     }
     if (!order) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            const cached = window.safeStorageGetJson('mainstay_offline_orders', []);
             order = cached.find(o => o && ((o.orderId || o.id) === key1 || o.firebaseKey === key2));
         } catch (e) {}
     }
@@ -60006,7 +61023,7 @@ window.eksekusiBatalkanPreOrderRefund = async (orderId, actualFirebaseKey = null
         });
     }
     try {
-        let saved = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        let saved = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(saved)) {
             saved = saved.map(o => (o && (o.orderId === orderCode || o.id === order.id || o.firebaseKey === key2)) ? { ...o, ...cancelPatch } : o);
             localStorage.setItem('mainstay_offline_orders', JSON.stringify(saved));
@@ -60359,7 +61376,7 @@ window.bukaModalEditPreOrder = (orderId) => {
     }
     if (!order) {
         try {
-            const cached = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+            const cached = window.safeStorageGetJson('mainstay_offline_orders', []);
             order = cached.find(o => o && ((o.orderId || o.id) === orderId || o.firebaseKey === orderId));
         } catch(e) {}
     }
@@ -60865,7 +61882,7 @@ window.eksekusiSimpanPerubahanPreOrder = async () => {
     }
 
     try {
-        let cached = JSON.parse(localStorage.getItem('mainstay_offline_orders') || '[]');
+        let cached = window.safeStorageGetJson('mainstay_offline_orders', []);
         if (Array.isArray(cached)) {
             cached = cached.map(o => (o && ((o.orderId || o.id) === orderId || o.firebaseKey === actualKey)) ? { ...o, ...updated } : o);
             localStorage.setItem('mainstay_offline_orders', JSON.stringify(cached));
@@ -62041,11 +63058,11 @@ window.cetakQrDisplayProduk = () => {
     window.globalComplimentaryTokens = window.globalComplimentaryTokens || {};
     try {
         if (Object.keys(window.globalComplimentaryLogs).length === 0) {
-            const c = JSON.parse(localStorage.getItem('mainstay_comp_logs_cache') || '{}');
+            const c = window.safeStorageGetJson('mainstay_comp_logs_cache', {});
             if (c && typeof c === 'object') window.globalComplimentaryLogs = c;
         }
         if (Object.keys(window.globalComplimentaryTokens).length === 0) {
-            const t = JSON.parse(localStorage.getItem('mainstay_comp_tokens_cache') || '{}');
+            const t = window.safeStorageGetJson('mainstay_comp_tokens_cache', {});
             if (t && typeof t === 'object') window.globalComplimentaryTokens = t;
         }
     } catch (_) {}

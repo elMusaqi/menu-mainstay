@@ -105,7 +105,7 @@ export default defineConfig(({ command }) => {
         skipWaiting: true,
         clientsClaim: true,
         navigateFallback: `${basePath}index.html`,
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/assets\//],
         importScripts: [`${basePath}sw-custom.js`],
         runtimeCaching: [
           {
@@ -132,7 +132,7 @@ export default defineConfig(({ command }) => {
               url.hostname.includes('d3js.org') ||
               url.hostname.includes('fonts.googleapis.com') ||
               url.hostname.includes('fonts.gstatic.com') ||
-              url.hostname.includes('gstatic.com'),
+              (url.hostname.includes('gstatic.com') && !url.pathname.includes('/firebasejs/')),
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'mainstay-pos-cdn-cache',

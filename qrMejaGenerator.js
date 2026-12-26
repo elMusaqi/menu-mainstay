@@ -479,8 +479,8 @@ window.renderPanelQrMeja = async () => {
                     </div>
 
                     <!-- Frame Preview Standee Meja Akrilik -->
-                    <div class="w-full flex items-center justify-center py-1">
-                        <div id="qr-meja-preview-wrapper" class="w-full max-w-sm sm:max-w-md transition-all duration-300 flex justify-center">
+                    <div class="w-full flex items-center justify-center py-2 px-1">
+                        <div id="qr-meja-preview-wrapper" class="w-full max-w-[420px] sm:max-w-[440px] transition-all duration-300 flex justify-center">
                             <div class="p-8 text-center bg-white rounded-3xl shadow-md border border-slate-200 flex flex-col items-center justify-center w-full">
                                 <i class="fa-solid fa-spinner fa-spin text-2xl text-amber-500 mb-2"></i>
                                 <p class="text-xs font-bold text-slate-500">Merender stiker meja profesional...</p>
@@ -1228,7 +1228,7 @@ function _applyQrTextDesignToHtml(rawHtml) {
     const customCaption = String(d.qrCaption || '').trim();
     if (customCaption) {
         const safeCap = _escQrAttr(customCaption);
-        html = html.replace(/(<span[^>]*class="[^"]*qr-meja-qr-tag[^"]*"[^>]*>)[\s\S]*?(<\/span>)/g, `$1${safeCap}$2`);
+        html = html.replace(/(<(span|div)[^>]*class="[^"]*qr-meja-qr-tag[^"]*"[^>]*>)[\s\S]*?(<\/\2>)/g, `$1${safeCap}$3`);
     }
     const customTablePrefix = String(d.tableLabelPrefix || '').trim();
     if (customTablePrefix) {
@@ -1238,11 +1238,53 @@ function _applyQrTextDesignToHtml(rawHtml) {
 
     const designStyleTag = `<style class="qr-design-override-style">
         .qr-standee-acrylic-card[data-qr-custom="1"],
-        .qr-standee-acrylic-card[data-qr-custom="1"] * { font-family: ${fontMeta.css} !important; }
+        .qr-standee-acrylic-card[data-qr-custom="1"] *:not(i):not(.fa-solid):not(.fa-regular):not(.fa-brands):not(.fas):not(.far):not(.fab):not([class*="fa-"]) {
+            font-family: ${fontMeta.css} !important;
+        }
+        .qr-standee-acrylic-card[data-qr-custom="1"] .fa-solid,
+        .qr-standee-acrylic-card[data-qr-custom="1"] .fas {
+            font-family: "Font Awesome 6 Free" !important;
+            font-weight: 900 !important;
+            font-style: normal !important;
+            line-height: 1 !important;
+            display: inline-block;
+            vertical-align: middle;
+        }
+        .qr-standee-acrylic-card[data-qr-custom="1"] .fa-regular,
+        .qr-standee-acrylic-card[data-qr-custom="1"] .far {
+            font-family: "Font Awesome 6 Free" !important;
+            font-weight: 400 !important;
+            font-style: normal !important;
+            line-height: 1 !important;
+            display: inline-block;
+            vertical-align: middle;
+        }
+        .qr-standee-acrylic-card[data-qr-custom="1"] .fa-brands,
+        .qr-standee-acrylic-card[data-qr-custom="1"] .fab {
+            font-family: "Font Awesome 6 Brands" !important;
+            font-weight: 400 !important;
+            font-style: normal !important;
+            line-height: 1 !important;
+            display: inline-block;
+            vertical-align: middle;
+        }
+        .qr-standee-acrylic-card[data-qr-custom="1"]:not(.qr-card-print-mode) {
+            width: 100% !important;
+            max-width: 408px !important;
+            box-shadow: 0 24px 52px -18px rgba(15, 23, 42, 0.30), 0 8px 20px -10px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(255, 255, 255, 0.55) inset !important;
+            -webkit-font-smoothing: antialiased;
+        }
+        .qr-single-a4-sheet .qr-standee-acrylic-card[data-qr-custom="1"] {
+            width: 404px !important;
+            max-width: 404px !important;
+            box-sizing: border-box !important;
+            overflow-wrap: break-word;
+            word-break: normal;
+        }
         .qr-standee-acrylic-card[data-qr-custom="1"] .qr-meja-headline {
             text-transform: ${textCase} !important;
             letter-spacing: ${letterSp} !important;
-            ${scaleNum !== 1 ? `font-size: calc(1.18rem * ${scaleNum}) !important;` : ''}
+            ${scaleNum !== 1 ? `font-size: calc(1.22rem * ${scaleNum}) !important;` : ''}
             ${alignRule}
         }
         ${alignRule ? `.qr-standee-acrylic-card[data-qr-custom="1"] .qr-meja-card-header { ${alignRule} }` : ''}
@@ -1544,7 +1586,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                             <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded-md">
                             <div class="qr-meja-qr-tag w-full mt-1.5 py-1 px-1.5 rounded-lg font-black text-[7.5px] text-center uppercase tracking-wide leading-tight ${cardTextWrap}"
                                 style="background-color:${c.accent}; color:${c.onAccent};">
-                                ${branchName}
+                                SCAN UNTUK MENU
                             </div>
                         </div>
                     </div>
@@ -1814,19 +1856,21 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
         return `
             <div class="qr-standee-acrylic-card ${isPrintMode ? 'qr-card-print-mode' : ''} relative w-full min-h-[370px] max-w-[380px] sm:max-w-[410px] rounded-[28px] p-4 shadow-2xl border-4 flex flex-col justify-between gap-2.5 overflow-hidden select-none font-['Nunito',sans-serif]"
                 style="background-color:${c.bg}; border-color:${c.primary}; color:${c.ink}; box-shadow: 0 0 28px ${_hexAlpha(c.primary, 0.35)};">
-                <div class="qr-meja-card-header flex items-start justify-between gap-2 pb-2.5 border-b" style="border-color:${_hexAlpha(c.primary, 0.35)};">
-                    <div class="flex items-center gap-2.5 min-w-0 flex-1">
-                        <div class="w-9 h-9 rounded-xl bg-white p-1 shrink-0 shadow-md flex items-center justify-center border-2" style="border-color:${c.primary};">
+                <div class="qr-meja-card-header flex items-start justify-between gap-2.5 pb-2.5 border-b" style="border-color:${_hexAlpha(c.primary, 0.35)};">
+                    <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                        <div class="w-10 h-10 rounded-xl bg-white p-1 shrink-0 shadow-md flex items-center justify-center border-2 mt-0.5" style="border-color:${c.primary};">
                             <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
                         </div>
                         <div class="min-w-0 flex-1">
-                            <h3 class="qr-meja-headline font-black text-base sm:text-lg leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.primary};">${headline}</h3>
-                            <p class="text-[8.5px] font-bold uppercase tracking-wider mt-0.5 leading-snug opacity-85 ${cardTextWrap}" style="color:${c.ink};">${branchName}</p>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h3 class="qr-meja-headline font-black text-base sm:text-lg leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.primary};">${headline}</h3>
+                                <span class="px-2 py-0.5 rounded-md font-black text-[8px] uppercase tracking-wider shrink-0 shadow-sm" style="background-color:${c.accent}; color:${c.onAccent};">
+                                    ${subHeadline}
+                                </span>
+                            </div>
+                            <p class="text-[8.5px] font-bold uppercase tracking-wider mt-1 leading-snug opacity-85 ${cardTextWrap}" style="color:${c.ink};">${branchName}</p>
                         </div>
                     </div>
-                    <span class="px-2.5 py-1 rounded-lg font-black text-[8.5px] uppercase tracking-wider shrink-0 shadow-md" style="background-color:${c.accent}; color:${c.onAccent};">
-                        ${subHeadline}
-                    </span>
                 </div>
 
                 <div class="qr-meja-body-grid grid grid-cols-12 gap-3 items-center flex-1">
@@ -2023,7 +2067,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                         <img src="${qrDataUrl}" alt="QR Order" class="qr-meja-qr-img w-full aspect-square object-contain block rounded-md">
                         <div class="qr-meja-qr-tag w-full mt-1.5 py-0.5 px-1.5 rounded-md font-black text-[7.5px] text-center uppercase tracking-wide leading-tight ${cardTextWrap}"
                             style="background-color:${c.primary}; color:${c.accent};">
-                            ${branchName}
+                            SCAN UNTUK MENU
                         </div>
                     </div>
                 </div>
@@ -2194,8 +2238,8 @@ window.cetakStandeeQrMeja = () => {
     const qrDataUrl = window._latestActiveQrMejaDataUrl || window._generateQrDataUrlSync(targetUrl, 600);
 
     const bodyHtml = `
-        <div style="padding: 10mm; display: flex; align-items: center; justify-content: center; min-height: 92vh; background: white;">
-            <div style="width: 100%; max-width: 112mm; display: flex; justify-content: center;">
+        <div class="qr-single-a4-sheet" style="width: 436px; max-width: 100%; margin: 0 auto; padding: 16px; display: flex; align-items: center; justify-content: center; background: #ffffff; box-sizing: border-box;">
+            <div style="width: 404px; max-width: 100%; display: flex; justify-content: center;">
                 ${window.buildQrMejaCardHtml(template, tableNo, qrDataUrl, true)}
             </div>
         </div>
@@ -2695,7 +2739,7 @@ window.unduhGambarQrMeja = async () => {
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(90, 815, 470, 56, 16); ctx.fill();
             ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, branchName, 325, 852, 434, 24, 14, '900');
+            _fitCanvasText(ctx, String(dText.qrCaption || '').trim().toUpperCase() || 'SCAN UNTUK MENU', 325, 852, 434, 24, 14, '900');
 
             [
                 { num: '1', t: 'SCAN', d: 'QR Code Menu' },
@@ -3516,7 +3560,7 @@ window.unduhGambarQrMeja = async () => {
             ctx.fillStyle = c.primary;
             ctx.beginPath(); ctx.roundRect(96, 738, 447, 46, 12); ctx.fill();
             ctx.fillStyle = c.accent; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, branchName, 319, 769, 412, 22, 13, '900');
+            _fitCanvasText(ctx, String(dText.qrCaption || '').trim().toUpperCase() || 'SCAN UNTUK MENU', 319, 769, 412, 22, 13, '900');
 
             const stepTitles = ['1. SCAN', '2. BAYAR', step3Title];
             const stepDescs = ['Kamera HP / QR', 'QRIS / Kasir', step3Desc];

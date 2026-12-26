@@ -1108,14 +1108,13 @@
             }
         }
         #modal-struk.struk-modal-open {
-            animation: strukBackdropFadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+            animation: strukBackdropFadeIn 0.14s ease-out both;
         }
         #modal-struk.struk-modal-open #modal-struk-dialog {
-            animation: strukDialogSlideUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
-            will-change: transform, opacity;
+            animation: strukDialogSlideUp 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         #kertas-struk.struk-paper-enter {
-            animation: strukPaperReveal 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+            animation: strukPaperReveal 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         /* Long-Press Drag & Reorder Panel Master Owner */
         #owner-master-panels-grid .owner-panel-tile,
@@ -1249,9 +1248,9 @@
         .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
         .fade-in { animation: fadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both; }
         .fade-out { animation: fadeOut 0.15s ease-in forwards; pointer-events: none; }
-        .scale-in { animation: scaleIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; transform-origin: center center; will-change: transform, opacity; }
-        .scale-out { animation: scaleOut 0.15s ease-in forwards; pointer-events: none; }
-        .panel-enter { animation: panelEnter 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; will-change: transform, opacity; }
+        .scale-in { animation: scaleIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both; transform-origin: center center; }
+        .scale-out { animation: scaleOut 0.14s ease-in forwards; pointer-events: none; }
+        .panel-enter { animation: panelEnter 0.2s cubic-bezier(0.22, 1, 0.36, 1) both; }
         .panel-slide-up { animation: slideUp 0.36s cubic-bezier(0.16, 1, 0.3, 1); }
         .tab-transition { animation: tabFadeSlide 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         .tab-transition-fade { animation: tabFadeSlide 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
@@ -1298,9 +1297,8 @@
             100% { box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05); }
         }
         .order-card-anim {
-            animation: orderCardScaleIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
-            transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.24s ease, opacity 0.2s ease, border-color 0.2s ease;
-            will-change: transform, opacity;
+            animation: orderCardScaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+            transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease, border-color 0.18s ease;
         }
         .order-card-anim:hover {
             transform: translateY(-2px);
@@ -1463,39 +1461,43 @@
         }
         @keyframes preOrderBreathe {
             0%, 100% {
-                box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.35), 0 4px 6px -1px rgba(0, 0, 0, 0.08);
-                border-color: rgba(245, 158, 11, 0.65);
+                opacity: 1;
+                transform: translate3d(0, 0, 0);
             }
             50% {
-                box-shadow: 0 0 20px 5px rgba(245, 158, 11, 0.75), 0 10px 15px -3px rgba(245, 158, 11, 0.35);
-                border-color: rgba(217, 119, 6, 1);
+                opacity: 0.88;
+                transform: translate3d(0, -1px, 0);
             }
         }
         .preorder-card-breathe {
-            animation: preOrderBreathe 2.4s ease-in-out infinite !important;
+            animation: preOrderBreathe 2.6s ease-in-out infinite !important;
             background: linear-gradient(135deg, #fffbeb 0%, #ffffff 100%) !important;
             border-width: 2px !important;
+            border-color: rgba(245, 158, 11, 0.85) !important;
+            box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22), 0 6px 14px -4px rgba(245, 158, 11, 0.24);
         }
 
         @keyframes preOrderHariHBreathe {
             0%, 100% {
-                box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4), 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-                border-color: rgba(239, 68, 68, 0.75);
+                opacity: 1;
+                transform: translate3d(0, 0, 0);
             }
             50% {
-                box-shadow: 0 0 24px 6px rgba(239, 68, 68, 0.85), 0 10px 15px -3px rgba(239, 68, 68, 0.4);
-                border-color: rgba(220, 38, 38, 1);
+                opacity: 0.86;
+                transform: translate3d(0, -1.5px, 0);
             }
         }
         .preorder-card-hari-h {
-            animation: preOrderHariHBreathe 1.8s ease-in-out infinite !important;
+            animation: preOrderHariHBreathe 1.9s ease-in-out infinite !important;
             background: linear-gradient(135deg, #fef2f2 0%, #ffffff 100%) !important;
             border-width: 2px !important;
+            border-color: rgba(239, 68, 68, 0.9) !important;
+            box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25), 0 8px 16px -4px rgba(239, 68, 68, 0.28);
         }
         @keyframes faceScanLaser {
-            0% { top: 6%; opacity: 0.2; }
+            0% { transform: translate3d(0, 0, 0); opacity: 0.25; }
             50% { opacity: 1; }
-            100% { top: 92%; opacity: 0.2; }
+            100% { transform: translate3d(0, 200px, 0); opacity: 0.25; }
         }
         .animate-face-scan {
             animation: faceScanLaser 2s ease-in-out infinite alternate;
@@ -1505,28 +1507,25 @@
         #panel-kasir-manual button,
         #panel-kasir-manual .pos-menu-card,
         #ruang-kerja-kasir button {
-            transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, border-color 0.16s ease;
+            transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease, border-color 0.15s ease;
         }
         #panel-kasir-manual button:active,
         #panel-kasir-manual .pos-menu-card:active,
         #ruang-kerja-kasir button:active {
-            transform: scale(0.94) !important;
+            transform: scale(0.95);
         }
         @keyframes posClickFlash {
             0% {
-                transform: scale(0.94);
-                box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.45);
-                filter: brightness(0.96);
+                transform: scale(0.95);
+                opacity: 0.85;
             }
             45% {
-                transform: scale(0.985);
-                box-shadow: 0 0 0 6px rgba(59, 130, 246, 0);
-                filter: brightness(1.06);
+                transform: scale(0.99);
+                opacity: 1;
             }
             100% {
                 transform: scale(1);
-                box-shadow: 0 0 0 0 rgba(59, 130, 246, 0);
-                filter: brightness(1);
+                opacity: 1;
             }
         }
         .pos-btn-clicked {
@@ -1623,9 +1622,8 @@
             }
         }
         .queue-badge-transition {
-            transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, background-color 0.22s ease, box-shadow 0.28s ease;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, background-color 0.2s ease;
             transform-origin: center center;
-            will-change: transform, box-shadow;
         }
         .queue-badge-pulse {
             animation: queueBadgePulse 1.7s cubic-bezier(0.4, 0, 0.6, 1) infinite;
@@ -2420,17 +2418,17 @@
             animation-play-state: paused !important;
         }
         @keyframes mainstayShimmer {
-            0% { background-position: -200% 0; }
-            100% { background-position: 200% 0; }
+            0% { opacity: 0.65; }
+            50% { opacity: 1; }
+            100% { opacity: 0.65; }
         }
         .skeleton-shimmer {
-            background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
-            background-size: 200% 100%;
-            animation: mainstayShimmer 1.35s ease-in-out infinite;
+            background: linear-gradient(90deg, #f1f5f9 0%, #e2e8f0 50%, #f1f5f9 100%);
+            animation: mainstayShimmer 1.3s ease-in-out infinite;
         }
         img.smooth-img {
             opacity: 0;
-            transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+            transition: opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1);
         }
         img.smooth-img.is-loaded {
             opacity: 1;
@@ -2438,23 +2436,20 @@
         @keyframes driveSyncBadgePulse {
             0%, 100% {
                 transform: scale(1);
-                box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45);
                 opacity: 1;
             }
             50% {
                 transform: scale(1.03);
-                box-shadow: 0 0 0 6px rgba(245, 158, 11, 0);
-                opacity: 0.86;
+                opacity: 0.8;
             }
         }
         .drive-sync-pulse-badge {
-            animation: driveSyncBadgePulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-            will-change: transform, box-shadow, opacity;
+            animation: driveSyncBadgePulse 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
         }
         @keyframes preorderSlideIn {
             0% {
                 opacity: 0;
-                transform: translate3d(0, 14px, 0) scale(0.985);
+                transform: translate3d(0, 12px, 0) scale(0.985);
             }
             100% {
                 opacity: 1;
@@ -2464,7 +2459,7 @@
         @keyframes preorderPolicySlideIn {
             0% {
                 opacity: 0;
-                transform: translate3d(-12px, 6px, 0);
+                transform: translate3d(-10px, 4px, 0);
             }
             100% {
                 opacity: 1;
@@ -2472,49 +2467,54 @@
             }
         }
         .preorder-slide-in {
-            animation: preorderSlideIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
-            will-change: transform, opacity;
+            animation: preorderSlideIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         .preorder-policy-slide {
-            animation: preorderPolicySlideIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
-            will-change: transform, opacity;
+            animation: preorderPolicySlideIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         .preorder-delay-1 {
-            animation-delay: 55ms;
+            animation-delay: 45ms;
         }
         .preorder-delay-2 {
-            animation-delay: 110ms;
+            animation-delay: 90ms;
         }
         .preorder-delay-3 {
-            animation-delay: 165ms;
+            animation-delay: 135ms;
         }
-        /* Smooth Pre-Order Tracker Badge & Countdown Progress Bar Animations */
+        /* Smooth Pre-Order Tracker Badge & Countdown Progress Bar Animations (GPU-only) */
         @keyframes poBadgePop {
-            0% { transform: scale(0.9); }
-            55% { transform: scale(1.07); }
+            0% { transform: scale(0.92); }
+            55% { transform: scale(1.06); }
             100% { transform: scale(1); }
         }
         @keyframes poPulseSoon {
-            0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45); }
-            50% { box-shadow: 0 0 0 5px rgba(245, 158, 11, 0); }
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.78; transform: scale(1.03); }
         }
         @keyframes poPulseOverdue {
-            0%, 100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.5); }
-            50% { box-shadow: 0 0 0 5px rgba(225, 29, 72, 0); }
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.72; transform: scale(1.04); }
         }
         @keyframes poProgressShimmer {
-            0% { background-position: 200% 0; }
-            100% { background-position: -200% 0; }
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.72; }
+        }
+        @keyframes racikUrgentPulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.72; transform: scale(1.06); }
+        }
+        .racik-urgent-pulse {
+            animation: racikUrgentPulse 1.15s ease-in-out infinite;
+            will-change: transform, opacity;
         }
         .po-badge-transition {
-            transition: background-color 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-                        color 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-                        border-color 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-                        transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
-                        box-shadow 0.35s ease;
+            transition: background-color 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+                        color 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+                        border-color 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+                        transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
         }
         .po-badge-pop {
-            animation: poBadgePop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+            animation: poBadgePop 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         .po-status-pulse-soon {
             animation: poPulseSoon 2.2s ease-in-out infinite;
@@ -2533,39 +2533,50 @@
         .po-progress-fill {
             height: 100%;
             border-radius: 9999px;
-            transition: width 0.85s cubic-bezier(0.22, 1, 0.36, 1),
-                        background 0.45s ease;
-            will-change: width;
+            transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                        opacity 0.25s ease;
         }
         .po-progress-fill-normal {
             background: linear-gradient(90deg, #10b981, #059669);
         }
         .po-progress-fill-soon {
-            background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 35%, #f97316 70%, #f59e0b 100%);
-            background-size: 200% 100%;
-            animation: poProgressShimmer 2.8s linear infinite;
+            background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 50%, #f97316 100%);
+            animation: poProgressShimmer 2.4s ease-in-out infinite;
         }
         .po-progress-fill-overdue {
-            background: linear-gradient(90deg, #e11d48 0%, #fb7185 45%, #be123c 80%, #e11d48 100%);
-            background-size: 200% 100%;
-            animation: poProgressShimmer 2.1s linear infinite;
+            background: linear-gradient(90deg, #e11d48 0%, #fb7185 50%, #be123c 100%);
+            animation: poProgressShimmer 1.8s ease-in-out infinite;
         }
         @media (prefers-reduced-motion: reduce) {
             html {
                 scroll-behavior: auto;
+            }
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
             }
             .skeleton-shimmer,
             .drive-sync-pulse-badge,
             .preorder-slide-in,
             .preorder-policy-slide,
             .promo-marquee-track,
+            .racik-urgent-pulse,
             .po-badge-pop,
             .po-status-pulse-soon,
             .po-status-pulse-overdue,
             .po-progress-fill-soon,
             .po-progress-fill-overdue,
             .queue-badge-pulse,
-            .queue-badge-pop {
+            .queue-badge-pop,
+            .cart-fab-bounce-idle,
+            .cart-fab-bounce-pop,
+            .animate-face-scan,
+            .preorder-card-breathe,
+            .preorder-card-hari-h,
+            .animate-pulse,
+            .animate-bounce,
+            .animate-ping {
                 animation: none !important;
             }
             img.smooth-img {
@@ -3794,29 +3805,29 @@
         <!-- ========================================== -->
         <!-- 5. Modal Kamera Absensi (Selfie Kehadiran) -->
         <!-- ========================================== -->
-        <div id="modal-absensi" class="fixed inset-0 bg-slate-950/90 backdrop-blur-md z-[1100] hidden flex-col items-center justify-center fade-in p-4">
-            <button onclick="window.closeModalAbsensi()" class="absolute top-4 right-4 sm:top-6 sm:right-6 w-11 h-11 bg-white/10 hover:bg-white/20 text-white rounded-full flex items-center justify-center backdrop-blur-md text-lg z-20 transition active:scale-95">
+        <div id="modal-absensi" class="fixed inset-0 bg-slate-950/92 backdrop-blur-md z-[1100] hidden flex-col items-center justify-center fade-in p-2 sm:p-4">
+            <button onclick="window.closeModalAbsensi()" class="absolute top-3 right-3 sm:top-5 sm:right-5 w-10 h-10 bg-white/15 hover:bg-white/25 text-white rounded-full flex items-center justify-center backdrop-blur-md text-lg z-20 transition active:scale-95">
                 <i class="fa-solid fa-xmark"></i>
             </button>
             
-            <div class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 flex flex-col items-center text-center shadow-2xl relative">
+            <div class="w-full max-w-md sm:max-w-lg bg-slate-900 border border-slate-800 rounded-3xl p-3.5 sm:p-5 flex flex-col items-center text-center shadow-2xl relative">
                 <!-- Tipe Absen Badge -->
-                <div class="mb-2">
-                    <span id="camera-absen-tipe-badge" class="px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-emerald-600 text-white shadow-md flex items-center gap-1.5">
+                <div class="mb-1.5">
+                    <span id="camera-absen-tipe-badge" class="px-3 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-emerald-600 text-white shadow-md flex items-center gap-1.5">
                         <i class="fa-solid fa-right-to-bracket"></i> ABSEN MASUK
                     </span>
                 </div>
 
-                <h2 id="camera-absen-title" class="text-white font-black text-lg mb-1 tracking-wide">Kamera Selfie Kehadiran</h2>
+                <h2 id="camera-absen-title" class="text-white font-black text-base sm:text-lg mb-0.5 tracking-wide">Kamera Selfie Kehadiran</h2>
                 
                 <!-- Nama Staf Terdeteksi dari PIN -->
-                <div id="camera-absen-staff-name" class="text-amber-400 text-xs sm:text-sm font-black mb-1 flex items-center justify-center gap-1.5 truncate max-w-xs">
+                <div id="camera-absen-staff-name" class="text-amber-400 text-xs sm:text-sm font-black mb-0.5 flex items-center justify-center gap-1.5 truncate max-w-xs">
                     <i class="fa-solid fa-user-check text-emerald-400"></i> Memuat Identitas...
                 </div>
-                <p class="text-slate-400 text-[11px] font-medium mb-4">Posisikan wajah Anda di depan kamera lalu jepret foto</p>
+                <p class="text-slate-400 text-[11px] font-medium mb-3">Posisikan wajah &amp; latar di depan kamera lalu jepret foto</p>
                 
-                <!-- Frame Viewfinder Kamera -->
-                <div class="w-60 h-60 sm:w-64 sm:h-64 bg-slate-950 rounded-3xl overflow-hidden border-4 border-amber-500 mb-5 relative shadow-[0_0_35px_rgba(245,158,11,0.25)] flex items-center justify-center">
+                <!-- Frame Viewfinder Kamera Lebih Luas -->
+                <div class="w-full aspect-[3/4] sm:aspect-[4/3] max-h-[60vh] bg-slate-950 rounded-2xl overflow-hidden border-2 border-amber-500 mb-3.5 relative shadow-[0_0_30px_rgba(245,158,11,0.22)] flex items-center justify-center">
                     <p id="camera-loading" class="absolute inset-0 flex flex-col items-center justify-center text-amber-300 text-xs font-bold z-0 gap-2 p-4 text-center">
                         <i class="fa-solid fa-circle-notch fa-spin text-2xl text-amber-400"></i>
                         <span>Menyalakan Kamera...</span>
@@ -3825,12 +3836,12 @@
                 </div>
                 
                 <!-- Tombol Jepret Foto & Kirim -->
-                <button type="button" id="btn-jepret-absen" onclick="window.jepretFotoAbsensiKamera()" class="w-full py-3.5 px-4 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 active:scale-95 text-white font-black rounded-2xl shadow-lg transition flex items-center justify-center gap-2 text-xs sm:text-sm tracking-wider uppercase mb-2">
+                <button type="button" id="btn-jepret-absen" onclick="window.jepretFotoAbsensiKamera()" class="w-full py-3 px-4 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 active:scale-95 text-white font-black rounded-2xl shadow-lg transition flex items-center justify-center gap-2 text-xs sm:text-sm tracking-wider uppercase mb-1.5">
                     <i class="fa-solid fa-camera text-base"></i>
-                    <span>JEPRET FOTO & ABSEN</span>
+                    <span>JEPRET FOTO &amp; ABSEN</span>
                 </button>
                 
-                <button type="button" onclick="window.closeModalAbsensi()" class="text-slate-400 hover:text-white text-xs font-bold py-1.5 transition">
+                <button type="button" onclick="window.closeModalAbsensi()" class="text-slate-400 hover:text-white text-xs font-bold py-1 transition">
                     Batal
                 </button>
             </div>
@@ -6077,15 +6088,33 @@
                             <input type="number" id="pos-uang-diterima" oninput="hitungKembalian()" class="min-h-[46px] bg-slate-50 border border-slate-300 text-slate-900 text-lg font-bold rounded-xl focus:ring-blue-500 focus:border-blue-500 block w-full pl-11 p-2.5 outline-none tabular-nums" placeholder="0">
                         </div>
 
-                        <!-- Tombol Uang Instan -->
-                        <div class="grid grid-cols-3 gap-2 mb-4 tabular-nums">
-                            <button onclick="setUangCepat('pas')" class="col-span-3 min-h-[42px] py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-black rounded-xl border border-blue-200 transition-all active:scale-95 active:opacity-75 text-xs sm:text-sm">Uang Pas</button>
-                            <button onclick="setUangCepat(5000)" class="min-h-[42px] py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75">5.000</button>
-                            <button onclick="setUangCepat(10000)" class="min-h-[42px] py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75">10.000</button>
-                            <button onclick="setUangCepat(20000)" class="min-h-[42px] py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75">20.000</button>
-                            <button onclick="setUangCepat(50000)" class="min-h-[42px] py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75">50.000</button>
-                            <button onclick="setUangCepat(100000)" class="min-h-[42px] py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75">100.000</button>
-                            <button onclick="setUangCepat('clear')" class="min-h-[42px] py-2 bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs sm:text-sm rounded-xl border border-red-200 transition-all active:scale-95 active:opacity-75 flex items-center justify-center gap-1"><i class="fa-solid fa-delete-left"></i> Hapus</button>
+                        <!-- Tombol Uang Instan (Pecahan Kustom) -->
+                        <div class="mb-4 tabular-nums">
+                            <div class="flex items-center justify-between mb-1.5 px-0.5">
+                                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Uang Cepat</span>
+                                <button type="button" onclick="window.togglePosCashPresetEditor && window.togglePosCashPresetEditor()" class="text-[10px] font-extrabold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer">
+                                    <i class="fa-solid fa-sliders text-[9px]"></i> Atur Pecahan
+                                </button>
+                            </div>
+                            <div id="pos-cash-preset-editor" class="hidden mb-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                                <div class="flex items-center gap-1.5">
+                                    <input type="number" id="pos-custom-preset-input" inputmode="numeric" min="100" step="100" placeholder="Nominal baru (cth: 15000)" onkeydown="if(event.key==='Enter'){event.preventDefault();window.addPosCashPreset&&window.addPosCashPreset();}" class="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-bold bg-white border border-slate-300 rounded-lg outline-none focus:border-blue-500 tabular-nums">
+                                    <button type="button" onclick="window.addPosCashPreset && window.addPosCashPreset()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-lg shrink-0 cursor-pointer active:scale-95">Tambah</button>
+                                </div>
+                                <div id="pos-cash-preset-chips" class="flex flex-wrap gap-1.5"></div>
+                                <div class="flex justify-end">
+                                    <button type="button" onclick="window.resetPosCashPresets && window.resetPosCashPresets()" class="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer">Reset Default</button>
+                                </div>
+                            </div>
+                            <div id="pos-cash-presets-grid" class="grid grid-cols-3 gap-2">
+                                <button type="button" onclick="setUangCepat('pas')" class="col-span-3 min-h-[42px] py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-black rounded-xl border border-blue-200 transition-all active:scale-95 active:opacity-75 text-xs sm:text-sm cursor-pointer">Uang Pas</button>
+                                <button type="button" onclick="setUangCepat(5000)" class="min-h-[42px] py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75 cursor-pointer">5.000</button>
+                                <button type="button" onclick="setUangCepat(10000)" class="min-h-[42px] py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75 cursor-pointer">10.000</button>
+                                <button type="button" onclick="setUangCepat(20000)" class="min-h-[42px] py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75 cursor-pointer">20.000</button>
+                                <button type="button" onclick="setUangCepat(50000)" class="min-h-[42px] py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75 cursor-pointer">50.000</button>
+                                <button type="button" onclick="setUangCepat(100000)" class="min-h-[42px] py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-200 transition-all active:scale-95 active:opacity-75 cursor-pointer">100.000</button>
+                                <button type="button" onclick="setUangCepat('clear')" class="min-h-[42px] py-2 bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs sm:text-sm rounded-xl border border-red-200 transition-all active:scale-95 active:opacity-75 flex items-center justify-center gap-1 cursor-pointer"><i class="fa-solid fa-delete-left"></i> Hapus</button>
+                            </div>
                         </div>
 
                         <!-- Layar Kembalian -->
@@ -6478,13 +6507,22 @@
             }
         };
         window.ownerMasukKasirTanpaAbsen = window.ownerMasukKasirTanpaAbsen || function() {
-            localStorage.setItem('mainstay_session_role', 'kasir');
-            localStorage.setItem('mainstay_staff_name', "Owner");
+            try {
+                if (localStorage.getItem('mainstay_owner_kasir_mode') !== '1') {
+                    var prevRole = localStorage.getItem('mainstay_session_role');
+                    var prevStaff = localStorage.getItem('mainstay_session_staff');
+                    var prevName = localStorage.getItem('mainstay_staff_name');
+                    if (prevRole === 'kasir' && prevStaff) localStorage.setItem('mainstay_owner_prev_staff_session', prevStaff);
+                    if (prevRole === 'kasir' && prevName) localStorage.setItem('mainstay_owner_prev_staff_name', prevName);
+                }
+                localStorage.setItem('mainstay_owner_kasir_mode', '1');
+                localStorage.setItem('mainstay_session_role', 'kasir');
+            } catch (e) {}
             if (typeof window.switchRoleView === 'function') {
                 window.switchRoleView('kasir');
             }
             var el = document.getElementById('kasir-nama-petugas');
-            if (el) el.innerText = "Owner Bertugas";
+            if (el) el.innerText = "Owner";
             if (typeof window.updateKasirActiveProfileUI === 'function') {
                 window.updateKasirActiveProfileUI('Owner');
             }
