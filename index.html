@@ -1502,6 +1502,101 @@
         .animate-face-scan {
             animation: faceScanLaser 2s ease-in-out infinite alternate;
         }
+        @keyframes attendanceFramePulse {
+            0%, 100% {
+                border-color: rgba(245, 158, 11, 0.85);
+                box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.35), 0 0 28px rgba(245, 158, 11, 0.22);
+            }
+            50% {
+                border-color: rgba(251, 191, 36, 1);
+                box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.16), 0 0 42px rgba(16, 185, 129, 0.28);
+            }
+        }
+        @keyframes attendanceLaserSweep {
+            0% {
+                top: 8%;
+                opacity: 0;
+            }
+            12% {
+                opacity: 0.95;
+            }
+            50% {
+                opacity: 1;
+            }
+            88% {
+                opacity: 0.95;
+            }
+            100% {
+                top: 90%;
+                opacity: 0;
+            }
+        }
+        @keyframes attendanceCornerGlow {
+            0%, 100% {
+                opacity: 0.72;
+                transform: scale(1);
+            }
+            50% {
+                opacity: 1;
+                transform: scale(1.035);
+            }
+        }
+        .attendance-scan-frame {
+            animation: attendanceFramePulse 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+            will-change: box-shadow, border-color;
+        }
+        .attendance-laser-line {
+            position: absolute;
+            left: 7%;
+            right: 7%;
+            height: 2.5px;
+            border-radius: 9999px;
+            background: linear-gradient(90deg, transparent 0%, rgba(251, 191, 36, 0.9) 20%, rgba(52, 211, 153, 1) 50%, rgba(251, 191, 36, 0.9) 80%, transparent 100%);
+            box-shadow: 0 0 14px 2px rgba(52, 211, 153, 0.75), 0 0 28px 6px rgba(245, 158, 11, 0.35);
+            animation: attendanceLaserSweep 2.6s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+            will-change: top, opacity;
+            pointer-events: none;
+        }
+        .attendance-laser-line::after {
+            content: '';
+            position: absolute;
+            left: 4%;
+            right: 4%;
+            bottom: 2px;
+            height: 28px;
+            background: linear-gradient(180deg, transparent 0%, rgba(52, 211, 153, 0.22) 100%);
+            border-radius: 9999px;
+            pointer-events: none;
+        }
+        .attendance-scan-corners {
+            animation: attendanceCornerGlow 2.4s ease-in-out infinite;
+            will-change: opacity, transform;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .attendance-scan-frame,
+            .attendance-laser-line,
+            .attendance-scan-corners {
+                animation: none !important;
+            }
+        }
+        @keyframes checkBouncePop {
+            0% { transform: scale(1); }
+            30% { transform: scale(0.72); }
+            55% { transform: scale(1.38); }
+            75% { transform: scale(0.9); }
+            90% { transform: scale(1.08); }
+            100% { transform: scale(1); }
+        }
+        .animate-check-bounce {
+            display: inline-block;
+            animation: checkBouncePop 0.52s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+            will-change: transform;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .animate-check-bounce {
+                animation: none !important;
+            }
+        }
         
         /* Efek Transisi & Umpan Balik Klik Tombol Menu di POS Kasir & Ruang Kerja Kasir */
         #panel-kasir-manual button,
@@ -3615,14 +3710,18 @@
                     <!-- Tab 2: Cek Points & Status Member -->
                     <div id="tab-content-rewards-check" class="hidden space-y-4">
                         <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2">
-                            <label class="block text-xs font-black text-slate-800">Masukkan Nomor WhatsApp Anda:</label>
+                            <label for="stamp-phone-check" class="block text-xs font-black text-slate-800">Masukkan Nomor WhatsApp atau Barcode / ID Member:</label>
                             <div class="flex gap-2">
                                 <div class="relative flex-1 min-w-0">
-                                    <input type="tel" id="stamp-phone-check" oninput="if(window.onStampPhoneCheckInput) window.onStampPhoneCheckInput()" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.cekStampMember();}" placeholder="Contoh: 08123456789" class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-3.5 pr-9 py-2.5 text-sm font-black focus:outline-none focus:border-amber-500 transition">
+                                    <i class="fa-solid fa-barcode absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
+                                    <input type="text" inputmode="text" id="stamp-phone-check" oninput="if(window.onStampPhoneCheckInput) window.onStampPhoneCheckInput()" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.cekStampMember();}" placeholder="0812... atau Barcode / ID Member" class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-9 py-2.5 text-sm font-black focus:outline-none focus:border-amber-500 transition">
                                     <button type="button" id="btn-clear-stamp-phone" onclick="window.ulangInputNomorMember()" class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 flex items-center justify-center text-xs transition cursor-pointer" title="Hapus &amp; Ulang Input Nomor">
                                         <i class="fa-solid fa-xmark"></i>
                                     </button>
                                 </div>
+                                <button type="button" onclick="window.bukaModalScannerCustomer()" title="Scan QR / Barcode Member" aria-label="Scan QR atau Barcode Member" class="bg-slate-900 hover:bg-black active:scale-95 text-amber-400 font-black px-3 rounded-xl text-sm transition shadow-sm shrink-0 cursor-pointer flex items-center justify-center">
+                                    <i class="fa-solid fa-qrcode"></i>
+                                </button>
                                 <button type="button" onclick="window.cekStampMember()" class="bg-amber-500 hover:bg-amber-600 active:scale-95 text-white font-black px-4 rounded-xl text-xs transition shadow-sm shrink-0 cursor-pointer">
                                     Cek
                                 </button>
@@ -3826,13 +3925,23 @@
                 </div>
                 <p class="text-slate-400 text-[11px] font-medium mb-3">Posisikan wajah &amp; latar di depan kamera lalu jepret foto</p>
                 
-                <!-- Frame Viewfinder Kamera Lebih Luas -->
-                <div class="w-full aspect-[3/4] sm:aspect-[4/3] max-h-[60vh] bg-slate-950 rounded-2xl overflow-hidden border-2 border-amber-500 mb-3.5 relative shadow-[0_0_30px_rgba(245,158,11,0.22)] flex items-center justify-center">
+                <!-- Frame Viewfinder Kamera Lebih Luas + Efek Pulse & Laser Sweep -->
+                <div class="attendance-scan-frame w-full aspect-[3/4] sm:aspect-[4/3] max-h-[60vh] bg-slate-950 rounded-2xl overflow-hidden border-2 border-amber-500 mb-3.5 relative flex items-center justify-center">
                     <p id="camera-loading" class="absolute inset-0 flex flex-col items-center justify-center text-amber-300 text-xs font-bold z-0 gap-2 p-4 text-center">
                         <i class="fa-solid fa-circle-notch fa-spin text-2xl text-amber-400"></i>
                         <span>Menyalakan Kamera...</span>
                     </p>
                     <video id="attendance-video" class="w-full h-full object-cover hidden z-10 relative transform scale-x-[-1]" autoplay playsinline muted></video>
+                    <!-- Overlay Bingkai Scan & Garis Laser -->
+                    <div class="pointer-events-none absolute inset-0 z-20 overflow-hidden" aria-hidden="true">
+                        <div class="attendance-scan-corners absolute inset-4">
+                            <span class="absolute top-0 left-0 w-7 h-7 border-t-[3px] border-l-[3px] border-amber-400 rounded-tl-xl"></span>
+                            <span class="absolute top-0 right-0 w-7 h-7 border-t-[3px] border-r-[3px] border-amber-400 rounded-tr-xl"></span>
+                            <span class="absolute bottom-0 left-0 w-7 h-7 border-b-[3px] border-l-[3px] border-emerald-400 rounded-bl-xl"></span>
+                            <span class="absolute bottom-0 right-0 w-7 h-7 border-b-[3px] border-r-[3px] border-emerald-400 rounded-br-xl"></span>
+                        </div>
+                        <div class="attendance-laser-line"></div>
+                    </div>
                 </div>
                 
                 <!-- Tombol Jepret Foto & Kirim -->
@@ -6544,7 +6653,7 @@
     <!-- ============================================================== -->
     <!-- MODAL PEMINDAI QR CODE KARTU MEMBER & VOUCHER HADIAH (POS KASIR) -->
     <!-- ============================================================== -->
-    <div id="modal-scanner-pos" class="hidden fixed inset-0 z-[500] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 fade-in">
+    <div id="modal-scanner-pos" class="hidden fixed inset-0 z-[1200] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 fade-in">
         <div class="bg-white rounded-3xl w-full max-w-sm sm:max-w-md overflow-hidden shadow-2xl flex flex-col border border-slate-100 animate-scale-up">
             <!-- Header Modal -->
             <div class="bg-slate-900 text-white p-4 flex items-center justify-between shrink-0">
@@ -6588,14 +6697,18 @@
                 </div>
             </div>
 
-            <!-- Manual Input Fallback -->
+            <!-- Manual Barcode / QR Input Fallback -->
             <div class="p-4 bg-white border-t border-slate-100 space-y-2">
-                <label class="block text-[10px] font-black uppercase tracking-wider text-slate-500">
-                    Input Manual / Link QR (Member, Produk, Meja, Voucher):
+                <label for="pos-manual-qr-input" class="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-500">
+                    <i class="fa-solid fa-barcode text-indigo-500"></i>
+                    <span>Input Manual Barcode / Kode QR (Produk, Member, Meja, Voucher):</span>
                 </label>
                 <div class="flex items-center gap-2">
-                    <input type="text" id="pos-manual-qr-input" placeholder="No. WA, kode voucher, meja:1, atau ?menu=..." class="flex-1 bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
-                    <button type="button" onclick="window.submitManualQRScan()" class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-black rounded-xl transition shadow-xs">
+                    <div class="relative flex-1 min-w-0">
+                        <i class="fa-solid fa-barcode absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
+                        <input type="text" id="pos-manual-qr-input" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.submitManualQRScan();}" placeholder="Barcode / SKU, No. WA, kode voucher, meja:1..." class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-3 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
+                    </div>
+                    <button type="button" onclick="window.submitManualQRScan()" class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-black rounded-xl transition shadow-xs shrink-0 cursor-pointer">
                         Proses
                     </button>
                 </div>

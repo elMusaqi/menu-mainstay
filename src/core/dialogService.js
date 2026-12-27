@@ -127,29 +127,29 @@ function getAlertMeta(type) {
             return {
                 title: 'Terjadi Kendala',
                 icon: 'fa-circle-exclamation',
-                iconBg: 'bg-rose-500/20 text-rose-300',
-                btnCls: 'bg-rose-600 hover:bg-rose-700 text-white'
+                iconWrap: 'bg-red-50 text-red-500 border-red-100',
+                btnCls: 'bg-red-500 hover:bg-red-600 text-white shadow-md'
             };
         case 'warning':
             return {
                 title: 'Perhatian',
                 icon: 'fa-triangle-exclamation',
-                iconBg: 'bg-amber-400/20 text-amber-300',
-                btnCls: 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                iconWrap: 'bg-amber-50 text-amber-500 border-amber-100',
+                btnCls: 'bg-amber-500 hover:bg-amber-600 text-white shadow-md'
             };
         case 'success':
             return {
                 title: 'Berhasil',
                 icon: 'fa-circle-check',
-                iconBg: 'bg-emerald-400/20 text-emerald-300',
-                btnCls: 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                iconWrap: 'bg-emerald-50 text-emerald-500 border-emerald-100',
+                btnCls: 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-md'
             };
         default:
             return {
                 title: 'Informasi',
                 icon: 'fa-circle-info',
-                iconBg: 'bg-indigo-400/20 text-indigo-300',
-                btnCls: 'bg-slate-900 hover:bg-slate-800 text-white'
+                iconWrap: 'bg-blue-50 text-blue-500 border-blue-100',
+                btnCls: 'bg-slate-800 hover:bg-slate-900 text-white shadow-md'
             };
     }
 }
@@ -171,7 +171,7 @@ function drainAlertQueue() {
 
     const overlay = document.createElement('div');
     overlay.id = ALERT_MODAL_ID;
-    overlay.className = 'fixed inset-0 z-[999999] bg-slate-950/70 flex items-end sm:items-center justify-center p-3 sm:p-4 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]';
+    overlay.className = 'fixed inset-0 z-[999999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-5 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]';
     overlay.setAttribute('role', 'alertdialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-labelledby', `${ALERT_MODAL_ID}-title`);
@@ -182,24 +182,15 @@ function drainAlertQueue() {
     const safeBtn = escapeHtml(confirmText || 'Mengerti');
 
     overlay.innerHTML = `
-        <div data-alert-card class="w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] mb-[env(safe-area-inset-bottom)]">
-            <div class="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-8 h-8 rounded-xl ${meta.iconBg} flex items-center justify-center text-sm shrink-0">
-                        <i class="${escapeHtml(finalIconClass)}"></i>
-                    </span>
-                    <h3 id="${ALERT_MODAL_ID}-title" class="text-sm font-black tracking-wide truncate">${safeTitle}</h3>
-                </div>
-                <button type="button" data-alert-close class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer touch-manipulation" aria-label="Tutup">
-                    <i class="fa-solid fa-xmark text-sm"></i>
-                </button>
+        <div data-alert-card class="bg-white w-full max-w-sm rounded-3xl p-6 flex flex-col items-center text-center shadow-2xl transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]">
+            <div class="w-16 h-16 shrink-0 ${meta.iconWrap} rounded-full flex items-center justify-center text-3xl mb-4 shadow-inner border">
+                <i class="${escapeHtml(finalIconClass)}"></i>
             </div>
-            <div class="p-4 space-y-4">
-                <p id="${ALERT_MODAL_ID}-desc" class="text-xs font-semibold text-slate-700 leading-relaxed max-h-60 overflow-y-auto break-words">${safeMessage}</p>
-                <button type="button" data-alert-ok class="w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-black transition-transform shadow-xs cursor-pointer touch-manipulation active:scale-[0.98] ${meta.btnCls}">
-                    ${safeBtn}
-                </button>
-            </div>
+            <h2 id="${ALERT_MODAL_ID}-title" class="text-xl font-black text-slate-800 mb-1.5 leading-tight">${safeTitle}</h2>
+            <p id="${ALERT_MODAL_ID}-desc" class="text-xs text-slate-500 font-medium mb-6 px-2 leading-relaxed max-h-60 overflow-y-auto break-words w-full">${safeMessage}</p>
+            <button type="button" data-alert-ok class="w-full min-h-[44px] py-3 px-4 rounded-xl text-xs font-bold transition active:scale-95 cursor-pointer touch-manipulation flex items-center justify-center gap-2 ${meta.btnCls}">
+                ${safeBtn}
+            </button>
         </div>
     `;
 
@@ -333,48 +324,38 @@ export function openConfirmModal({
     const safeCancel = cancelText ? escapeHtml(cancelText) : '';
     const iconClass = safeIconClass(icon, isDanger ? 'fa-triangle-exclamation' : 'fa-circle-question');
 
-    const headerAccent = isDanger
-        ? 'bg-rose-500/20 text-rose-300'
-        : 'bg-amber-400/20 text-amber-300';
+    const iconWrapClass = isDanger
+        ? 'bg-red-50 text-red-500 border-red-100'
+        : 'bg-amber-50 text-amber-500 border-amber-100';
     const confirmBtnClass = isDanger
-        ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'
-        : 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-sm';
+        ? 'bg-red-500 hover:bg-red-600 text-white shadow-md'
+        : 'bg-amber-500 hover:bg-amber-600 text-white shadow-md';
 
     const modal = document.createElement('div');
     modal.id = CONFIRM_MODAL_ID;
-    modal.className = 'fixed inset-0 z-[999999] bg-slate-950/70 flex items-end sm:items-center justify-center p-3 sm:p-4 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]';
+    modal.className = 'fixed inset-0 z-[999999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-5 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]';
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-labelledby', `${CONFIRM_MODAL_ID}-title`);
 
     modal.innerHTML = `
-        <div data-cfm-card class="w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] mb-[env(safe-area-inset-bottom)]">
-            <div class="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-8 h-8 rounded-xl ${headerAccent} flex items-center justify-center text-sm shrink-0">
-                        <i class="${escapeHtml(iconClass)}"></i>
-                    </span>
-                    <h3 id="${CONFIRM_MODAL_ID}-title" class="text-sm font-black tracking-wide truncate">${safeTitle}</h3>
-                </div>
-                ${safeCancel ? `
-                <button type="button" data-cfm-cancel class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer touch-manipulation" aria-label="Tutup">
-                    <i class="fa-solid fa-xmark text-sm"></i>
-                </button>` : ''}
+        <div data-cfm-card class="bg-white w-full max-w-sm rounded-3xl p-6 flex flex-col items-center text-center shadow-2xl transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]">
+            <div class="w-16 h-16 shrink-0 ${iconWrapClass} rounded-full flex items-center justify-center text-3xl mb-4 shadow-inner border">
+                <i class="${escapeHtml(iconClass)}"></i>
             </div>
-            <div class="p-4 space-y-4">
-                <div class="space-y-1.5 max-h-60 overflow-y-auto">
-                    <p class="text-xs font-bold text-slate-700 leading-relaxed break-words">${safeMsg}</p>
-                    ${safeSub ? `<p class="text-[11px] font-medium text-slate-500 leading-relaxed break-words">${safeSub}</p>` : ''}
-                </div>
-                <div class="flex gap-2">
-                    ${safeCancel ? `
-                    <button id="btn-global-modal-cancel" type="button" data-cfm-cancel class="flex-1 min-h-[44px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-black py-2.5 px-3 rounded-xl transition-transform text-xs tracking-wide active:scale-[0.98] cursor-pointer touch-manipulation">
-                        ${safeCancel}
-                    </button>` : ''}
-                    <button id="btn-global-modal-confirm" type="button" class="${safeCancel ? 'flex-1' : 'w-full'} min-h-[44px] ${confirmBtnClass} font-black py-2.5 px-3 rounded-xl transition-transform text-xs tracking-wide active:scale-[0.98] flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation">
-                        <i class="${escapeHtml(iconClass)} text-xs"></i> <span>${safeConfirm}</span>
-                    </button>
-                </div>
+            <h2 id="${CONFIRM_MODAL_ID}-title" class="text-xl font-black text-slate-800 mb-1.5 leading-tight">${safeTitle}</h2>
+            <div class="mb-6 px-2 space-y-1.5 max-h-60 overflow-y-auto w-full">
+                <p class="text-xs text-slate-500 font-medium leading-relaxed break-words">${safeMsg}</p>
+                ${safeSub ? `<p class="text-[11px] text-slate-400 font-medium leading-relaxed break-words">${safeSub}</p>` : ''}
+            </div>
+            <div class="flex gap-3 w-full">
+                ${safeCancel ? `
+                <button id="btn-global-modal-cancel" type="button" data-cfm-cancel class="flex-1 min-h-[44px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 px-3 rounded-xl transition text-xs active:scale-95 cursor-pointer touch-manipulation">
+                    ${safeCancel}
+                </button>` : ''}
+                <button id="btn-global-modal-confirm" type="button" class="${safeCancel ? 'flex-1' : 'w-full'} min-h-[44px] ${confirmBtnClass} font-bold py-3 px-3 rounded-xl transition text-xs active:scale-95 flex items-center justify-center gap-2 cursor-pointer touch-manipulation">
+                    <i class="${escapeHtml(iconClass)} text-xs"></i> <span>${safeConfirm}</span>
+                </button>
             </div>
         </div>
     `;
@@ -494,7 +475,7 @@ export function showPrompt({
 
         const overlay = document.createElement('div');
         overlay.id = MODAL_ID;
-        overlay.className = 'fixed inset-0 z-[999999] bg-slate-950/70 flex items-end sm:items-center justify-center p-3 sm:p-4 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]';
+        overlay.className = 'fixed inset-0 z-[999999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-5 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]';
         overlay.setAttribute('role', 'dialog');
         overlay.setAttribute('aria-modal', 'true');
 
@@ -504,20 +485,22 @@ export function showPrompt({
         const safePlaceholder = escapeHtml(placeholder);
         const effType = isPin ? 'password' : inputType;
         const effMode = isPin ? 'numeric' : inputMode;
+        const iconWrap = isDanger
+            ? 'bg-red-50 text-red-500 border-red-100'
+            : (isPin ? 'bg-amber-50 text-amber-500 border-amber-100' : 'bg-blue-50 text-blue-500 border-blue-100');
+        const promptIcon = isPin ? 'fa-lock' : (isDanger ? 'fa-triangle-exclamation' : 'fa-pen-to-square');
         const btnColor = isDanger
-            ? 'bg-rose-600 hover:bg-rose-700 text-white'
-            : 'bg-amber-500 hover:bg-amber-600 text-slate-950';
+            ? 'bg-red-500 hover:bg-red-600 text-white shadow-md'
+            : 'bg-amber-500 hover:bg-amber-600 text-white shadow-md';
 
         overlay.innerHTML = `
-            <div data-dlg-card class="w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] mb-[env(safe-area-inset-bottom)]">
-                <div class="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-2">
-                    <h3 class="text-sm font-black tracking-wide truncate">${safeTitle}</h3>
-                    <button type="button" data-dlg-cancel class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer touch-manipulation" aria-label="Tutup">
-                        <i class="fa-solid fa-xmark text-sm"></i>
-                    </button>
+            <div data-dlg-card class="bg-white w-full max-w-sm rounded-3xl p-6 flex flex-col items-center text-center shadow-2xl transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]">
+                <div class="w-16 h-16 shrink-0 ${iconWrap} rounded-full flex items-center justify-center text-2xl mb-4 shadow-inner border">
+                    <i class="fa-solid ${promptIcon}"></i>
                 </div>
-                <form data-dlg-form class="p-4 space-y-3">
-                    ${safeMessage ? `<p class="text-xs font-medium text-slate-600 leading-relaxed max-h-40 overflow-y-auto break-words">${safeMessage}</p>` : ''}
+                <h2 class="text-xl font-black text-slate-800 mb-1.5 leading-tight">${safeTitle}</h2>
+                <form data-dlg-form class="w-full space-y-4">
+                    ${safeMessage ? `<p class="text-xs text-slate-500 font-medium px-2 leading-relaxed max-h-40 overflow-y-auto break-words">${safeMessage}</p>` : ''}
                     ${hideInput ? '' : `
                         <input
                             data-dlg-input
@@ -528,14 +511,14 @@ export function showPrompt({
                             maxlength="${Number(maxLength) || 200}"
                             value="${safeDefault}"
                             placeholder="${safePlaceholder}"
-                            class="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-base sm:text-sm font-bold text-slate-900 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200 ${isPin ? 'tracking-[0.35em] text-center' : ''}"
+                            class="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base sm:text-sm font-bold text-slate-800 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200 ${isPin ? 'tracking-[0.35em] text-center' : 'text-center'}"
                         />
                     `}
-                    <div class="grid grid-cols-2 gap-2 pt-1">
-                        <button type="button" data-dlg-cancel class="min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-black transition-transform active:scale-[0.98] cursor-pointer touch-manipulation">
+                    <div class="flex gap-3 w-full pt-1">
+                        <button type="button" data-dlg-cancel class="flex-1 min-h-[44px] px-3 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition active:scale-95 cursor-pointer touch-manipulation">
                             ${escapeHtml(cancelText)}
                         </button>
-                        <button type="submit" class="min-h-[44px] px-3 py-2 rounded-xl text-xs font-black transition-transform active:scale-[0.98] shadow-xs cursor-pointer touch-manipulation ${btnColor}">
+                        <button type="submit" class="flex-1 min-h-[44px] px-3 py-3 rounded-xl text-xs font-bold transition active:scale-95 cursor-pointer touch-manipulation ${btnColor}">
                             ${escapeHtml(confirmText)}
                         </button>
                     </div>

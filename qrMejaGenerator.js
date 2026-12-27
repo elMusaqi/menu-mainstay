@@ -13,6 +13,7 @@ if (typeof window !== 'undefined') {
 const QR_MEJA_COLOR_STORAGE_KEY = 'mainstay_qr_meja_theme_colors_v1';
 const QR_MEJA_CUSTOM_PALETTES_KEY = 'mainstay_qr_meja_custom_palettes_v1';
 const QR_MEJA_TEXT_DESIGN_KEY = 'mainstay_qr_meja_text_design_v1';
+const QR_MEJA_MANUAL_TEXT_KEY = 'mainstay_qr_meja_manual_text_v1';
 
 export const QR_MEJA_TEMPLATES = [
     {
@@ -206,6 +207,26 @@ function _saveQrTextDesign(design) {
     } catch (e) {}
 }
 
+function _loadQrManualText() {
+    try {
+        const raw = localStorage.getItem(QR_MEJA_MANUAL_TEXT_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return (parsed && typeof parsed === 'object') ? parsed : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function _saveQrManualText(data) {
+    try {
+        localStorage.setItem(QR_MEJA_MANUAL_TEXT_KEY, JSON.stringify(data || {}));
+    } catch (e) {}
+}
+
+function _qrLocPinSvg(color = 'currentColor', size = 10) {
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="${color}" aria-hidden="true" style="display:inline-block;vertical-align:-1px;flex-shrink:0;margin-right:3px;"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>`;
+}
+
 function _getQrFontMeta(fontId) {
     return QR_MEJA_FONT_OPTIONS.find(f => f.id === fontId) || QR_MEJA_FONT_OPTIONS[0];
 }
@@ -264,18 +285,20 @@ function _loadSavedBatchCols() {
     }
 }
 
+const _savedQrManualInit = _loadQrManualText();
 window.qrMejaState = {
     template: 'mainstay_gold',
     nomorMeja: '01',
     mode: 'meja',
-    namaCabang: 'Cabang Sampangan - Menoreh',
+    namaCabang: _savedQrManualInit?.namaCabang ?? 'Cabang Sampangan - Menoreh',
     storeTitle: 'Mainstay Drink',
     customNomor: '',
-    headline: 'PESAN DI SINI',
-    subHeadline: 'TANPA ANTRI',
-    noticeText: 'Apabila sudah order MOHON UNTUK TIDAK PINDAH MEJA',
-    wifiSsid: 'Mainstay Drink Free Wi-Fi',
-    wifiPass: 'ngopiasik123',
+    headline: _savedQrManualInit?.headline ?? 'PESAN DI SINI',
+    subHeadline: _savedQrManualInit?.subHeadline ?? 'TANPA ANTRI',
+    noticeText: _savedQrManualInit?.noticeText ?? 'Apabila sudah order MOHON UNTUK TIDAK PINDAH MEJA',
+    wifiSsid: _savedQrManualInit?.wifiSsid ?? 'Mainstay Drink Free Wi-Fi',
+    wifiPass: _savedQrManualInit?.wifiPass ?? 'ngopiasik123',
+    hasSavedManualText: Boolean(_savedQrManualInit),
     showSteps: true,
     showPayment: true,
     showWifi: true,
@@ -383,18 +406,26 @@ window.renderPanelQrMeja = async () => {
     const storeTitle = s.store_title || 'Mainstay Drink';
     const storeAddress = s.receipt_address || s.footer_address || 'Sampangan, Semarang';
 
-    if (!window.qrMejaState.namaCabang || window.qrMejaState.namaCabang === 'Cabang Sampangan - Menoreh') {
-        if (storeAddress.toLowerCase().includes('menoreh') || storeAddress.toLowerCase().includes('sampangan')) {
-            window.qrMejaState.namaCabang = 'Cabang Sampangan - Menoreh';
-        } else if (storeAddress) {
-            window.qrMejaState.namaCabang = storeAddress.split(',')[0].trim();
+    const savedManual = _loadQrManualText();
+    if (savedManual) {
+        if (savedManual.namaCabang !== undefined) window.qrMejaState.namaCabang = savedManual.namaCabang;
+        if (savedManual.headline !== undefined) window.qrMejaState.headline = savedManual.headline;
+        if (savedManual.subHeadline !== undefined) window.qrMejaState.subHeadline = savedManual.subHeadline;
+        if (savedManual.noticeText !== undefined) window.qrMejaState.noticeText = savedManual.noticeText;
+        if (savedManual.wifiSsid !== undefined) window.qrMejaState.wifiSsid = savedManual.wifiSsid;
+        if (savedManual.wifiPass !== undefined) window.qrMejaState.wifiPass = savedManual.wifiPass;
+        window.qrMejaState.hasSavedManualText = true;
+    } else {
+        if (!window.qrMejaState.namaCabang || window.qrMejaState.namaCabang === 'Cabang Sampangan - Menoreh') {
+            if (storeAddress.toLowerCase().includes('menoreh') || storeAddress.toLowerCase().includes('sampangan')) {
+                window.qrMejaState.namaCabang = 'Cabang Sampangan - Menoreh';
+            } else if (storeAddress) {
+                window.qrMejaState.namaCabang = storeAddress.split(',')[0].trim();
+            }
         }
+        window.qrMejaState.wifiSsid = s.wifi_ssid || window.qrMejaState.wifiSsid || 'Mainstay Drink Free Wi-Fi';
+        window.qrMejaState.wifiPass = s.wifi_password || window.qrMejaState.wifiPass || 'ngopiasik123';
     }
-
-    const wifiSsid = s.wifi_ssid || window.qrMejaState.wifiSsid || 'Mainstay Drink Free Wi-Fi';
-    const wifiPass = s.wifi_password || window.qrMejaState.wifiPass || 'ngopiasik123';
-    window.qrMejaState.wifiSsid = wifiSsid;
-    window.qrMejaState.wifiPass = wifiPass;
     window.qrMejaState.storeTitle = storeTitle;
 
     const isNoTable = window.isQrMejaNoTable(window.qrMejaState.nomorMeja);
@@ -723,18 +754,18 @@ window.renderPanelQrMeja = async () => {
                                 <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                                     <i class="fa-solid fa-location-dot text-rose-500 mr-1"></i> Nama Cabang / Lokasi:
                                 </label>
-                                <input type="text" id="input-qr-branch" value="${_escQrAttr(window.qrMejaState.namaCabang)}" oninput="window.qrMejaState.namaCabang = this.value; window.updateQrMejaPreview();" placeholder="Contoh: Cabang Sampangan - Menoreh" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                <input type="text" id="input-qr-branch" value="${_escQrAttr(window.qrMejaState.namaCabang)}" oninput="window.qrMejaState.namaCabang = this.value; window.markQrManualUnsaved(); window.updateQrMejaPreview();" placeholder="Contoh: Cabang Sampangan - Menoreh" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                             </div>
                         </div>
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <div>
                                 <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">Teks Utama (Header):</label>
-                                <input type="text" id="input-qr-headline" value="${_escQrAttr(window.qrMejaState.headline)}" oninput="window.qrMejaState.headline = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                <input type="text" id="input-qr-headline" value="${_escQrAttr(window.qrMejaState.headline)}" oninput="window.qrMejaState.headline = this.value; window.markQrManualUnsaved(); window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                             </div>
                             <div>
                                 <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">Banner Aksen (Sub-Header):</label>
-                                <input type="text" id="input-qr-subheadline" value="${_escQrAttr(window.qrMejaState.subHeadline)}" oninput="window.qrMejaState.subHeadline = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                <input type="text" id="input-qr-subheadline" value="${_escQrAttr(window.qrMejaState.subHeadline)}" oninput="window.qrMejaState.subHeadline = this.value; window.markQrManualUnsaved(); window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                             </div>
                         </div>
 
@@ -751,7 +782,7 @@ window.renderPanelQrMeja = async () => {
 
                         <div>
                             <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">Catatan Peringatan di Bawah (Footer Notice):</label>
-                            <input type="text" id="input-qr-notice" value="${_escQrAttr(window.qrMejaState.noticeText)}" oninput="window.qrMejaState.noticeText = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                            <input type="text" id="input-qr-notice" value="${_escQrAttr(window.qrMejaState.noticeText)}" oninput="window.qrMejaState.noticeText = this.value; window.markQrManualUnsaved(); window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                         </div>
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-100">
@@ -759,14 +790,23 @@ window.renderPanelQrMeja = async () => {
                                 <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                                     <i class="fa-solid fa-wifi text-emerald-500 mr-1"></i> SSID Wi-Fi:
                                 </label>
-                                <input type="text" id="input-qr-wifi-ssid" value="${_escQrAttr(window.qrMejaState.wifiSsid)}" oninput="window.qrMejaState.wifiSsid = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                <input type="text" id="input-qr-wifi-ssid" value="${_escQrAttr(window.qrMejaState.wifiSsid)}" oninput="window.qrMejaState.wifiSsid = this.value; window.markQrManualUnsaved(); window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                             </div>
                             <div>
                                 <label class="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                                     <i class="fa-solid fa-key text-amber-500 mr-1"></i> Password Wi-Fi:
                                 </label>
-                                <input type="text" id="input-qr-wifi-pass" value="${_escQrAttr(window.qrMejaState.wifiPass)}" oninput="window.qrMejaState.wifiPass = this.value; window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
+                                <input type="text" id="input-qr-wifi-pass" value="${_escQrAttr(window.qrMejaState.wifiPass)}" oninput="window.qrMejaState.wifiPass = this.value; window.markQrManualUnsaved(); window.updateQrMejaPreview();" class="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-indigo-500 text-slate-800">
                             </div>
+                        </div>
+
+                        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
+                            <span id="qr-manual-save-status" class="text-[10px] font-bold ${window.qrMejaState.hasSavedManualText ? 'text-emerald-600' : 'text-slate-400'}">
+                                ${window.qrMejaState.hasSavedManualText ? 'Perubahan tersimpan permanen di perangkat ini.' : 'Klik Simpan agar perubahan tidak berubah lagi.'}
+                            </span>
+                            <button type="button" onclick="window.simpanQrManualDesign()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-sm transition active:scale-95 cursor-pointer flex items-center gap-1.5 shrink-0">
+                                <i class="fa-solid fa-floppy-disk"></i> Simpan Perubahan
+                            </button>
                         </div>
                     </div>
 
@@ -1016,18 +1056,59 @@ window.deleteSavedQrPalette = (paletteId) => {
     window._syncQrColorControlsUI();
 };
 
+window.markQrManualUnsaved = () => {
+    const el = document.getElementById('qr-manual-save-status');
+    if (el) {
+        el.className = 'text-[10px] font-bold text-amber-600';
+        el.innerText = 'Ada perubahan belum disimpan — klik Simpan Perubahan.';
+    }
+};
+
+window.simpanQrManualDesign = () => {
+    const payload = {
+        namaCabang: String(document.getElementById('input-qr-branch')?.value ?? window.qrMejaState.namaCabang ?? '').trim(),
+        headline: String(document.getElementById('input-qr-headline')?.value ?? window.qrMejaState.headline ?? 'PESAN DI SINI').trim(),
+        subHeadline: String(document.getElementById('input-qr-subheadline')?.value ?? window.qrMejaState.subHeadline ?? 'TANPA ANTRI').trim(),
+        noticeText: String(document.getElementById('input-qr-notice')?.value ?? window.qrMejaState.noticeText ?? '').trim(),
+        wifiSsid: String(document.getElementById('input-qr-wifi-ssid')?.value ?? window.qrMejaState.wifiSsid ?? '').trim(),
+        wifiPass: String(document.getElementById('input-qr-wifi-pass')?.value ?? window.qrMejaState.wifiPass ?? '').trim(),
+        savedAt: Date.now()
+    };
+    window.qrMejaState.namaCabang = payload.namaCabang;
+    window.qrMejaState.headline = payload.headline;
+    window.qrMejaState.subHeadline = payload.subHeadline;
+    window.qrMejaState.noticeText = payload.noticeText;
+    window.qrMejaState.wifiSsid = payload.wifiSsid;
+    window.qrMejaState.wifiPass = payload.wifiPass;
+    window.qrMejaState.hasSavedManualText = true;
+    _saveQrManualText(payload);
+    _saveQrTextDesign(window.qrMejaState.textDesign || DEFAULT_QR_TEXT_DESIGN);
+    const el = document.getElementById('qr-manual-save-status');
+    if (el) {
+        el.className = 'text-[10px] font-bold text-emerald-600';
+        el.innerText = 'Tersimpan permanen! Tidak akan berubah lagi.';
+    }
+    window.updateQrMejaPreview();
+    if (typeof window.tampilkanNotifikasi === 'function') {
+        window.tampilkanNotifikasi('Pengaturan desain & teks QR Meja berhasil disimpan.', 'success');
+    }
+};
+
 window.updateQrTextDesign = (field, value) => {
     if (!window.qrMejaState.textDesign) {
         window.qrMejaState.textDesign = { ...DEFAULT_QR_TEXT_DESIGN };
     }
     window.qrMejaState.textDesign[field] = value;
     _saveQrTextDesign(window.qrMejaState.textDesign);
+    window.markQrManualUnsaved();
     window.updateQrMejaPreview();
 };
 
 window.resetQrTextDesign = () => {
     window.qrMejaState.textDesign = { ...DEFAULT_QR_TEXT_DESIGN };
     _saveQrTextDesign(window.qrMejaState.textDesign);
+    try { localStorage.removeItem(QR_MEJA_MANUAL_TEXT_KEY); } catch (_) {}
+    window.qrMejaState.hasSavedManualText = false;
     const f = document.getElementById('qr-design-font'); if (f) f.value = 'nunito';
     const sc = document.getElementById('qr-design-scale'); if (sc) sc.value = '1';
     const cs = document.getElementById('qr-design-case'); if (cs) cs.value = 'uppercase';
@@ -1036,6 +1117,11 @@ window.resetQrTextDesign = () => {
     const br = document.getElementById('input-qr-brand'); if (br) br.value = '';
     const cp = document.getElementById('input-qr-caption'); if (cp) cp.value = '';
     const tp = document.getElementById('input-qr-table-prefix'); if (tp) tp.value = '';
+    const st = document.getElementById('qr-manual-save-status');
+    if (st) {
+        st.className = 'text-[10px] font-bold text-slate-400';
+        st.innerText = 'Direset ke bawaan. Klik Simpan Perubahan untuk menyimpan ulang.';
+    }
     window.updateQrMejaPreview();
 };
 
@@ -1336,7 +1422,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                             <span class="text-[10px] font-black uppercase tracking-[0.2em] leading-snug ${cardTextWrap}" style="color:${c.primary};">${storeTitle}</span>
                         </div>
                         <h3 class="qr-meja-headline font-black text-xl sm:text-[22px] leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.ink};">${headline}</h3>
-                        <p class="text-[8.5px] font-extrabold uppercase tracking-[0.14em] mt-1 leading-snug ${cardTextWrap}" style="color:${c.accent};">${subHeadline} &bull; ${branchName}</p>
+                        <p class="text-[8.5px] font-extrabold uppercase tracking-[0.14em] mt-1 leading-snug ${cardTextWrap}" style="color:${c.accent};">${subHeadline} &bull; ${_qrLocPinSvg(c.accent, 9)}${branchName}</p>
                     </div>
 
                     <div class="flex flex-col items-center justify-center py-1">
@@ -1394,7 +1480,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                             <span class="text-[9px] font-black uppercase tracking-[0.16em] leading-snug ${cardTextWrap}" style="color:${c.accent};">${storeTitle} &bull; ${subHeadline}</span>
                         </div>
                         <h3 class="qr-meja-headline font-black text-xl sm:text-[22px] leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.primary};">${headline}</h3>
-                        <p class="text-[8.5px] font-bold uppercase tracking-wider mt-1 leading-snug opacity-75 ${cardTextWrap}" style="color:${c.ink};">${branchName}</p>
+                        <p class="text-[8.5px] font-bold uppercase tracking-wider mt-1 leading-snug opacity-75 flex items-start gap-0.5 ${cardTextWrap}" style="color:${c.ink};">${_qrLocPinSvg(c.primary, 10)}<span>${branchName}</span></p>
                     </div>
                     <div class="qr-meja-logo-box w-10 h-10 rounded-xl bg-white p-1.5 border shrink-0 flex items-center justify-center shadow-2xs" style="border-color:${lineClr};">
                         <img src="${storeLogo}" alt="Logo" class="w-full h-full object-contain" onerror="this.src='./logo-192.png';">
@@ -1461,7 +1547,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                         </div>
                         <span class="block text-[9px] font-black uppercase tracking-[0.22em] leading-snug ${cardTextWrap}" style="color:${c.primary};">${storeTitle}</span>
                         <h3 class="qr-meja-headline font-black text-xl sm:text-[22px] leading-[1.08] uppercase tracking-wide mt-1 ${cardTextWrap}" style="color:${c.ink};">${headline}</h3>
-                        <p class="text-[8.5px] font-bold uppercase tracking-[0.14em] mt-1 leading-snug opacity-90 ${cardTextWrap}" style="color:${c.accent};">${subHeadline} &bull; ${branchName}</p>
+                        <p class="text-[8.5px] font-bold uppercase tracking-[0.14em] mt-1 leading-snug opacity-90 ${cardTextWrap}" style="color:${c.accent};">${subHeadline} &bull; ${_qrLocPinSvg(c.accent, 9)}${branchName}</p>
                     </div>
 
                     <div class="flex flex-col items-center justify-center py-1">
@@ -1508,7 +1594,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                     </div>
                     <span class="block text-[9px] font-black uppercase tracking-[0.18em] opacity-90 leading-snug ${cardTextWrap}">${storeTitle}</span>
                     <h3 class="qr-meja-headline font-black text-xl leading-[1.08] uppercase tracking-tight mt-0.5 ${cardTextWrap}">${headline}</h3>
-                    <span class="inline-block mt-1.5 px-3 py-0.5 rounded-full text-[8.5px] font-black uppercase tracking-wider leading-snug max-w-full ${cardTextWrap}" style="background-color:${c.accent}; color:${c.onAccent};">${subHeadline} &bull; ${branchName}</span>
+                    <span class="inline-block mt-1.5 px-3 py-0.5 rounded-full text-[8.5px] font-black uppercase tracking-wider leading-snug max-w-full ${cardTextWrap}" style="background-color:${c.accent}; color:${c.onAccent};">${subHeadline} &bull; ${_qrLocPinSvg(c.onAccent, 9)}${branchName}</span>
                 </div>
 
                 <div class="flex flex-col items-center justify-center py-0.5">
@@ -1567,7 +1653,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                             </div>
                             <div class="min-w-0 flex-1">
                                 <span class="text-[9.5px] font-black uppercase tracking-widest opacity-95 block leading-tight ${cardTextWrap}">${storeTitle}</span>
-                                <span class="text-[8.5px] font-bold opacity-95 block mt-0.5 leading-snug ${cardTextWrap}"><i class="fa-solid fa-location-dot mr-1"></i>${branchName}</span>
+                                <span class="text-[8.5px] font-bold opacity-95 flex items-start mt-0.5 leading-snug ${cardTextWrap}">${_qrLocPinSvg(c.onPrimary, 10)}<span>${branchName}</span></span>
                             </div>
                         </div>
                         <span class="px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider shadow-xs shrink-0 border border-white/30 leading-tight text-center"
@@ -1656,7 +1742,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                 <div class="px-4 pt-2.5 text-center">
                     <h3 class="qr-meja-headline font-black text-2xl leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.ink};">${headline}</h3>
                     <p class="text-[9px] font-black mt-1 uppercase tracking-wider leading-snug opacity-85 ${cardTextWrap}" style="color:${c.ink};">
-                        <i class="fa-solid fa-store mr-1"></i>${branchName}
+                        ${_qrLocPinSvg(c.ink, 10)}${branchName}
                     </p>
                 </div>
 
@@ -1724,8 +1810,8 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                                 <h3 class="qr-meja-headline font-black text-base sm:text-lg leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.primary};">
                                     ${headline}
                                 </h3>
-                                <p class="text-[8.5px] font-black uppercase tracking-wider mt-0.5 leading-snug opacity-80 ${cardTextWrap}" style="color:${c.ink};">
-                                    ${branchName}
+                                <p class="text-[8.5px] font-black uppercase tracking-wider mt-0.5 leading-snug opacity-80 flex items-start ${cardTextWrap}" style="color:${c.ink};">
+                                    ${_qrLocPinSvg(c.primary, 10)}<span>${branchName}</span>
                                 </p>
                             </div>
                         </div>
@@ -1806,7 +1892,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                     </div>
                     <h3 class="qr-meja-headline font-black text-xl leading-[1.08] uppercase tracking-tight ${cardTextWrap}">${headline}</h3>
                     <span class="inline-block mt-1.5 px-3 py-0.5 rounded-full text-[8.5px] font-black uppercase tracking-wider leading-snug max-w-full ${cardTextWrap}" style="background-color:${c.accent}; color:${c.onAccent};">
-                        ${subHeadline} &bull; ${branchName}
+                        ${subHeadline} &bull; ${_qrLocPinSvg(c.onAccent, 9)}${branchName}
                     </span>
                 </div>
 
@@ -1868,7 +1954,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                                     ${subHeadline}
                                 </span>
                             </div>
-                            <p class="text-[8.5px] font-bold uppercase tracking-wider mt-1 leading-snug opacity-85 ${cardTextWrap}" style="color:${c.ink};">${branchName}</p>
+                            <p class="text-[8.5px] font-bold uppercase tracking-wider mt-1 leading-snug opacity-85 flex items-start ${cardTextWrap}" style="color:${c.ink};">${_qrLocPinSvg(c.primary, 10)}<span>${branchName}</span></p>
                         </div>
                     </div>
                 </div>
@@ -1936,7 +2022,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                         </div>
                         <h3 class="qr-meja-headline font-black text-xl leading-[1.08] uppercase tracking-tight ${cardTextWrap}" style="color:${c.ink};">${headline}</h3>
                         <div class="mt-1.5 inline-block px-2.5 py-0.5 rounded-md text-[8px] font-black uppercase leading-snug max-w-full ${cardTextWrap}" style="background-color:${c.accent}; color:${c.onAccent};">
-                            ${subHeadline} &bull; ${branchName}
+                            ${subHeadline} &bull; ${_qrLocPinSvg(c.onAccent, 9)}${branchName}
                         </div>
                     </div>
 
@@ -1996,7 +2082,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                             ${subHeadline}
                         </span>
                         <h3 class="qr-meja-headline font-black text-lg sm:text-xl leading-[1.08] uppercase tracking-tight ${cardTextWrap}">${headline}</h3>
-                        <p class="text-[8.5px] font-bold opacity-90 mt-1.5 leading-snug ${cardTextWrap}"><i class="fa-solid fa-location-dot mr-1"></i>${branchName}</p>
+                        <p class="text-[8.5px] font-bold opacity-90 mt-1.5 leading-snug flex items-start ${cardTextWrap}">${_qrLocPinSvg(c.onPrimary, 10)}<span>${branchName}</span></p>
                     </div>
 
                     ${!isNoTable ? `
@@ -2051,7 +2137,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                         </span>
                     </div>
                     <div class="flex items-start gap-1 mt-1 text-[8.5px] font-black uppercase tracking-wider leading-snug opacity-85" style="color:${c.ink};">
-                        <i class="fa-solid fa-location-dot mt-0.5 shrink-0" style="color:${c.primary};"></i>
+                        ${_qrLocPinSvg(c.primary, 11)}
                         <span class="${cardTextWrap}">${branchName}</span>
                     </div>
                 </div>

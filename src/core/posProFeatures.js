@@ -196,10 +196,29 @@ function recallHeldBill(billId) {
 }
 
 function deleteHeldBill(billId) {
-    const nextList = readHeldBills().filter(b => b.id !== billId);
-    writeHeldBills(nextList);
-    openHeldBillsModal();
-    notify('Pesanan tertahan dihapus.', 'info');
+    const list = readHeldBills();
+    const target = list.find(b => b.id === billId);
+    const label = target ? `"${target.label}"` : 'item ini';
+    const doDelete = () => {
+        const nextList = readHeldBills().filter(b => b.id !== billId);
+        writeHeldBills(nextList);
+        openHeldBillsModal();
+        notify('Pesanan tertahan dihapus.', 'info');
+    };
+    if (typeof window.tampilkanKonfirmasiGlobal === 'function') {
+        window.tampilkanKonfirmasiGlobal({
+            title: 'Hapus Item dari Daftar?',
+            message: `Apakah Anda yakin ingin menghapus ${label} dari daftar pesanan tertahan?`,
+            subtext: 'Item yang dihapus tidak dapat dipulihkan.',
+            icon: 'fa-trash-can',
+            confirmText: 'Ya, Hapus',
+            cancelText: 'Batal',
+            isDanger: true,
+            onConfirm: doDelete
+        });
+        return;
+    }
+    doDelete();
 }
 
 function openHeldBillsModal() {
