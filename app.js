@@ -961,7 +961,9 @@ window.tutupModalPwaInstallGuide = () => {
 
 try {
     const isProdBuild = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.PROD;
-    if (isProdBuild) {
+    const isInsideNativeApk = Boolean(typeof window !== 'undefined' && window.AndroidPOS);
+    // Nonaktifkan Workbox SW di dalam APK Capacitor agar update APK baru tidak tertahan cache bundle lama
+    if (isProdBuild && !isInsideNativeApk) {
         updateSWInstance = registerSW({
             immediate: true,
             onNeedRefresh() {
@@ -32532,6 +32534,11 @@ window.renderPanelSettings = () => {
     const webhookEndpointUrl = `${window.location.origin}/api/webhooks/merchant-orders`;
     const apkDownloadUrl = s.apk_download_url || '';
     const apkPromoEnabled = s.apk_promo_popup_enabled !== false;
+    const apkVersionName = s.apk_version_name || '';
+    const apkVersionCode = Number(s.apk_version_code || 0) || '';
+    const apkFileName = s.apk_file_name || '';
+    const apkFileSize = Number(s.apk_file_size || 0) || 0;
+    const apkUploadedAt = s.apk_uploaded_at || '';
     const isRunningAndroidApk = Boolean(window.AndroidPOS);
     const targetOmzetHarian = Number(s.target_omzet_harian || 0) || '';
     const receiptFooter = s.receipt_footer !== undefined ? s.receipt_footer : 'Terima kasih atas kunjungan Anda!\nNikmati kesegaran minuman kami.';
@@ -33465,11 +33472,47 @@ window.renderPanelSettings = () => {
                             ` : ''}
                         </div>
 
+                        <!-- Upload File APK Langsung (Google Drive Cloud) -->
+                        <div class="p-4 rounded-2xl border border-dashed border-amber-300 bg-amber-50/40 space-y-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="min-w-0 flex-1">
+                                    <p class="text-xs font-black text-slate-900">Upload File .APK Langsung</p>
+                                    <p class="text-[11px] text-slate-600 mt-0.5 leading-snug">Unggah file <strong>.apk</strong> ke Google Drive toko Anda — tautan unduhan publik langsung dibuat &amp; disinkronkan otomatis ke Web/PWA dan semua APK.</p>
+                                </div>
+                                <label class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 text-xs font-black shadow-sm flex items-center gap-2 shrink-0 cursor-pointer transition">
+                                    <i class="fa-solid fa-cloud-arrow-up"></i>
+                                    <span>Pilih File .APK</span>
+                                    <input type="file" id="fset-apk-file-input" accept=".apk,application/vnd.android.package-archive" class="hidden" onchange="if(typeof window.uploadApkFileFromSettings==='function') window.uploadApkFileFromSettings(this);" />
+                                </label>
+                            </div>
+                            <div id="fset-apk-upload-status" class="hidden text-[11px] font-bold text-slate-700 bg-white border border-amber-200 rounded-xl px-3 py-2"></div>
+                            <div id="fset-apk-file-meta" class="${apkFileName ? '' : 'hidden'} flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200/80 rounded-xl px-3 py-2">
+                                <span class="font-bold truncate">
+                                    <i class="fa-solid fa-circle-check text-emerald-600 mr-1"></i>
+                                    <span id="fset-apk-meta-name">${escAttr(apkFileName || '')}</span>
+                                    <span id="fset-apk-meta-size" class="text-emerald-700/80 font-semibold">${apkFileSize ? ` (${(apkFileSize / (1024 * 1024)).toFixed(2)} MB)` : ''}</span>
+                                </span>
+                                <span id="fset-apk-meta-date" class="text-[10px] font-semibold text-emerald-700/80">${apkUploadedAt ? escAttr(apkUploadedAt) : ''}</span>
+                            </div>
+                        </div>
+
+                        <!-- Versi APK (Untuk Deteksi Update Otomatis di APK Lama) -->
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label for="fset-apk-version-name" class="${labelCls}">Versi APK Terbaru (Opsional)</label>
+                                <input type="text" id="fset-apk-version-name" value="${escAttr(apkVersionName)}" placeholder="Contoh: 1.0.5" class="${fieldCls}" />
+                            </div>
+                            <div>
+                                <label for="fset-apk-version-code" class="${labelCls}">Version Code (Angka Build)</label>
+                                <input type="number" id="fset-apk-version-code" min="1" step="1" value="${escAttr(apkVersionCode)}" placeholder="Contoh: 5" class="${fieldCls}" />
+                            </div>
+                        </div>
+
                         <!-- Link Download APK untuk Pop-up Web/PWA -->
                         <div>
-                            <label for="fset-apk-download-url" class="${labelCls}">Tautan Unduhan File APK Android (Opsional)</label>
+                            <label for="fset-apk-download-url" class="${labelCls}">Tautan Unduhan File APK Android (Otomatis Terisi Saat Upload / Manual)</label>
                             <input type="url" id="fset-apk-download-url" value="${escAttr(apkDownloadUrl)}" placeholder="https://contoh.com/mainstay-pos.apk atau link Google Drive / GitHub Releases" class="${fieldCls}" />
-                            <p class="text-[10.5px] text-slate-500 font-medium mt-1.5 leading-snug">Tautan ini dipakai oleh tombol <strong>Download APK</strong> pada pop-up rekomendasi yang muncul saat pelanggan/kasir membuka versi Web atau PWA.</p>
+                            <p class="text-[10.5px] text-slate-500 font-medium mt-1.5 leading-snug">Dipakai oleh tombol <strong>Download APK</strong> di pop-up Web/PWA dan tombol <strong>Update</strong> di APK versi lama. Data transaksi &amp; menu selalu tersinkron real-time melalui satu database yang sama.</p>
                         </div>
 
                         <!-- Toggle Pop-up Rekomendasi APK di Web/PWA -->
@@ -34459,6 +34502,115 @@ window.handleUploadSlideImage = (event, index) => {
     reader.readAsDataURL(file);
 };
 
+window.uploadApkFileFromSettings = async (fileInput) => {
+    const file = fileInput?.files?.[0];
+    if (!file) return;
+    const statusEl = document.getElementById('fset-apk-upload-status');
+    const metaEl = document.getElementById('fset-apk-file-meta');
+    const urlInput = document.getElementById('fset-apk-download-url');
+    const verNameInput = document.getElementById('fset-apk-version-name');
+
+    const showStatus = (msg, isError = false) => {
+        if (!statusEl) return;
+        statusEl.classList.remove('hidden', 'text-red-700', 'border-red-200', 'bg-red-50', 'text-emerald-800', 'border-emerald-200', 'bg-emerald-50', 'text-slate-700', 'border-amber-200', 'bg-white');
+        if (isError) {
+            statusEl.classList.add('text-red-700', 'border-red-200', 'bg-red-50');
+        } else {
+            statusEl.classList.add('text-slate-700', 'border-amber-200', 'bg-white');
+        }
+        statusEl.textContent = msg;
+    };
+
+    try {
+        if (!/\.apk$/i.test(file.name)) {
+            throw new Error('Hanya file berformat .apk yang diperbolehkan.');
+        }
+        if (file.size > 150 * 1024 * 1024) {
+            throw new Error('Ukuran file APK maksimal 150 MB.');
+        }
+        if (!window.mainstayDriveBackup || typeof window.mainstayDriveBackup.uploadOrUpdateFile !== 'function' || !window.googleDriveAuth) {
+            throw new Error('Layanan upload Google Drive belum siap. Muat ulang halaman lalu coba lagi.');
+        }
+
+        const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+        showStatus(`Mengunggah ${file.name} (${sizeMb} MB) ke Google Drive...`);
+
+        const safeFileName = 'mainstay-pos-latest.apk';
+        const uploaded = await window.mainstayDriveBackup.uploadOrUpdateFile(
+            safeFileName,
+            file,
+            'application/vnd.android.package-archive',
+            { updateExisting: true, interactive: true }
+        );
+
+        const fileId = uploaded?.id;
+        if (!fileId) {
+            throw new Error('Upload selesai tetapi ID file Google Drive tidak ditemukan.');
+        }
+
+        // Aktifkan akses baca publik agar tombol Download APK di Web/PWA bisa langsung mengunduh
+        try {
+            const token = await window.googleDriveAuth.ensureValidToken({ interactive: false });
+            if (token) {
+                await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions`, {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${token}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ role: 'reader', type: 'anyone' })
+                });
+            }
+        } catch (permErr) {
+            console.warn('Set public Drive permission note:', permErr);
+        }
+
+        const directUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
+        const uploadedAt = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+        const matchedVer = file.name.match(/(\d+\.\d+(?:\.\d+)?)/);
+        const nextVerName = (verNameInput?.value || '').trim() || (matchedVer ? matchedVer[1] : '');
+
+        if (urlInput) urlInput.value = directUrl;
+        if (verNameInput && !verNameInput.value.trim() && nextVerName) verNameInput.value = nextVerName;
+
+        const patch = {
+            apk_download_url: directUrl,
+            apk_file_name: file.name,
+            apk_file_size: file.size,
+            apk_uploaded_at: uploadedAt
+        };
+        if (nextVerName) patch.apk_version_name = nextVerName;
+
+        window.storeSettings = Object.assign({}, window.storeSettings || {}, patch);
+        try { localStorage.setItem('mainstay_store_settings', JSON.stringify(window.storeSettings)); } catch (_) {}
+        if (typeof db !== 'undefined' && typeof ref === 'function' && typeof update === 'function') {
+            await update(ref(db, 'store_settings'), patch).catch(() => {});
+        }
+
+        if (metaEl) {
+            metaEl.classList.remove('hidden');
+            const nameEl = document.getElementById('fset-apk-meta-name');
+            const szEl = document.getElementById('fset-apk-meta-size');
+            const dtEl = document.getElementById('fset-apk-meta-date');
+            if (nameEl) nameEl.textContent = file.name;
+            if (szEl) szEl.textContent = ` (${sizeMb} MB)`;
+            if (dtEl) dtEl.textContent = uploadedAt;
+        }
+        showStatus('Berhasil! File APK terunggah & tautan unduhan sudah aktif untuk Web/PWA dan semua APK.');
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('File APK berhasil diunggah ke Google Drive & disinkronkan!', 'success');
+        }
+    } catch (err) {
+        const msg = err?.message || 'Gagal mengunggah file APK.';
+        showStatus(`Gagal upload APK: ${msg}`, true);
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi(msg, 'error');
+        }
+    } finally {
+        if (fileInput) fileInput.value = '';
+    }
+};
+
 window.simpanSemuaPengaturanToko = async () => {
     const payload = {
         store_title: (document.getElementById('fset-title')?.value || 'Mainstay Drink').trim(),
@@ -34543,7 +34695,12 @@ window.simpanSemuaPengaturanToko = async () => {
         webhook_gofood_enabled: document.getElementById('fset-webhook-gofood') ? document.getElementById('fset-webhook-gofood').checked : (window.storeSettings?.webhook_gofood_enabled !== false),
         webhook_shopee_enabled: document.getElementById('fset-webhook-shopee') ? document.getElementById('fset-webhook-shopee').checked : (window.storeSettings?.webhook_shopee_enabled !== false),
         apk_download_url: (document.getElementById('fset-apk-download-url')?.value ?? window.storeSettings?.apk_download_url ?? '').trim(),
-        apk_promo_popup_enabled: document.getElementById('fset-apk-promo-enabled') ? document.getElementById('fset-apk-promo-enabled').checked : (window.storeSettings?.apk_promo_popup_enabled !== false)
+        apk_promo_popup_enabled: document.getElementById('fset-apk-promo-enabled') ? document.getElementById('fset-apk-promo-enabled').checked : (window.storeSettings?.apk_promo_popup_enabled !== false),
+        apk_version_name: (document.getElementById('fset-apk-version-name')?.value ?? window.storeSettings?.apk_version_name ?? '').trim(),
+        apk_version_code: Math.max(0, parseInt(document.getElementById('fset-apk-version-code')?.value ?? window.storeSettings?.apk_version_code ?? 0, 10) || 0),
+        apk_file_name: window.storeSettings?.apk_file_name || '',
+        apk_file_size: Number(window.storeSettings?.apk_file_size || 0) || 0,
+        apk_uploaded_at: window.storeSettings?.apk_uploaded_at || ''
     };
 
     const prevSettingsSnap = window.storeSettings || {};

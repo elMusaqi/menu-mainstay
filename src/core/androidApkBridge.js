@@ -157,6 +157,9 @@ function openAndroidApkSettingsModal() {
                         Minimalkan APK
                     </button>
                 </div>
+                <button type="button" id="btn-apk-check-update" class="w-full px-3 py-2.5 rounded-2xl border border-amber-200 bg-amber-50 hover:bg-amber-100 font-extrabold text-amber-800">
+                    Cek Update APK Terbaru
+                </button>
             </div>
         </div>
     `;
@@ -196,6 +199,10 @@ function openAndroidApkSettingsModal() {
     wrap.querySelector('#btn-apk-min')?.addEventListener('click', () => {
         close();
         native.minimizeToBackground();
+    });
+
+    wrap.querySelector('#btn-apk-check-update')?.addEventListener('click', () => {
+        checkApkUpdateAvailable(true);
     });
 }
 
@@ -517,9 +524,78 @@ function maybeShowWebApkDownloadPopup() {
     }, 1100);
 }
 
+function openApkUpdateModal(latestInfo) {
+    const existing = document.getElementById('modal-apk-update-available');
+    if (existing) existing.remove();
+
+    const wrap = document.createElement('div');
+    wrap.id = 'modal-apk-update-available';
+    wrap.className = 'fixed inset-0 z-[9997] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4';
+    wrap.innerHTML = `
+        <div class="relative w-full max-w-xs bg-white rounded-[26px] shadow-2xl border border-slate-100 px-6 pt-6 pb-5 text-center">
+            <div class="mx-auto w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center text-xl mb-3">
+                <i class="fa-solid fa-arrow-up-from-bracket"></i>
+            </div>
+            <h3 class="text-base font-black text-slate-900">Pembaruan APK Tersedia</h3>
+            <p class="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
+                Versi baru <strong>v${String(latestInfo.remoteName || latestInfo.remoteCode)}</strong> siap dipasang (versi Anda saat ini: v${String(latestInfo.installedName || latestInfo.installedCode)}).
+            </p>
+            <div class="mt-4 flex items-center gap-2">
+                <button type="button" id="btn-apk-upd-later" class="flex-1 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold cursor-pointer">
+                    Nanti Saja
+                </button>
+                <button type="button" id="btn-apk-upd-now" class="flex-[1.4] h-10 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black shadow-sm cursor-pointer">
+                    Download Update
+                </button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.querySelector('#btn-apk-upd-later')?.addEventListener('click', close);
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+    wrap.querySelector('#btn-apk-upd-now')?.addEventListener('click', () => {
+        const native = getNative();
+        if (native && typeof native.openExternalUrl === 'function') {
+            native.openExternalUrl(latestInfo.url);
+        } else {
+            window.open(latestInfo.url, '_blank', 'noopener,noreferrer');
+        }
+        close();
+    });
+}
+
+function checkApkUpdateAvailable(showUpToDateToast = false) {
+    const native = getNative();
+    if (!native) return false;
+    const rawSettings = window.storeSettings || window.safeStorageGetJson?.('mainstay_store_settings', {}) || {};
+    const remoteCode = Number(rawSettings.apk_version_code || 0) || 0;
+    const remoteName = String(rawSettings.apk_version_name || '').trim();
+    const url = getEffectiveApkDownloadUrl();
+    const info = safeJsonParse(native.getAppInfo(), {});
+    const installedCode = Number(info.versionCode || 0) || 0;
+    const installedName = String(info.versionName || '1.0').trim();
+
+    if (remoteCode > installedCode && url) {
+        openApkUpdateModal({
+            remoteCode,
+            remoteName: remoteName || `1.0.${remoteCode}`,
+            installedCode,
+            installedName,
+            url
+        });
+        return true;
+    }
+    if (showUpToDateToast) {
+        notify(`APK sudah versi terbaru (v${installedName}, code ${installedCode}).`, 'success');
+    }
+    return false;
+}
+
 export function initAndroidApkBridge() {
     window.openApkDownloadPopup = openApkDownloadPopup;
     window.openAndroidApkSettingsModal = openAndroidApkSettingsModal;
+    window.checkApkUpdateAvailable = checkApkUpdateAvailable;
 
     // Pastikan tombol mengambang lama di halaman self-order selalu dibersihkan
     const staleBadge = document.getElementById('btn-android-apk-settings');
@@ -545,7 +621,8 @@ export function initAndroidApkBridge() {
     applyPatches();
     patchDataDownloadsForAndroid(native);
 
-    // Re-apply after app.js registers global print helpers
+    // Re-apply after app.js registers global print helpers & cek update APK setelah settings live termuat
     setTimeout(applyPatches, 600);
     setTimeout(applyPatches, 2000);
+    setTimeout(() => checkApkUpdateAvailable(false), 3500);
 }

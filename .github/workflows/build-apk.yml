@@ -84,6 +84,20 @@ jobs:
       - name: Sync Web Bundle ke Android Project
         run: npx cap sync android
 
+      - name: Auto-Bump Versi APK (versionCode & versionName)
+        run: |
+          VCODE="${{ github.run_number }}"
+          VNAME="1.0.${{ github.run_number }}"
+          sed -i -E "s/versionCode [0-9]+/versionCode ${VCODE}/" android/app/build.gradle
+          sed -i -E "s/versionName \"[^\"]+\"/versionName \"${VNAME}\"/" android/app/build.gradle
+          echo "Versi APK build ini: v${VNAME} (versionCode: ${VCODE})"
+          if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+            echo "### Mainstay POS APK Build" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **Version Name:** \`${VNAME}\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **Version Code:** \`${VCODE}\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "Masukkan nilai ini di **Setting Toko → Aplikasi Android (APK)** agar APK lama otomatis mendeteksi update baru." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Build Debug APK
         working-directory: android
         run: |
