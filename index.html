@@ -706,6 +706,30 @@
     var tutupPopupLogout = window.tutupPopupLogout;
     var eksekusiLogout = window.eksekusiLogout;
 
+    // EARLY TUTUP SHIFT BOOTSTRAP (Mencegah TypeError jika diklik sebelum modul app.js selesai dimuat)
+    if (typeof window.simpanLaporanTutupShift !== 'function') {
+        window.simpanLaporanTutupShift = function() {
+            var retries = 0;
+            var check = function() {
+                if (typeof window.simpanLaporanTutupShift === 'function' && !window.simpanLaporanTutupShift._isEarlyStub) {
+                    window.simpanLaporanTutupShift();
+                    return;
+                }
+                retries++;
+                if (retries < 25) {
+                    setTimeout(check, 200);
+                } else if (typeof window.tampilkanNotifikasi === 'function') {
+                    window.tampilkanNotifikasi('Modul tutup shift sedang dimuat. Silakan coba ketuk sekali lagi.', 'warning');
+                }
+            };
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi('Menyiapkan laporan tutup shift...', 'info', 1800);
+            }
+            setTimeout(check, 150);
+        };
+        window.simpanLaporanTutupShift._isEarlyStub = true;
+    }
+
     // EARLY POS PEMBAYARAN & PRE-ORDER BOOTSTRAP (Mencegah ReferenceError sebelum modul app.js selesai dimuat)
     window.toggleSubPayPosPreorder = window.toggleSubPayPosPreorder || function() {
         var subPayEl = document.querySelector('input[name="pos_preorder_subpay"]:checked');
@@ -1082,7 +1106,7 @@
         .tier-stepper-btn.tier-btn-active .tier-btn-icon {
             animation: tierIconWiggle 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
-        /* Animasi Halus Modal Struk Digital (Fade + Slide-Up) */
+        /* Animasi Halus Modal Struk Digital — Efek Cetak Thermal Realistis & Mulus */
         @keyframes strukBackdropFadeIn {
             from { opacity: 0; }
             to { opacity: 1; }
@@ -1090,22 +1114,56 @@
         @keyframes strukDialogSlideUp {
             0% {
                 opacity: 0;
-                transform: translate3d(0, 28px, 0) scale(0.97);
+                transform: translate3d(0, 12px, 0) scale(0.985);
             }
             100% {
                 opacity: 1;
                 transform: translate3d(0, 0, 0) scale(1);
             }
         }
-        @keyframes strukPaperReveal {
+        @keyframes strukThermalFeed {
             0% {
-                opacity: 0;
-                transform: translate3d(0, 12px, 0);
+                opacity: 0.98;
+                clip-path: inset(0 0 100% 0);
+                transform: translate3d(0, -18px, 0);
+            }
+            28% {
+                opacity: 1;
+                clip-path: inset(0 0 64% 0);
+                transform: translate3d(0, -11px, 0);
+            }
+            58% {
+                clip-path: inset(0 0 30% 0);
+                transform: translate3d(0, -4.5px, 0);
+            }
+            84% {
+                clip-path: inset(0 0 -4px 0);
+                transform: translate3d(0, 1.8px, 0);
+            }
+            94% {
+                clip-path: inset(0 0 -16px 0);
+                transform: translate3d(0, -0.5px, 0);
             }
             100% {
                 opacity: 1;
+                clip-path: inset(0 0 -18px 0);
                 transform: translate3d(0, 0, 0);
             }
+        }
+        @keyframes strukHeadSweep {
+            0% { transform: translateX(-18%) scaleX(0.75); opacity: 0; }
+            20% { opacity: 0.95; }
+            75% { opacity: 0.8; }
+            100% { transform: translateX(18%) scaleX(0.75); opacity: 0; }
+        }
+        @keyframes strukLedPulse {
+            0%, 100% { opacity: 0.55; box-shadow: 0 0 4px rgba(52, 211, 153, 0.45); }
+            50% { opacity: 1; box-shadow: 0 0 10px rgba(52, 211, 153, 0.95); }
+        }
+        @keyframes strukSlotGlow {
+            0% { opacity: 0; }
+            14%, 78% { opacity: 1; }
+            100% { opacity: 0; }
         }
         #modal-struk.struk-modal-open {
             animation: strukBackdropFadeIn 0.14s ease-out both;
@@ -1113,8 +1171,110 @@
         #modal-struk.struk-modal-open #modal-struk-dialog {
             animation: strukDialogSlideUp 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
+        .struk-printer-stage {
+            position: relative;
+            width: 100%;
+            max-width: 24rem;
+            margin: 0 auto;
+            padding-bottom: 10px;
+            contain: layout style;
+        }
+        .struk-printer-slot {
+            position: relative;
+            height: 15px;
+            width: calc(100% + 10px);
+            margin-left: -5px;
+            border-radius: 9999px;
+            background: linear-gradient(180deg, #334155 0%, #0f172a 52%, #020617 100%);
+            border: 1px solid rgba(148, 163, 184, 0.32);
+            box-shadow: 0 7px 16px rgba(2, 6, 23, 0.48), inset 0 2px 3px rgba(0, 0, 0, 0.85);
+            z-index: 2;
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            padding: 0 10px;
+            overflow: visible;
+        }
+        .struk-printer-slot::before {
+            content: '';
+            position: absolute;
+            left: 10px;
+            right: 26px;
+            bottom: 2px;
+            height: 3.5px;
+            border-radius: 9999px;
+            background: #020617;
+            box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.95);
+        }
+        .struk-printer-slot::after {
+            content: '';
+            position: absolute;
+            left: 14px;
+            right: 28px;
+            bottom: -8px;
+            height: 10px;
+            background: radial-gradient(ellipse at top, rgba(251, 191, 36, 0.45) 0%, rgba(251, 191, 36, 0.12) 45%, transparent 78%);
+            opacity: 0;
+            pointer-events: none;
+        }
+        .struk-printer-led {
+            width: 5.5px;
+            height: 5.5px;
+            border-radius: 9999px;
+            background: #34d399;
+            box-shadow: 0 0 6px rgba(52, 211, 153, 0.75);
+        }
+        .struk-printer-stage.is-printing .struk-printer-led {
+            background: #fbbf24;
+            animation: strukLedPulse 0.24s ease-in-out infinite;
+        }
+        .struk-printer-stage.is-printing .struk-printer-slot::after {
+            animation: strukSlotGlow 0.86s ease-out both, strukHeadSweep 0.42s ease-in-out 2;
+        }
+        #kertas-struk {
+            margin-top: -5px;
+            border-top: 2px solid #cbd5e1;
+            transform-origin: top center;
+            will-change: clip-path, transform;
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
+            box-shadow: 0 16px 32px -12px rgba(15, 23, 42, 0.28), inset 0 10px 14px -10px rgba(15, 23, 42, 0.18);
+        }
+        #kertas-struk.struk-paper-primed {
+            opacity: 0;
+            clip-path: inset(0 0 100% 0);
+            transform: translate3d(0, -18px, 0);
+        }
+        #kertas-struk::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: -9px;
+            height: 10px;
+            pointer-events: none;
+            background:
+                linear-gradient(135deg, #ffffff 33.33%, transparent 33.33%) 0 0 / 12px 10px repeat-x,
+                linear-gradient(225deg, #ffffff 33.33%, transparent 33.33%) 0 0 / 12px 10px repeat-x;
+            filter: drop-shadow(0 3px 3px rgba(15, 23, 42, 0.16));
+        }
         #kertas-struk.struk-paper-enter {
-            animation: strukPaperReveal 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+            animation: strukThermalFeed 0.84s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #modal-struk.struk-modal-open,
+            #modal-struk.struk-modal-open #modal-struk-dialog,
+            #kertas-struk.struk-paper-enter,
+            .struk-printer-stage.is-printing .struk-printer-led,
+            .struk-printer-stage.is-printing .struk-printer-slot::after {
+                animation: none !important;
+            }
+            #kertas-struk,
+            #kertas-struk.struk-paper-primed {
+                opacity: 1 !important;
+                clip-path: none !important;
+                transform: none !important;
+            }
         }
         /* Long-Press Drag & Reorder Panel Master Owner */
         #owner-master-panels-grid .owner-panel-tile,
@@ -1768,6 +1928,51 @@
         .member-fs-qr-frame {
             background: #ffffff;
             box-shadow: 0 14px 32px -8px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.92) inset;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-grid {
+            padding: 14px 16px !important;
+            gap: 12px !important;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-logo-box {
+            width: 34px !important;
+            height: 34px !important;
+            padding: 3px !important;
+            border-radius: 10px !important;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-store {
+            font-size: 10.5px !important;
+            letter-spacing: 0.08em !important;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-tier {
+            font-size: 8.5px !important;
+            letter-spacing: 0.08em !important;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-name {
+            font-size: 17px !important;
+            margin-top: 2px !important;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-phone {
+            font-size: 11px !important;
+            letter-spacing: 0.06em !important;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-stats {
+            padding-top: 7px !important;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-points {
+            font-size: 12.5px !important;
+            margin-top: 2px !important;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-status {
+            font-size: 9.5px !important;
+            margin-top: 2px !important;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-qr-frame {
+            padding: 7px !important;
+            border-radius: 13px !important;
+        }
+        #member-fullscreen-card-inner.member-fs-compact .member-fs-qr-img {
+            width: 102px !important;
+            height: 102px !important;
         }
 
         /* Animasi Memantul (Bounce) pada Tombol Keranjang Self-Order yang Siap Dicek */
@@ -4965,7 +5170,11 @@
                 </button>
             </div>
 
-            <div id="kertas-struk" class="bg-white w-full max-w-sm mx-auto shadow-2xl p-6 text-slate-800 font-mono text-sm relative">
+            <div id="struk-printer-stage" class="struk-printer-stage">
+                <div class="struk-printer-slot" aria-hidden="true">
+                    <span class="struk-printer-led"></span>
+                </div>
+                <div id="kertas-struk" class="bg-white w-full max-w-sm mx-auto shadow-2xl p-6 pb-5 text-slate-800 font-mono text-sm relative">
     
     <!-- LOGO STRUK -->
     <div class="flex justify-center mb-2">
@@ -5056,6 +5265,7 @@
         <p id="struk-lunas-badge" class="mt-1 font-bold">-- LUNAS --</p>
     </div>
 </div>
+            </div>
             </div>
 
             <!-- TOMBOL KIRIM WA UTAMA -->
@@ -5759,10 +5969,10 @@
                         <h2 class="font-black text-sm sm:text-base leading-tight text-white truncate">
                             POS Kasir<span class="hidden sm:inline"> Mainstay</span>
                         </h2>
-                        <button id="pos-header-sync-btn" onclick="window.posSyncEngine && window.posSyncEngine.syncAllPending(true)" type="button" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 hover:bg-emerald-500/30 transition cursor-pointer active:scale-95 shrink-0 whitespace-nowrap" title="Klik untuk sinkronisasi manual antrean cloud">
+                        <button id="pos-header-sync-btn" onclick="window.posSyncEngine && window.posSyncEngine.syncAllPending(true)" type="button" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 hover:bg-emerald-500/30 transition cursor-pointer active:scale-95 shrink-0 whitespace-nowrap" title="Status koneksi — ketuk untuk sinkronisasi manual">
                             <span id="pos-sync-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                            <i id="pos-sync-spin" class="hidden fa-solid fa-rotate fa-spin text-[9px] text-sky-300 shrink-0"></i>
                             <span id="pos-sync-status-text">Online</span>
-                            <span id="pos-pending-sync-badge" class="hidden px-1.5 rounded-full bg-amber-400 text-slate-900 text-[9px] font-black tabular-nums">0 antrean</span>
                         </button>
                     </div>
                     <div class="flex items-center gap-1.5 mt-0.5 min-w-0">
@@ -5788,23 +5998,15 @@
             </div>
         </div>
 
-        <!-- BANNER STATUS OFFLINE & ANTREAN SINKRONISASI POS -->
-        <div id="pos-offline-sync-banner" class="hidden mx-3 sm:mx-4 mt-2 p-2.5 bg-gradient-to-r from-amber-500/95 via-amber-600 to-orange-600 text-white rounded-xl border border-amber-300/80 shadow-md grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] items-center gap-2 animate-fade-in shrink-0">
-            <div class="flex items-center gap-2 min-w-0">
-                <span class="w-7 h-7 rounded-lg bg-black/20 flex items-center justify-center text-xs shrink-0">
-                    <i class="fa-solid fa-wifi-slash"></i>
-                </span>
-                <div class="min-w-0">
-                    <p id="pos-offline-banner-title" class="text-xs font-black leading-tight truncate">Mode Offline Aktif</p>
-                    <p id="pos-offline-banner-subtitle" class="text-[10px] text-amber-100 truncate">Transaksi disimpan lokal di perangkat kasir</p>
-                </div>
-            </div>
-            <div class="flex items-center justify-end gap-2 shrink-0">
-                <span id="pos-offline-pending-counter" class="text-[10px] font-black bg-white/20 px-2 py-1 rounded-lg tabular-nums whitespace-nowrap">0 Tertunda</span>
-                <button type="button" onclick="window.posSyncEngine && window.posSyncEngine.syncAllPending(true)" class="min-h-[34px] px-3 py-1 bg-white hover:bg-slate-100 active:scale-95 text-slate-900 text-[10px] font-black rounded-lg transition shadow-xs inline-flex items-center gap-1 whitespace-nowrap">
-                    <i class="fa-solid fa-rotate"></i> Sinkronkan
-                </button>
-            </div>
+        <!-- BANNER STATUS OFFLINE & ANTREAN SINKRONISASI POS (RINGKAS) -->
+        <div id="pos-offline-sync-banner" class="hidden mx-3 sm:mx-4 mt-1.5 self-start sm:self-center max-w-full px-2.5 py-1.5 bg-amber-500 text-white rounded-full border border-amber-300/80 shadow-sm flex items-center gap-2 shrink-0">
+            <i id="pos-offline-banner-icon" class="fa-solid fa-cloud-arrow-up text-[11px] shrink-0"></i>
+            <span id="pos-offline-banner-title" class="text-[11px] font-black leading-none truncate">Mode Offline</span>
+            <span id="pos-offline-banner-subtitle" class="hidden"></span>
+            <span id="pos-offline-pending-counter" class="text-[10px] font-black bg-black/20 px-1.5 py-0.5 rounded-full tabular-nums whitespace-nowrap shrink-0">0</span>
+            <button type="button" onclick="window.posSyncEngine && window.posSyncEngine.syncAllPending(true)" class="px-2.5 py-1 bg-white hover:bg-slate-100 active:scale-95 text-amber-700 text-[10px] font-black rounded-full transition inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer">
+                <i class="fa-solid fa-rotate text-[9px]"></i> Sinkron
+            </button>
         </div>
 
         <!-- Area Konten Utama (CSS Grid 2-Kolom di Desktop, 1-Kolom di Mobile) -->
@@ -6024,6 +6226,10 @@
                         </div>
 
                         <div id="pos-payment-body">
+                        <!-- Pilihan Metode Pembayaran Khusus Ojol (GrabFood / GoFood / ShopeeFood / Kustom Ojol) -->
+                        <div id="pos-ojol-payment-box" class="hidden mb-3 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 space-y-2.5"></div>
+
+                        <div id="pos-regular-payment-wrap">
                         <!-- Pilihan Metode Pembayaran -->
                         <div class="mb-3">
                             <label class="text-xs font-bold text-slate-700 block mb-2">Metode Bayar &amp; Tipe</label>
@@ -6230,6 +6436,7 @@
                         <div class="bg-slate-900 rounded-2xl p-3.5 sm:p-4 text-center border border-slate-800 shadow-inner tabular-nums">
                             <p class="text-slate-400 text-[10px] sm:text-xs font-bold uppercase tracking-wider mb-1">KEMBALIAN PELANGGAN</p>
                             <h1 id="pos-teks-kembalian" class="text-2xl sm:text-3xl font-black text-emerald-400">Rp 0</h1>
+                        </div>
                         </div>
                         </div>
                     </div>
@@ -7770,73 +7977,70 @@
     <!-- ============================================================== -->
     <!-- MODAL KARTU MEMBER FULL SCREEN LANDSCAPE (SCAN QR KASIR)       -->
     <!-- ============================================================== -->
-    <div id="modal-member-card-fullscreen" class="hidden fixed inset-0 z-[5500] member-fs-backdrop backdrop-blur-xl items-center justify-center pt-14 pb-5 px-3 select-none overflow-hidden">
-        <div class="fixed top-3.5 left-4 right-4 z-[5520] flex items-center justify-between pointer-events-none">
-            <div class="flex items-center gap-2 text-white/75 text-[11px] font-medium tracking-wide pointer-events-none">
+    <div id="modal-member-card-fullscreen" class="hidden fixed inset-0 z-[5500] member-fs-backdrop backdrop-blur-xl items-center justify-center pt-12 pb-3 px-3 sm:pt-14 sm:pb-5 select-none overflow-hidden">
+        <div class="fixed top-2.5 sm:top-3.5 left-4 right-4 z-[5520] flex items-center justify-between pointer-events-none">
+            <div class="flex items-center gap-2 text-white/80 text-[11px] font-medium tracking-wide pointer-events-none">
                 <i class="fa-solid fa-id-card text-amber-300/90 text-xs"></i>
                 <span class="truncate">Kartu Member Digital</span>
             </div>
-            <button type="button" onclick="window.tutupKartuMemberFullscreenLandscape()" class="pointer-events-auto px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold flex items-center gap-1.5 shadow-lg backdrop-blur-md cursor-pointer transition active:scale-95">
+            <button type="button" onclick="window.tutupKartuMemberFullscreenLandscape()" class="pointer-events-auto px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold flex items-center gap-1.5 shadow-lg backdrop-blur-md cursor-pointer transition active:scale-95">
                 <i class="fa-solid fa-xmark text-sm"></i>
                 <span>Tutup</span>
             </button>
         </div>
 
-        <div id="member-fullscreen-card-inner" class="member-card-content member-fs-card-shell relative shrink-0 box-border text-white rounded-[1.5rem] overflow-hidden flex items-stretch transition-transform duration-300">
+        <div id="member-fullscreen-card-inner" class="member-card-content member-fs-card-shell relative shrink-0 box-border text-white rounded-[1.35rem] sm:rounded-[1.5rem] overflow-hidden flex items-stretch transition-transform duration-300">
             <!-- Delicate inner hairline frame -->
-            <div id="fs-member-inner-frame" class="absolute inset-[8px] sm:inset-[11px] rounded-[1.1rem] border border-white/20 pointer-events-none z-[2]"></div>
+            <div id="fs-member-inner-frame" class="absolute inset-[7px] sm:inset-[10px] rounded-[1rem] sm:rounded-[1.1rem] border border-white/20 pointer-events-none z-[2]"></div>
 
             <!-- Main Executive Content Grid -->
-            <div class="relative z-[3] flex-1 min-w-0 p-5 sm:p-7 flex items-stretch justify-between gap-4 sm:gap-7">
+            <div class="member-fs-grid relative z-[3] flex-1 min-w-0 p-4 sm:p-6 flex items-stretch justify-between gap-3.5 sm:gap-6">
                 <!-- Left Identity Zone -->
-                <div class="flex-1 min-w-0 flex flex-col justify-between py-0.5">
+                <div class="flex-1 min-w-0 flex flex-col justify-between py-0.5 gap-1.5">
                     <!-- Brand Header -->
-                    <div class="flex items-center justify-between gap-2">
-                        <div class="flex items-center gap-3 min-w-0">
-                            <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-white p-1.5 shadow-sm shrink-0 flex items-center justify-center">
-                                <img decoding="async" loading="lazy" id="fs-member-logo" src="logo-192.png" alt="Logo" class="w-full h-full object-contain">
-                            </div>
-                            <div class="min-w-0">
-                                <p id="fs-member-store" class="text-[11px] sm:text-sm font-bold tracking-[0.14em] text-white leading-tight truncate uppercase">MAINSTAY DRINK</p>
-                                <p id="fs-member-tier-label" class="text-[9.5px] sm:text-[10.5px] font-semibold tracking-[0.14em] text-white/85 uppercase leading-tight mt-0.5 truncate">Member Card · Classic</p>
-                            </div>
+                    <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                        <div class="member-fs-logo-box w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-white p-1 shadow-sm shrink-0 flex items-center justify-center">
+                            <img decoding="async" loading="lazy" id="fs-member-logo" src="logo-192.png" alt="Logo" class="w-full h-full object-contain">
+                        </div>
+                        <div class="min-w-0 flex-1">
+                            <p id="fs-member-store" class="member-fs-store text-[11px] sm:text-sm font-bold tracking-[0.1em] text-white leading-tight uppercase break-words">MAINSTAY DRINK</p>
+                            <p id="fs-member-tier-label" class="member-fs-tier text-[9px] sm:text-[10.5px] font-semibold tracking-[0.1em] text-white/85 uppercase leading-tight mt-0.5 break-words">Member Card · Classic</p>
                         </div>
                     </div>
 
-                    <!-- Member Identity (Clean typographic centerpiece without metallic chip) -->
-                    <div class="my-auto py-2 min-w-0">
-                        <p id="fs-member-owner-label" class="text-[8.5px] sm:text-[9.5px] font-semibold text-white/70 tracking-[0.18em] uppercase leading-none">Pemegang Kartu</p>
-                        <h2 id="fs-member-name" class="text-lg sm:text-[26px] font-bold text-white tracking-tight leading-tight break-words mt-1.5">Nama Member</h2>
-                        <p id="fs-member-phone" class="text-xs sm:text-sm font-mono font-semibold text-white/90 tracking-[0.14em] mt-1 tabular-nums truncate">0812 3456 789</p>
+                    <!-- Member Identity -->
+                    <div class="my-auto py-1 min-w-0">
+                        <p id="fs-member-owner-label" class="text-[8px] sm:text-[9px] font-semibold text-white/70 tracking-[0.16em] uppercase leading-none">Pemegang Kartu</p>
+                        <h2 id="fs-member-name" class="member-fs-name text-lg sm:text-[24px] font-bold text-white tracking-tight leading-tight break-words mt-1">Nama Member</h2>
+                        <p id="fs-member-phone" class="member-fs-phone text-[11.5px] sm:text-sm font-mono font-semibold text-white/90 tracking-[0.08em] mt-0.5 tabular-nums whitespace-nowrap">0812 3456 789</p>
                     </div>
 
                     <!-- Unboxed Stats Row with Hairline Divider -->
-                    <div id="fs-member-stats-row" class="pt-3 border-t border-white/20 flex items-end justify-between gap-3">
-                        <div class="flex items-end gap-4 sm:gap-6 min-w-0">
-                            <div class="min-w-0">
-                                <p id="fs-member-points-label" class="text-[8.5px] sm:text-[9.5px] font-semibold text-white/70 tracking-[0.14em] uppercase leading-none">Total Poin</p>
-                                <p id="fs-member-points" class="text-sm sm:text-xl font-bold text-white leading-tight tabular-nums mt-1">0 poin</p>
+                    <div id="fs-member-stats-row" class="member-fs-stats pt-2 sm:pt-2.5 border-t border-white/20 flex items-end justify-between gap-2 min-w-0">
+                        <div class="flex items-end gap-3 sm:gap-5 min-w-0">
+                            <div class="shrink-0">
+                                <p id="fs-member-points-label" class="text-[7.5px] sm:text-[9px] font-semibold text-white/70 tracking-[0.12em] uppercase leading-none whitespace-nowrap">Total Poin</p>
+                                <p id="fs-member-points" class="member-fs-points text-[13px] sm:text-lg font-bold text-white leading-tight tabular-nums mt-1 whitespace-nowrap">0 poin</p>
                             </div>
-                            <div id="fs-member-divider" class="h-7 w-px bg-white/20 shrink-0"></div>
+                            <div id="fs-member-divider" class="h-6 sm:h-7 w-px bg-white/20 shrink-0"></div>
                             <div class="min-w-0">
-                                <p id="fs-member-status-label" class="text-[8.5px] sm:text-[9.5px] font-semibold text-white/70 tracking-[0.14em] uppercase leading-none">Status</p>
-                                <p id="fs-member-status" class="text-[10.5px] sm:text-xs font-semibold text-white/95 leading-tight mt-1 truncate">Classic · Aktif</p>
+                                <p id="fs-member-status-label" class="text-[7.5px] sm:text-[9px] font-semibold text-white/70 tracking-[0.12em] uppercase leading-none whitespace-nowrap">Status</p>
+                                <p id="fs-member-status" class="member-fs-status text-[10px] sm:text-xs font-semibold text-white/95 leading-tight mt-1 whitespace-nowrap">Classic · Aktif</p>
                             </div>
                         </div>
-                        <span id="fs-member-id-code" class="hidden sm:inline-block text-[9.5px] font-mono font-medium tracking-[0.14em] text-white/65 uppercase shrink-0 tabular-nums">ID · 0000</span>
+                        <span id="fs-member-id-code" class="hidden md:inline-block text-[9px] font-mono font-medium tracking-[0.12em] text-white/65 uppercase shrink-0 tabular-nums">ID · 0000</span>
                     </div>
                 </div>
 
                 <!-- Right Dedicated High-Contrast QR Scan Pad -->
                 <div class="relative shrink-0 flex flex-col items-center justify-center self-center">
                     <div class="member-fs-qr-frame relative rounded-2xl p-2 sm:p-2.5 flex flex-col items-center justify-center">
-                        <!-- Subtle scanner viewfinder corners -->
                         <span class="absolute top-1.5 left-1.5 w-2.5 h-2.5 border-t-2 border-l-2 border-slate-900/20 rounded-tl-sm pointer-events-none"></span>
                         <span class="absolute top-1.5 right-1.5 w-2.5 h-2.5 border-t-2 border-r-2 border-slate-900/20 rounded-tr-sm pointer-events-none"></span>
                         <span class="absolute bottom-1.5 left-1.5 w-2.5 h-2.5 border-b-2 border-l-2 border-slate-900/20 rounded-bl-sm pointer-events-none"></span>
                         <span class="absolute bottom-1.5 right-1.5 w-2.5 h-2.5 border-b-2 border-r-2 border-slate-900/20 rounded-br-sm pointer-events-none"></span>
-                        <img decoding="async" loading="lazy" id="fs-member-qr-img" src="" alt="QR Kartu Member" class="w-24 h-24 sm:w-36 sm:h-36 max-w-full aspect-square object-contain bg-white rounded-md block">
-                        <p class="text-[7.5px] sm:text-[9px] font-bold text-slate-700 tracking-[0.14em] uppercase mt-1.5 leading-none whitespace-nowrap">Scan di Kasir</p>
+                        <img decoding="async" loading="lazy" id="fs-member-qr-img" src="" alt="QR Kartu Member" class="member-fs-qr-img w-24 h-24 sm:w-32 sm:h-32 max-w-full aspect-square object-contain bg-white rounded-md block">
+                        <p class="text-[7px] sm:text-[8.5px] font-bold text-slate-700 tracking-[0.12em] uppercase mt-1 leading-none whitespace-nowrap">Scan di Kasir</p>
                     </div>
                 </div>
             </div>

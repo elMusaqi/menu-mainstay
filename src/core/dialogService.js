@@ -42,7 +42,7 @@ function animateModalIn(overlay, cardEl) {
             setTimeout(() => {
                 overlay.style.willChange = 'auto';
                 if (cardEl) cardEl.style.willChange = 'auto';
-            }, 260);
+            }, 160);
         });
     });
 }
@@ -59,12 +59,12 @@ function animateModalOut(overlay, cardEl, onDone) {
         if (typeof onDone === 'function') onDone();
         return;
     }
-    overlay.classList.remove('duration-200', 'ease-[cubic-bezier(0.22,1,0.36,1)]');
-    overlay.classList.add('duration-150', 'ease-in', 'opacity-0');
+    overlay.classList.remove('duration-150', 'duration-200', 'ease-[cubic-bezier(0.22,1,0.36,1)]');
+    overlay.classList.add('duration-100', 'ease-in', 'opacity-0');
     if (cardEl) {
         cardEl.style.willChange = 'transform, opacity';
-        cardEl.classList.remove('duration-200', 'ease-[cubic-bezier(0.22,1,0.36,1)]', ...OPEN_CARD_CLS);
-        cardEl.classList.add('duration-150', 'ease-in', ...EXIT_CARD_CLS);
+        cardEl.classList.remove('duration-150', 'duration-200', 'ease-[cubic-bezier(0.22,1,0.36,1)]', ...OPEN_CARD_CLS);
+        cardEl.classList.add('duration-100', 'ease-in', ...EXIT_CARD_CLS);
     }
     let finished = false;
     const finish = () => {
@@ -73,7 +73,7 @@ function animateModalOut(overlay, cardEl, onDone) {
         overlay.remove();
         if (typeof onDone === 'function') onDone();
     };
-    const timer = setTimeout(finish, 180);
+    const timer = setTimeout(finish, 120);
     if (cardEl) {
         cardEl.addEventListener('transitionend', () => {
             clearTimeout(timer);
@@ -171,7 +171,7 @@ function drainAlertQueue() {
 
     const overlay = document.createElement('div');
     overlay.id = ALERT_MODAL_ID;
-    overlay.className = 'fixed inset-0 z-[999999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-5 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]';
+    overlay.className = 'fixed inset-0 z-[999999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-5 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]';
     overlay.setAttribute('role', 'alertdialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-labelledby', `${ALERT_MODAL_ID}-title`);
@@ -182,7 +182,7 @@ function drainAlertQueue() {
     const safeBtn = escapeHtml(confirmText || 'Mengerti');
 
     overlay.innerHTML = `
-        <div data-alert-card class="bg-white w-full max-w-sm rounded-3xl p-6 flex flex-col items-center text-center shadow-2xl transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]">
+        <div data-alert-card class="bg-white w-full max-w-sm rounded-3xl p-6 flex flex-col items-center text-center shadow-2xl transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
             <div class="w-16 h-16 shrink-0 ${meta.iconWrap} rounded-full flex items-center justify-center text-3xl mb-4 shadow-inner border">
                 <i class="${escapeHtml(finalIconClass)}"></i>
             </div>
@@ -231,7 +231,7 @@ function drainAlertQueue() {
 
     setTimeout(() => {
         try { okBtn?.focus({ preventScroll: true }); } catch (_) {}
-    }, 30);
+    }, 16);
 }
 
 export function showAlert(input, options = {}) {
@@ -333,13 +333,13 @@ export function openConfirmModal({
 
     const modal = document.createElement('div');
     modal.id = CONFIRM_MODAL_ID;
-    modal.className = 'fixed inset-0 z-[999999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-5 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]';
+    modal.className = 'fixed inset-0 z-[999999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-5 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]';
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-labelledby', `${CONFIRM_MODAL_ID}-title`);
 
     modal.innerHTML = `
-        <div data-cfm-card class="bg-white w-full max-w-sm rounded-3xl p-6 flex flex-col items-center text-center shadow-2xl transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]">
+        <div data-cfm-card class="bg-white w-full max-w-sm rounded-3xl p-6 flex flex-col items-center text-center shadow-2xl transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
             <div class="w-16 h-16 shrink-0 ${iconWrapClass} rounded-full flex items-center justify-center text-3xl mb-4 shadow-inner border">
                 <i class="${escapeHtml(iconClass)}"></i>
             </div>
@@ -420,7 +420,7 @@ export function openConfirmModal({
 
     setTimeout(() => {
         try { confirmBtn?.focus({ preventScroll: true }); } catch (_) {}
-    }, 30);
+    }, 16);
 }
 
 export function showConfirm({
@@ -475,7 +475,7 @@ export function showPrompt({
 
         const overlay = document.createElement('div');
         overlay.id = MODAL_ID;
-        overlay.className = 'fixed inset-0 z-[999999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-5 opacity-0 transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]';
+        overlay.className = 'fixed inset-0 z-[999999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-5 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]';
         overlay.setAttribute('role', 'dialog');
         overlay.setAttribute('aria-modal', 'true');
 
@@ -494,7 +494,7 @@ export function showPrompt({
             : 'bg-amber-500 hover:bg-amber-600 text-white shadow-md';
 
         overlay.innerHTML = `
-            <div data-dlg-card class="bg-white w-full max-w-sm rounded-3xl p-6 flex flex-col items-center text-center shadow-2xl transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]">
+            <div data-dlg-card class="bg-white w-full max-w-sm rounded-3xl p-6 flex flex-col items-center text-center shadow-2xl transform ${ENTER_CARD_CLS.join(' ')} transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
                 <div class="w-16 h-16 shrink-0 ${iconWrap} rounded-full flex items-center justify-center text-2xl mb-4 shadow-inner border">
                     <i class="fa-solid ${promptIcon}"></i>
                 </div>
@@ -564,7 +564,7 @@ export function showPrompt({
                     inputEl.focus({ preventScroll: true });
                     if (readOnly || defaultValue) inputEl.select();
                 } catch (_) {}
-            }, 35);
+            }, 16);
         }
     });
 }

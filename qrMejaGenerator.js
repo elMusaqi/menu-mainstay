@@ -2573,6 +2573,69 @@ const _loadCanvasImg = (src) => new Promise((resolve) => {
     img.src = src;
 });
 
+// Helper menggambar pin lokasi vektor tajam (menggantikan emoji 📍 yang bergeser di Android/iOS Canvas)
+const _drawCanvasLocPin = (ctx, cx, cy, size = 22, color = '#0f172a') => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const s = size / 24;
+    ctx.scale(s, s);
+    ctx.beginPath();
+    ctx.moveTo(0, 11);
+    ctx.bezierCurveTo(-1, 9.5, -8.5, 2.2, -8.5, -2.5);
+    ctx.arc(0, -2.5, 8.5, Math.PI, 0, false);
+    ctx.bezierCurveTo(8.5, 2.2, 1, 9.5, 0, 11);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, -2.5, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = _contrastOn(color) === '#ffffff' ? '#ffffff' : '#0f172a';
+    ctx.fill();
+    ctx.restore();
+};
+
+// Helper gambar teks lokasi dengan pin vektor rapi tanpa overlap
+const _fitCanvasLocationText = (ctx, text, x, y, maxWidth, startSize, minSize = 14, weight = '800', color = '#0f172a', align = 'left', family = 'Nunito, sans-serif') => {
+    const d = window.qrMejaState?.textDesign || DEFAULT_QR_TEXT_DESIGN;
+    const fontMeta = _getQrFontMeta(d.fontId);
+    const effectiveFamily = fontMeta ? fontMeta.canvas : family;
+    const cleanText = String(text || '').replace(/📍/g, '').trim();
+    if (!cleanText) return startSize;
+    let size = Math.round(startSize);
+    ctx.font = `${weight} ${size}px ${effectiveFamily}`;
+    const pinW = Math.round(size * 0.95);
+    const gap = Math.round(size * 0.35);
+    while (size > minSize && (ctx.measureText(cleanText).width + pinW + gap) > maxWidth) {
+        size -= 1;
+        ctx.font = `${weight} ${size}px ${effectiveFamily}`;
+    }
+    const textW = ctx.measureText(cleanText).width;
+    const curPinW = Math.round(size * 0.95);
+    const curGap = Math.round(size * 0.35);
+    const totalW = curPinW + curGap + textW;
+    let startX = x;
+    if (align === 'center') startX = x - totalW / 2;
+    else if (align === 'right') startX = x - totalW;
+
+    ctx.save();
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    _drawCanvasLocPin(ctx, startX + curPinW / 2, y, curPinW, color);
+    ctx.fillStyle = color;
+    ctx.fillText(cleanText, startX + curPinW + curGap, y);
+    ctx.restore();
+    return size;
+};
+
+// Auto-fit teks terpusat secara vertikal di tengah kotak/pill (baseline middle pasti akurat di semua OS)
+const _fitCanvasTextMiddle = (ctx, text, x, y, maxWidth, startSize, minSize = 14, weight = '900', family = 'Nunito, sans-serif') => {
+    const prevBaseline = ctx.textBaseline;
+    ctx.textBaseline = 'middle';
+    const sz = _fitCanvasText(ctx, text, x, y, maxWidth, startSize, minSize, weight, family);
+    ctx.textBaseline = prevBaseline;
+    return sz;
+};
+
 const _fitCanvasText = (ctx, text, x, y, maxWidth, startSize, minSize = 14, weight = '900', family = 'Nunito, sans-serif') => {
     const d = window.qrMejaState?.textDesign || DEFAULT_QR_TEXT_DESIGN;
     const fontMeta = _getQrFontMeta(d.fontId);
@@ -2677,6 +2740,10 @@ window.unduhGambarQrMeja = async () => {
 
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
+        ctx.textBaseline = 'middle';
+        const qrFontMeta = _getQrFontMeta(dText.fontId);
+        const qrEffFamily = qrFontMeta ? qrFontMeta.canvas : 'Nunito, sans-serif';
+        const qrCaptionText = String(dText.qrCaption || '').trim().toUpperCase() || 'SCAN UNTUK MENU';
 
         // --------------------------------------------------------------------
         // TEMA 3: TENT CARD PORTRAIT (1000 x 1340)
@@ -2684,6 +2751,7 @@ window.unduhGambarQrMeja = async () => {
         if (template === 'waroeng_yellow') {
             canvas.width = 1000;
             canvas.height = 1340;
+            ctx.textBaseline = 'middle';
 
             ctx.fillStyle = c.bg;
             ctx.beginPath(); ctx.roundRect(0, 0, 1000, 1340, 64); ctx.fill();
@@ -2697,22 +2765,22 @@ window.unduhGambarQrMeja = async () => {
                 ctx.beginPath(); ctx.roundRect(45, 22, 86, 86, 20); ctx.fill();
                 ctx.drawImage(logoImg, 53, 30, 70, 70);
             }
-            ctx.font = '900 26px Nunito, sans-serif';
-            const subW = Math.min(340, Math.max(200, ctx.measureText(subHeadline).width + 44));
+            ctx.font = `900 26px ${qrEffFamily}`;
+            const subW = Math.min(340, Math.max(200, ctx.measureText(subHeadline).width + 48));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(955 - subW, 35, subW, 60, 14); ctx.fill();
             ctx.fillStyle = c.onAccent;
             ctx.textAlign = 'center';
-            _fitCanvasText(ctx, subHeadline, 955 - subW / 2, 75, subW - 28, 25, 16, '900');
+            _fitCanvasTextMiddle(ctx, subHeadline, 955 - subW / 2, 65, subW - 30, 25, 15, '900');
 
             ctx.textAlign = 'left';
             ctx.fillStyle = c.onPrimary;
-            _fitCanvasText(ctx, storeTitle, 152, 76, 955 - subW - 178, 30, 18, '900');
+            _fitCanvasTextMiddle(ctx, storeTitle, 152, 65, 955 - subW - 178, 30, 18, '900');
 
             ctx.textAlign = 'center';
             ctx.fillStyle = c.ink;
-            _fitCanvasText(ctx, headline, 500, 224, 900, 64, 34, '900');
-            _fitCanvasText(ctx, `📍 ${branchName}`, 500, 275, 900, 26, 16, '900');
+            _fitCanvasTextMiddle(ctx, headline, 500, 206, 900, 62, 32, '900');
+            _fitCanvasLocationText(ctx, branchName, 500, 268, 880, 24, 15, '900', c.ink, 'center');
 
             ctx.fillStyle = '#ffffff';
             ctx.beginPath(); ctx.roundRect(225, 315, 550, 620, 36); ctx.fill();
@@ -2720,10 +2788,9 @@ window.unduhGambarQrMeja = async () => {
 
             if (qrImg) ctx.drawImage(qrImg, 255, 340, 490, 490);
             ctx.fillStyle = c.accent;
-            ctx.beginPath(); ctx.roundRect(255, 845, 490, 62, 16); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(255, 845, 490, 64, 16); ctx.fill();
             ctx.fillStyle = c.onAccent;
-            ctx.font = '900 30px Nunito, sans-serif';
-            ctx.fillText('SCAN DI SINI', 500, 886);
+            _fitCanvasTextMiddle(ctx, qrCaptionText || 'SCAN DI SINI', 500, 877, 450, 28, 16, '900');
 
             const hSteps = [
                 { num: '1', t: 'SCAN', d: 'Kamera HP' },
@@ -2737,14 +2804,14 @@ window.unduhGambarQrMeja = async () => {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.arc(bx + 144, 1018, 24, 0, Math.PI * 2); ctx.fill();
                 ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 26px Nunito, sans-serif'; ctx.textAlign = 'center';
-                ctx.fillText(st.num, bx + 144, 1027);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.textAlign = 'center';
+                ctx.fillText(st.num, bx + 144, 1018);
                 ctx.fillStyle = '#0f172a';
-                ctx.font = '900 28px Nunito, sans-serif';
-                ctx.fillText(st.t, bx + 144, 1074);
+                ctx.font = `900 27px ${qrEffFamily}`;
+                ctx.fillText(st.t, bx + 144, 1066);
                 ctx.fillStyle = '#475569';
-                ctx.font = '700 20px Nunito, sans-serif';
-                ctx.fillText(st.d, bx + 144, 1104);
+                ctx.font = `700 19px ${qrEffFamily}`;
+                ctx.fillText(st.d, bx + 144, 1098);
             });
 
             const footBg = c.isDarkBg ? _mixHex(c.bg, '#000000', 0.25) : _mixHex(c.bg, '#ffffff', 0.35);
@@ -2752,24 +2819,24 @@ window.unduhGambarQrMeja = async () => {
             ctx.fillStyle = footBg;
             ctx.beginPath(); ctx.roundRect(0, 1150, 1000, 190, [0, 0, 64, 64]); ctx.fill();
             ctx.fillStyle = '#ffffff';
-            ctx.beginPath(); ctx.roundRect(48, 1178, 120, 42, 10); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(48, 1178, 120, 44, 10); ctx.fill();
             ctx.lineWidth = 3; ctx.strokeStyle = c.primary; ctx.stroke();
             ctx.fillStyle = '#0f172a';
-            ctx.font = '900 24px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText('QRIS', 108, 1208);
+            ctx.font = `900 24px ${qrEffFamily}`; ctx.textAlign = 'center';
+            ctx.fillText('QRIS', 108, 1200);
 
             ctx.textAlign = 'left'; ctx.fillStyle = onFoot;
-            ctx.font = '900 24px Nunito, sans-serif';
-            ctx.fillText('CASH & NON-TUNAI', 184, 1208);
-            ctx.font = '800 24px Nunito, sans-serif';
+            ctx.font = `900 24px ${qrEffFamily}`;
+            ctx.fillText('CASH & NON-TUNAI', 184, 1200);
+            ctx.font = `800 23px ${qrEffFamily}`;
             _drawWrappedText(ctx, noticeText, 48, 1255, isNoTable ? 900 : 620, 32, 2);
 
             if (!isNoTable) {
                 ctx.textAlign = 'right'; ctx.fillStyle = onFoot;
-                ctx.font = '900 22px Nunito, sans-serif';
-                ctx.fillText('NOMOR MEJA', 950, 1200);
-                ctx.font = '900 104px Nunito, sans-serif';
-                ctx.fillText(displayTableNumber, 950, 1300);
+                ctx.font = `900 22px ${qrEffFamily}`;
+                ctx.fillText('NOMOR MEJA', 950, 1188);
+                ctx.font = `900 98px ${qrEffFamily}`;
+                ctx.fillText(displayTableNumber, 950, 1264);
             }
         }
         // --------------------------------------------------------------------
@@ -2794,28 +2861,29 @@ window.unduhGambarQrMeja = async () => {
                 ctx.beginPath(); ctx.arc(105, 86, 48, 0, Math.PI * 2); ctx.fill();
                 ctx.drawImage(logoImg, 67, 48, 76, 76);
             }
-            ctx.font = '900 30px Nunito, sans-serif';
+            ctx.textBaseline = 'middle';
+            ctx.font = `900 30px ${qrEffFamily}`;
             const pillW = Math.min(360, Math.max(220, ctx.measureText(subHeadline).width + 56));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(1140 - pillW, 44, pillW, 76, 38); ctx.fill();
             ctx.lineWidth = 4; ctx.strokeStyle = '#ffffff'; ctx.stroke();
             ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, subHeadline, 1140 - pillW / 2, 93, pillW - 36, 30, 18, '900');
+            _fitCanvasTextMiddle(ctx, subHeadline, 1140 - pillW / 2, 82, pillW - 36, 28, 16, '900');
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.onPrimary;
             const maxHdrTextW = 1140 - pillW - 204;
-            _fitCanvasText(ctx, storeTitle, 174, 78, maxHdrTextW, 26, 17, '900');
-            _fitCanvasText(ctx, `📍 ${branchName}`, 174, 114, maxHdrTextW, 23, 15, '800');
+            _fitCanvasTextMiddle(ctx, storeTitle, 174, 66, maxHdrTextW, 26, 17, '900');
+            _fitCanvasLocationText(ctx, branchName, 174, 102, maxHdrTextW, 22, 14, '800', c.onPrimary, 'left');
 
             ctx.textAlign = 'center';
-            let gHeadSize = 70;
-            ctx.font = `900 ${gHeadSize}px Nunito, sans-serif`;
-            while (gHeadSize > 36 && ctx.measureText(headline).width > 1060) {
+            let gHeadSize = 68;
+            ctx.font = `900 ${gHeadSize}px ${qrEffFamily}`;
+            while (gHeadSize > 34 && ctx.measureText(headline).width > 1060) {
                 gHeadSize -= 2;
-                ctx.font = `900 ${gHeadSize}px Nunito, sans-serif`;
+                ctx.font = `900 ${gHeadSize}px ${qrEffFamily}`;
             }
-            ctx.lineWidth = 8; ctx.strokeStyle = c.accent; ctx.strokeText(headline, 600, 222);
-            ctx.fillStyle = c.onPrimary; ctx.fillText(headline, 600, 222);
+            ctx.lineWidth = 8; ctx.strokeStyle = c.accent; ctx.strokeText(headline, 600, 200);
+            ctx.fillStyle = c.onPrimary; ctx.fillText(headline, 600, 200);
 
             ctx.fillStyle = '#ffffff';
             ctx.beginPath(); ctx.roundRect(65, 310, 520, 585, 36); ctx.fill();
@@ -2823,9 +2891,9 @@ window.unduhGambarQrMeja = async () => {
             if (qrImg) ctx.drawImage(qrImg, 95, 335, 460, 460);
 
             ctx.fillStyle = c.accent;
-            ctx.beginPath(); ctx.roundRect(90, 815, 470, 56, 16); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(90, 815, 470, 58, 16); ctx.fill();
             ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, String(dText.qrCaption || '').trim().toUpperCase() || 'SCAN UNTUK MENU', 325, 852, 434, 24, 14, '900');
+            _fitCanvasTextMiddle(ctx, qrCaptionText, 325, 844, 434, 24, 14, '900');
 
             [
                 { num: '1', t: 'SCAN', d: 'QR Code Menu' },
@@ -2837,11 +2905,11 @@ window.unduhGambarQrMeja = async () => {
                 ctx.beginPath(); ctx.roundRect(625, y, 575, 138, [69, 0, 0, 69]); ctx.fill();
                 ctx.fillStyle = '#ffffff';
                 ctx.beginPath(); ctx.arc(694, y + 69, 40, 0, Math.PI * 2); ctx.fill();
-                ctx.fillStyle = c.primary; ctx.font = '900 38px Nunito, sans-serif'; ctx.textAlign = 'center';
-                ctx.fillText(st.num, 694, y + 82);
+                ctx.fillStyle = c.primary; ctx.font = `900 38px ${qrEffFamily}`; ctx.textAlign = 'center';
+                ctx.fillText(st.num, 694, y + 69);
                 ctx.textAlign = 'left'; ctx.fillStyle = c.onAccent;
-                ctx.font = '900 38px Nunito, sans-serif'; ctx.fillText(st.t, 760, y + 62);
-                ctx.font = '700 26px Nunito, sans-serif'; ctx.fillText(st.d, 760, y + 102);
+                ctx.font = `900 36px ${qrEffFamily}`; ctx.fillText(st.t, 760, y + 52);
+                ctx.font = `700 25px ${qrEffFamily}`; ctx.fillText(st.d, 760, y + 92);
             });
 
             const dockBg = c.isDarkBg ? _mixHex(c.bg, '#ffffff', 0.08) : '#ffffff';
@@ -2851,26 +2919,26 @@ window.unduhGambarQrMeja = async () => {
             ctx.fillStyle = _hexAlpha(c.primary, 0.25); ctx.fillRect(0, 945, 1200, 4);
 
             ctx.fillStyle = c.primary;
-            ctx.beginPath(); ctx.roundRect(65, 985, 130, 48, 12); ctx.fill();
-            ctx.fillStyle = c.onPrimary; ctx.font = '900 26px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText('QRIS', 130, 1018);
+            ctx.beginPath(); ctx.roundRect(65, 985, 130, 50, 12); ctx.fill();
+            ctx.fillStyle = c.onPrimary; ctx.font = `900 26px ${qrEffFamily}`; ctx.textAlign = 'center';
+            ctx.fillText('QRIS', 130, 1010);
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
-            ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText('PEMBAYARAN INSTAN', 215, 1018);
-            ctx.fillStyle = onDock; ctx.font = '800 28px Nunito, sans-serif';
-            _drawWrappedText(ctx, noticeText, 65, 1075, isNoTable ? 830 : 750, 38, 2);
+            ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('PEMBAYARAN INSTAN', 215, 1010);
+            ctx.fillStyle = onDock; ctx.font = `800 26px ${qrEffFamily}`;
+            _drawWrappedText(ctx, noticeText, 65, 1072, isNoTable ? 830 : 750, 36, 2);
 
             if (!isNoTable) {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(855, 975, 280, 190, 32); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 28px Nunito, sans-serif'; ctx.fillText('MEJA NO.', 995, 1025);
-                ctx.font = '900 105px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 995, 1135);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('MEJA NO.', 995, 1015);
+                ctx.font = `900 96px ${qrEffFamily}`; ctx.fillText(displayTableNumber, 995, 1098);
             } else {
                 ctx.fillStyle = c.primarySoft;
                 ctx.beginPath(); ctx.roundRect(920, 1005, 215, 96, 24); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.primary;
-                ctx.font = '900 28px Nunito, sans-serif'; ctx.fillText('SELF-ORDER', 1027, 1063);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('SELF-ORDER', 1027, 1053);
             }
         }
         // --------------------------------------------------------------------
@@ -2901,18 +2969,18 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 134, 82, 96, 96);
             }
 
-            ctx.font = '900 28px Nunito, sans-serif';
+            ctx.font = `900 28px ${qrEffFamily}`;
             const subPillW = Math.min(340, Math.max(200, ctx.measureText(subHeadline).width + 44));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(1120 - subPillW, 92, subPillW, 74, 18); ctx.fill();
             ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, subHeadline, 1120 - subPillW / 2, 139, subPillW - 28, 27, 16, '900');
+            _fitCanvasTextMiddle(ctx, subHeadline, 1120 - subPillW / 2, 129, subPillW - 28, 27, 16, '900');
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
             const spineHdrW = 1120 - subPillW - 294;
-            _fitCanvasText(ctx, headline, 266, 125, spineHdrW, 54, 28, '900');
+            _fitCanvasTextMiddle(ctx, headline, 266, 110, spineHdrW, 54, 28, '900');
             ctx.fillStyle = c.ink;
-            _fitCanvasText(ctx, branchName, 266, 170, spineHdrW, 25, 15, '800');
+            _fitCanvasTextMiddle(ctx, branchName, 266, 160, spineHdrW, 25, 15, '800');
 
             ctx.strokeStyle = _hexAlpha(c.primary, 0.3); ctx.lineWidth = 6;
             ctx.beginPath(); ctx.moveTo(154, 340); ctx.lineTo(154, 760); ctx.stroke();
@@ -2926,11 +2994,11 @@ window.unduhGambarQrMeja = async () => {
                 ctx.fillStyle = st.bg;
                 ctx.beginPath(); ctx.arc(154, cy, 44, 0, Math.PI * 2); ctx.fill();
                 ctx.lineWidth = 6; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-                ctx.fillStyle = st.fg; ctx.font = '900 38px Nunito, sans-serif'; ctx.textAlign = 'center';
-                ctx.fillText(st.num, 154, cy + 13);
+                ctx.fillStyle = st.fg; ctx.font = `900 36px ${qrEffFamily}`; ctx.textAlign = 'center';
+                ctx.fillText(st.num, 154, cy);
                 ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
-                ctx.font = '900 40px Nunito, sans-serif'; ctx.fillText(st.t, 224, cy - 2);
-                ctx.font = '700 26px Nunito, sans-serif'; ctx.fillText(st.d, 224, cy + 38);
+                ctx.font = `900 38px ${qrEffFamily}`; ctx.fillText(st.t, 224, cy - 16);
+                ctx.font = `700 25px ${qrEffFamily}`; ctx.fillText(st.d, 224, cy + 24);
             });
 
             ctx.fillStyle = '#ffffff';
@@ -2944,7 +3012,7 @@ window.unduhGambarQrMeja = async () => {
             ctx.fillStyle = barGrad;
             ctx.beginPath(); ctx.roundRect(605, 795, 505, 52, 14); ctx.fill();
             ctx.fillStyle = c.onPrimary; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, storeTitle, 857, 830, 470, 24, 14, '900');
+            _fitCanvasTextMiddle(ctx, storeTitle, 857, 821, 470, 24, 14, '900');
 
             ctx.setLineDash([12, 10]); ctx.strokeStyle = _hexAlpha(c.primary, 0.35); ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(96, 920); ctx.lineTo(1148, 920); ctx.stroke(); ctx.setLineDash([]);
@@ -2952,27 +3020,27 @@ window.unduhGambarQrMeja = async () => {
             ctx.fillStyle = hdrBg;
             ctx.beginPath(); ctx.roundRect(96, 960, 130, 48, 12); ctx.fill();
             ctx.lineWidth = 3; ctx.strokeStyle = c.primary; ctx.stroke();
-            ctx.fillStyle = c.primary; ctx.font = '900 26px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText('QRIS', 161, 993);
+            ctx.fillStyle = c.primary; ctx.font = `900 26px ${qrEffFamily}`; ctx.textAlign = 'center';
+            ctx.fillText('QRIS', 161, 984);
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
-            ctx.font = '800 24px Nunito, sans-serif'; ctx.fillText('SCAN & PESAN LANGSUNG', 244, 993);
-            ctx.font = '800 28px Nunito, sans-serif';
-            _drawWrappedText(ctx, noticeText, 96, 1055, isNoTable ? 760 : 680, 38, 2);
+            ctx.font = `800 24px ${qrEffFamily}`; ctx.fillText('SCAN & PESAN LANGSUNG', 244, 984);
+            ctx.font = `800 26px ${qrEffFamily}`;
+            _drawWrappedText(ctx, noticeText, 96, 1052, isNoTable ? 760 : 680, 36, 2);
 
             if (!isNoTable) {
                 ctx.fillStyle = hdrBg;
                 ctx.beginPath(); ctx.roundRect(840, 955, 308, 195, 28); ctx.fill();
                 ctx.lineWidth = 6; ctx.strokeStyle = c.primary; ctx.stroke();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.primary;
-                ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText('NO. MEJA', 994, 1005);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('NO. MEJA', 994, 996);
                 ctx.fillStyle = c.ink;
-                ctx.font = '900 105px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 994, 1118);
+                _fitCanvasTextMiddle(ctx, displayTableNumber, 994, 1078, 250, 98, 48, '900');
             } else {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(910, 985, 238, 96, 24); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 28px Nunito, sans-serif'; ctx.fillText('COUNTER', 1029, 1043);
+                ctx.font = `900 28px ${qrEffFamily}`; ctx.fillText('COUNTER', 1029, 1033);
             }
         }
         // --------------------------------------------------------------------
@@ -2995,25 +3063,25 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 306, 71, 48, 48);
             }
             ctx.textAlign = 'left'; ctx.fillStyle = c.onPrimary;
-            _fitCanvasText(ctx, storeTitle, 380, 105, 530, 28, 17, '900');
+            _fitCanvasTextMiddle(ctx, storeTitle, 380, 95, 530, 28, 17, '900');
 
             ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-            _fitCanvasText(ctx, headline, 500, 185, 860, 62, 32, '900');
+            _fitCanvasTextMiddle(ctx, headline, 500, 162, 860, 58, 30, '900');
 
             const pillTxt = `${subHeadline} • ${branchName}`;
-            ctx.font = '900 22px Nunito, sans-serif';
+            ctx.font = `900 22px ${qrEffFamily}`;
             const pW = Math.min(860, Math.max(280, ctx.measureText(pillTxt).width + 56));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(500 - pW / 2, 205, pW, 44, 22); ctx.fill();
             ctx.fillStyle = c.onAccent;
-            _fitCanvasText(ctx, pillTxt, 500, 234, pW - 36, 22, 13, '900');
+            _fitCanvasTextMiddle(ctx, pillTxt, 500, 227, pW - 36, 21, 13, '900');
 
             // Arch QR Container
             ctx.fillStyle = '#ffffff';
             ctx.beginPath(); ctx.roundRect(210, 315, 580, 610, [240, 240, 36, 36]); ctx.fill();
             ctx.lineWidth = 6; ctx.strokeStyle = c.accent; ctx.stroke();
-            ctx.fillStyle = c.primary; ctx.font = '900 24px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText('MENU SELF-ORDER', 500, 385);
+            ctx.fillStyle = c.primary; ctx.font = `900 24px ${qrEffFamily}`; ctx.textAlign = 'center';
+            ctx.fillText('MENU SELF-ORDER', 500, 376);
             if (qrImg) ctx.drawImage(qrImg, 250, 405, 500, 500);
 
             // 3 Capsule Steps
@@ -3021,8 +3089,8 @@ window.unduhGambarQrMeja = async () => {
                 const sx = 50 + idx * 308;
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(sx, 970, 284, 72, 36); ctx.fill();
-                ctx.fillStyle = c.onPrimary; ctx.font = '900 26px Nunito, sans-serif'; ctx.textAlign = 'center';
-                ctx.fillText(lbl, sx + 142, 1015);
+                ctx.fillStyle = c.onPrimary; ctx.font = `900 26px ${qrEffFamily}`; ctx.textAlign = 'center';
+                ctx.fillText(lbl, sx + 142, 1006);
             });
 
             const dockBg = c.isDarkBg ? _mixHex(c.bg, '#ffffff', 0.08) : '#ffffff';
@@ -3032,24 +3100,24 @@ window.unduhGambarQrMeja = async () => {
             ctx.lineWidth = 3; ctx.strokeStyle = _hexAlpha(c.primary, 0.25); ctx.stroke();
 
             ctx.fillStyle = c.accent;
-            ctx.beginPath(); ctx.roundRect(75, 1115, 195, 42, 10); ctx.fill();
-            ctx.fillStyle = c.onAccent; ctx.font = '900 22px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText('QRIS & TUNAI', 172, 1143);
+            ctx.beginPath(); ctx.roundRect(75, 1115, 195, 44, 10); ctx.fill();
+            ctx.fillStyle = c.onAccent; ctx.font = `900 22px ${qrEffFamily}`; ctx.textAlign = 'center';
+            ctx.fillText('QRIS & TUNAI', 172.5, 1137);
 
-            ctx.textAlign = 'left'; ctx.fillStyle = onDock; ctx.font = '800 24px Nunito, sans-serif';
+            ctx.textAlign = 'left'; ctx.fillStyle = onDock; ctx.font = `800 23px ${qrEffFamily}`;
             _drawWrappedText(ctx, noticeText, 75, 1190, isNoTable ? 680 : 600, 32, 2);
 
             if (!isNoTable) {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(720, 1110, 205, 150, 28); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 22px Nunito, sans-serif'; ctx.fillText('MEJA', 822, 1150);
-                ctx.font = '900 84px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 822, 1236);
+                ctx.font = `900 22px ${qrEffFamily}`; ctx.fillText('MEJA', 822.5, 1142);
+                _fitCanvasTextMiddle(ctx, displayTableNumber, 822.5, 1206, 175, 78, 40, '900');
             } else {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(720, 1145, 205, 80, 24); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText('COUNTER', 822, 1194);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('COUNTER', 822.5, 1185);
             }
         }
         // --------------------------------------------------------------------
@@ -3070,18 +3138,18 @@ window.unduhGambarQrMeja = async () => {
                 ctx.lineWidth = 4; ctx.strokeStyle = c.primary; ctx.stroke();
                 ctx.drawImage(logoImg, 77, 67, 88, 88);
             }
-            ctx.font = '900 28px Nunito, sans-serif';
+            ctx.font = `900 28px ${qrEffFamily}`;
             const pw = Math.min(340, Math.max(200, ctx.measureText(subHeadline).width + 44));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(1135 - pw, 68, pw, 68, 18); ctx.fill();
             ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, subHeadline, 1135 - pw / 2, 112, pw - 28, 27, 16, '900');
+            _fitCanvasTextMiddle(ctx, subHeadline, 1135 - pw / 2, 102, pw - 28, 27, 16, '900');
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
             const neonHdrW = 1135 - pw - 228;
-            _fitCanvasText(ctx, headline, 200, 108, neonHdrW, 54, 28, '900');
+            _fitCanvasTextMiddle(ctx, headline, 200, 94, neonHdrW, 54, 28, '900');
             ctx.fillStyle = c.ink;
-            _fitCanvasText(ctx, branchName, 200, 152, neonHdrW, 24, 15, '800');
+            _fitCanvasTextMiddle(ctx, branchName, 200, 144, neonHdrW, 24, 15, '800');
 
             ctx.strokeStyle = _hexAlpha(c.primary, 0.4); ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(65, 200); ctx.lineTo(1135, 200); ctx.stroke();
@@ -3093,7 +3161,7 @@ window.unduhGambarQrMeja = async () => {
             ctx.fillStyle = c.primary;
             ctx.beginPath(); ctx.roundRect(95, 745, 460, 58, 29); ctx.fill();
             ctx.fillStyle = c.onPrimary; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, storeTitle, 325, 783, 420, 24, 14, '900');
+            _fitCanvasTextMiddle(ctx, storeTitle, 325, 774, 420, 24, 14, '900');
 
             [
                 { num: '01', t: 'SCAN QR', d: 'Buka Kamera HP' },
@@ -3106,38 +3174,38 @@ window.unduhGambarQrMeja = async () => {
                 ctx.lineWidth = 3; ctx.strokeStyle = _hexAlpha(c.primary, 0.45); ctx.stroke();
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.roundRect(655, y + 38, 84, 84, 20); ctx.fill();
-                ctx.fillStyle = c.onAccent; ctx.font = '900 34px Nunito, sans-serif'; ctx.textAlign = 'center';
-                ctx.fillText(st.num, 697, y + 92);
+                ctx.fillStyle = c.onAccent; ctx.font = `900 34px ${qrEffFamily}`; ctx.textAlign = 'center';
+                ctx.fillText(st.num, 697, y + 80);
                 ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
-                ctx.font = '900 34px Nunito, sans-serif'; ctx.fillText(st.t, 765, y + 72);
-                ctx.font = '700 24px Nunito, sans-serif'; ctx.fillText(st.d, 765, y + 114);
+                ctx.font = `900 34px ${qrEffFamily}`; ctx.fillText(st.t, 765, y + 62);
+                ctx.font = `700 24px ${qrEffFamily}`; ctx.fillText(st.d, 765, y + 102);
             });
 
             ctx.strokeStyle = _hexAlpha(c.primary, 0.4); ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(65, 875); ctx.lineTo(1135, 875); ctx.stroke();
 
             ctx.fillStyle = c.primary;
-            ctx.beginPath(); ctx.roundRect(65, 915, 130, 48, 12); ctx.fill();
-            ctx.fillStyle = c.onPrimary; ctx.font = '900 26px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText('QRIS', 130, 948);
-            ctx.textAlign = 'left'; ctx.fillStyle = c.ink; ctx.font = '900 24px Nunito, sans-serif';
-            ctx.fillText('INSTANT ORDER', 214, 948);
-            ctx.font = '800 28px Nunito, sans-serif';
-            _drawWrappedText(ctx, noticeText, 65, 1005, isNoTable ? 830 : 720, 38, 2);
+            ctx.beginPath(); ctx.roundRect(65, 915, 130, 50, 12); ctx.fill();
+            ctx.fillStyle = c.onPrimary; ctx.font = `900 26px ${qrEffFamily}`; ctx.textAlign = 'center';
+            ctx.fillText('QRIS', 130, 940);
+            ctx.textAlign = 'left'; ctx.fillStyle = c.ink; ctx.font = `900 24px ${qrEffFamily}`;
+            ctx.fillText('INSTANT ORDER', 214, 940);
+            ctx.font = `800 26px ${qrEffFamily}`;
+            _drawWrappedText(ctx, noticeText, 65, 1002, isNoTable ? 830 : 720, 36, 2);
 
             if (!isNoTable) {
                 ctx.fillStyle = panelBg;
                 ctx.beginPath(); ctx.roundRect(830, 910, 305, 225, 32); ctx.fill();
                 ctx.lineWidth = 6; ctx.strokeStyle = c.accent; ctx.stroke();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.accent;
-                ctx.font = '900 28px Nunito, sans-serif'; ctx.fillText('MEJA', 982, 965);
+                ctx.font = `900 28px ${qrEffFamily}`; ctx.fillText('MEJA', 982.5, 956);
                 ctx.fillStyle = c.ink;
-                ctx.font = '900 112px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 982, 1090);
+                _fitCanvasTextMiddle(ctx, displayTableNumber, 982.5, 1048, 250, 104, 52, '900');
             } else {
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.roundRect(890, 965, 245, 100, 24); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onAccent;
-                ctx.font = '900 30px Nunito, sans-serif'; ctx.fillText('EXPRESS', 1012, 1025);
+                ctx.font = `900 30px ${qrEffFamily}`; ctx.fillText('EXPRESS', 1012.5, 1015);
             }
         }
         // --------------------------------------------------------------------
@@ -3159,18 +3227,18 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 340, 68, 64, 64);
             }
             ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
-            _fitCanvasText(ctx, storeTitle, 420, 110, 510, 30, 18, '900');
+            _fitCanvasTextMiddle(ctx, storeTitle, 420, 100, 510, 30, 18, '900');
 
             ctx.textAlign = 'center'; ctx.fillStyle = c.ink;
-            _fitCanvasText(ctx, headline, 500, 200, 860, 64, 34, '900');
+            _fitCanvasTextMiddle(ctx, headline, 500, 180, 860, 62, 32, '900');
 
             const rtTxt = `${subHeadline} • ${branchName}`;
-            ctx.font = '900 24px Nunito, sans-serif';
+            ctx.font = `900 24px ${qrEffFamily}`;
             const rtW = Math.min(860, Math.max(280, ctx.measureText(rtTxt).width + 52));
             ctx.fillStyle = c.accent;
-            ctx.beginPath(); ctx.roundRect(500 - rtW / 2, 224, rtW, 50, 14); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(500 - rtW / 2, 224, rtW, 52, 14); ctx.fill();
             ctx.fillStyle = c.onAccent;
-            _fitCanvasText(ctx, rtTxt, 500, 258, rtW - 36, 23, 13, '900');
+            _fitCanvasTextMiddle(ctx, rtTxt, 500, 250, rtW - 36, 22, 13, '900');
 
             ctx.fillStyle = '#ffffff';
             ctx.beginPath(); ctx.roundRect(225, 315, 550, 550, 32); ctx.fill();
@@ -3180,33 +3248,33 @@ window.unduhGambarQrMeja = async () => {
             ctx.fillStyle = c.primary;
             ctx.beginPath(); ctx.roundRect(72, 910, 856, 120, 24); ctx.fill();
             ctx.fillStyle = c.onPrimary; ctx.textAlign = 'center';
-            ctx.font = '900 28px Nunito, sans-serif';
-            ctx.fillText('1. SCAN QR', 215, 962);
-            ctx.fillText('2. BAYAR', 500, 962);
-            ctx.fillText(step3Title, 785, 962);
-            ctx.font = '700 20px Nunito, sans-serif';
-            ctx.fillText('Kamera HP', 215, 998);
-            ctx.fillText('QRIS / Kasir', 500, 998);
-            ctx.fillText(isNoTable ? 'Di Counter' : 'Ke Meja', 785, 998);
+            ctx.font = `900 28px ${qrEffFamily}`;
+            ctx.fillText('1. SCAN QR', 215, 952);
+            ctx.fillText('2. BAYAR', 500, 952);
+            ctx.fillText(step3Title, 785, 952);
+            ctx.font = `700 20px ${qrEffFamily}`;
+            ctx.fillText('Kamera HP', 215, 990);
+            ctx.fillText('QRIS / Kasir', 500, 990);
+            ctx.fillText(isNoTable ? 'Di Counter' : 'Ke Meja', 785, 990);
 
             ctx.setLineDash([12, 10]); ctx.strokeStyle = _hexAlpha(c.primary, 0.45); ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(72, 1075); ctx.lineTo(928, 1075); ctx.stroke(); ctx.setLineDash([]);
 
-            ctx.textAlign = 'left'; ctx.fillStyle = c.ink; ctx.font = '800 26px Nunito, sans-serif';
-            _drawWrappedText(ctx, noticeText, 72, 1138, isNoTable ? 620 : 580, 36, 3);
+            ctx.textAlign = 'left'; ctx.fillStyle = c.ink; ctx.font = `800 25px ${qrEffFamily}`;
+            _drawWrappedText(ctx, noticeText, 72, 1138, isNoTable ? 620 : 580, 34, 3);
 
             if (!isNoTable) {
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.roundRect(690, 1100, 238, 170, 24); ctx.fill();
                 ctx.lineWidth = 5; ctx.strokeStyle = c.ink; ctx.stroke();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onAccent;
-                ctx.font = '900 24px Nunito, sans-serif'; ctx.fillText('MEJA', 809, 1142);
-                ctx.font = '900 92px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 809, 1236);
+                ctx.font = `900 24px ${qrEffFamily}`; ctx.fillText('MEJA', 809, 1135);
+                _fitCanvasTextMiddle(ctx, displayTableNumber, 809, 1205, 196, 86, 42, '900');
             } else {
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.roundRect(700, 1135, 228, 90, 20); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onAccent;
-                ctx.font = '900 30px Nunito, sans-serif'; ctx.fillText('KASIR', 814, 1190);
+                ctx.font = `900 30px ${qrEffFamily}`; ctx.fillText('KASIR', 814, 1180);
             }
         }
         // --------------------------------------------------------------------
@@ -3230,32 +3298,31 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 68, 68, 92, 92);
             }
             ctx.textAlign = 'left'; ctx.fillStyle = c.onPrimary;
-            ctx.font = '900 30px Nunito, sans-serif'; ctx.fillText(storeTitle, 192, 124);
+            ctx.font = `900 30px ${qrEffFamily}`; ctx.fillText(storeTitle, 192, 114);
 
-            ctx.font = '900 26px Nunito, sans-serif';
-            const pw = Math.max(210, ctx.measureText(subHeadline).width + 44);
+            ctx.font = `900 26px ${qrEffFamily}`;
+            const pw = Math.min(500, Math.max(210, ctx.measureText(subHeadline).width + 48));
             ctx.fillStyle = c.accent;
-            ctx.beginPath(); ctx.roundRect(56, 220, pw, 54, 14); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(56, 220, pw, 56, 14); ctx.fill();
             ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-            ctx.fillText(subHeadline, 56 + pw / 2, 256);
+            _fitCanvasTextMiddle(ctx, subHeadline, 56 + pw / 2, 248, pw - 28, 26, 15, '900');
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.onPrimary;
-            ctx.font = '900 62px Nunito, sans-serif';
-            _drawWrappedText(ctx, headline, 56, 345, 520, 72, 2);
-            ctx.font = '800 26px Nunito, sans-serif';
-            _drawWrappedText(ctx, `📍 ${branchName}`, 56, 480, 520, 34, 2);
+            ctx.font = `900 60px ${qrEffFamily}`;
+            _drawWrappedText(ctx, headline, 56, 338, 520, 70, 2);
+            _fitCanvasLocationText(ctx, branchName, 56, 476, 518, 24, 15, '800', c.onPrimary, 'left');
 
             if (!isNoTable) {
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.roundRect(56, 680, 518, 290, 38); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onAccent;
-                ctx.font = '900 32px Nunito, sans-serif'; ctx.fillText('NOMOR MEJA', 315, 745);
-                ctx.font = '900 148px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 315, 912);
+                ctx.font = `900 30px ${qrEffFamily}`; ctx.fillText('NOMOR MEJA', 315, 738);
+                _fitCanvasTextMiddle(ctx, displayTableNumber, 315, 855, 440, 140, 64, '900');
             } else {
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.roundRect(56, 760, 518, 120, 28); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onAccent;
-                ctx.font = '900 36px Nunito, sans-serif'; ctx.fillText('COUNTER ORDER', 315, 833);
+                ctx.font = `900 36px ${qrEffFamily}`; ctx.fillText('COUNTER ORDER', 315, 820);
             }
 
             // Right Panel QR & Notice
@@ -3267,19 +3334,18 @@ window.unduhGambarQrMeja = async () => {
             ctx.fillStyle = _hexAlpha(c.primary, 0.1);
             ctx.beginPath(); ctx.roundRect(700, 680, 640, 76, 18); ctx.fill();
             ctx.fillStyle = c.ink; ctx.textAlign = 'center';
-            ctx.font = '900 28px Nunito, sans-serif';
-            ctx.fillText(`1. SCAN  •  2. BAYAR  •  ${step3Title}`, 1020, 728);
+            _fitCanvasTextMiddle(ctx, `1. SCAN  •  2. BAYAR  •  ${step3Title}`, 1020, 718, 600, 27, 16, '900');
 
             ctx.strokeStyle = _hexAlpha(c.primary, 0.25); ctx.lineWidth = 3;
             ctx.beginPath(); ctx.moveTo(700, 800); ctx.lineTo(1340, 800); ctx.stroke();
 
             ctx.fillStyle = c.primary;
             ctx.beginPath(); ctx.roundRect(700, 845, 130, 52, 12); ctx.fill();
-            ctx.fillStyle = c.onPrimary; ctx.font = '900 26px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText('QRIS', 765, 880);
+            ctx.fillStyle = c.onPrimary; ctx.font = `900 26px ${qrEffFamily}`; ctx.textAlign = 'center';
+            ctx.fillText('QRIS', 765, 871);
 
-            ctx.textAlign = 'left'; ctx.fillStyle = c.ink; ctx.font = '800 26px Nunito, sans-serif';
-            _drawWrappedText(ctx, noticeText, 855, 868, 485, 36, 3);
+            ctx.textAlign = 'left'; ctx.fillStyle = c.ink; ctx.font = `800 25px ${qrEffFamily}`;
+            _drawWrappedText(ctx, noticeText, 855, 868, 485, 34, 3);
         }
         // --------------------------------------------------------------------
         // TEMA 9: EDITORIAL MENU (1000 x 1340 PORTRAIT)
@@ -3302,12 +3368,12 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 316, 80, 50, 50);
             }
             ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
-            _fitCanvasText(ctx, storeTitle, 390, 115, 510, 28, 18, '900');
+            _fitCanvasTextMiddle(ctx, storeTitle, 390, 105, 510, 28, 18, '900');
 
             ctx.textAlign = 'center'; ctx.fillStyle = c.ink;
-            _fitCanvasText(ctx, headline, 500, 206, 820, 62, 32, '900');
+            _fitCanvasTextMiddle(ctx, headline, 500, 194, 820, 62, 32, '900');
             ctx.fillStyle = c.accent;
-            _fitCanvasText(ctx, `${subHeadline} • ${branchName}`, 500, 254, 820, 24, 14, '800');
+            _fitCanvasTextMiddle(ctx, `${subHeadline} • ${branchName}`, 500, 246, 820, 23, 14, '800');
 
             ctx.strokeStyle = innerLine; ctx.lineWidth = 2;
             ctx.beginPath(); ctx.moveTo(86, 288); ctx.lineTo(914, 288); ctx.stroke();
@@ -3317,7 +3383,7 @@ window.unduhGambarQrMeja = async () => {
             ctx.lineWidth = 3; ctx.strokeStyle = innerLine; ctx.stroke();
             if (qrImg) ctx.drawImage(qrImg, 255, 355, 490, 490);
             ctx.fillStyle = c.accent; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, 'SCAN UNTUK MENU', 500, 886, 480, 24, 16, '900');
+            _fitCanvasTextMiddle(ctx, qrCaptionText, 500, 880, 480, 24, 15, '900');
 
             ctx.strokeStyle = innerLine; ctx.lineWidth = 2;
             ctx.beginPath(); ctx.moveTo(86, 956); ctx.lineTo(914, 956); ctx.stroke();
@@ -3332,32 +3398,32 @@ window.unduhGambarQrMeja = async () => {
             ].forEach(st => {
                 ctx.textAlign = 'center';
                 ctx.fillStyle = c.accent;
-                ctx.font = '900 22px Nunito, sans-serif'; ctx.fillText(st.num, st.x, 996);
+                ctx.font = `900 22px ${qrEffFamily}`; ctx.fillText(st.num, st.x, 988);
                 ctx.fillStyle = c.ink;
-                _fitCanvasText(ctx, st.t, st.x, 1030, 240, 26, 16, '900');
-                ctx.font = '700 20px Nunito, sans-serif'; ctx.fillText(st.d, st.x, 1062);
+                _fitCanvasTextMiddle(ctx, st.t, st.x, 1022, 240, 26, 16, '900');
+                ctx.font = `700 20px ${qrEffFamily}`; ctx.fillText(st.d, st.x, 1054);
             });
 
             ctx.fillStyle = c.accent;
-            ctx.beginPath(); ctx.roundRect(86, 1126, 196, 42, 10); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(86, 1126, 196, 44, 10); ctx.fill();
             ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-            ctx.font = '900 21px Nunito, sans-serif'; ctx.fillText('QRIS & TUNAI', 184, 1154);
+            ctx.font = `900 21px ${qrEffFamily}`; ctx.fillText('QRIS & TUNAI', 184, 1148);
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
-            ctx.font = '700 24px Nunito, sans-serif';
-            _drawWrappedText(ctx, noticeText, 86, 1206, isNoTable ? 610 : 580, 32, 3);
+            ctx.font = `700 24px ${qrEffFamily}`;
+            _drawWrappedText(ctx, noticeText, 86, 1204, isNoTable ? 610 : 580, 32, 3);
 
             if (!isNoTable) {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(700, 1118, 214, 152, 24); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 22px Nunito, sans-serif'; ctx.fillText('MEJA', 807, 1156);
-                ctx.font = '900 84px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 807, 1244);
+                ctx.font = `900 22px ${qrEffFamily}`; ctx.fillText('MEJA', 807, 1149);
+                _fitCanvasTextMiddle(ctx, displayTableNumber, 807, 1212, 180, 78, 40, '900');
             } else {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(700, 1152, 214, 88, 20); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText('COUNTER', 807, 1205);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('COUNTER', 807, 1196);
             }
         }
         // --------------------------------------------------------------------
@@ -3381,11 +3447,11 @@ window.unduhGambarQrMeja = async () => {
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.arc(82, 86, 10, 0, Math.PI * 2); ctx.fill();
             ctx.textAlign = 'left'; ctx.fillStyle = c.accent;
-            _fitCanvasText(ctx, `${storeTitle} • ${subHeadline}`, 106, 94, 850, 24, 15, '900');
+            _fitCanvasTextMiddle(ctx, `${storeTitle} • ${subHeadline}`, 106, 86, 850, 24, 15, '900');
             ctx.fillStyle = c.primary;
-            _fitCanvasText(ctx, headline, 72, 154, 890, 58, 30, '900');
+            _fitCanvasTextMiddle(ctx, headline, 72, 140, 890, 56, 30, '900');
             ctx.fillStyle = _hexAlpha(c.ink, 0.78);
-            _fitCanvasText(ctx, branchName, 72, 198, 890, 24, 15, '800');
+            _fitCanvasTextMiddle(ctx, branchName, 72, 190, 890, 24, 15, '800');
 
             ctx.strokeStyle = lineClr; ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(72, 232); ctx.lineTo(1128, 232); ctx.stroke();
@@ -3395,7 +3461,7 @@ window.unduhGambarQrMeja = async () => {
             ctx.lineWidth = 3; ctx.strokeStyle = lineClr; ctx.stroke();
             if (qrImg) ctx.drawImage(qrImg, 104, 300, 451, 451);
             ctx.fillStyle = c.primary; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, 'SCAN QR MENU', 329, 804, 440, 24, 16, '900');
+            _fitCanvasTextMiddle(ctx, qrCaptionText, 329.5, 796, 440, 24, 15, '900');
 
             [
                 { num: '1', t: 'SCAN', d: 'Kamera HP Anda' },
@@ -3409,37 +3475,37 @@ window.unduhGambarQrMeja = async () => {
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.roundRect(655, y + 38, 72, 72, 18); ctx.fill();
                 ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-                ctx.font = '900 34px Nunito, sans-serif'; ctx.fillText(st.num, 691, y + 86);
+                ctx.font = `900 34px ${qrEffFamily}`; ctx.fillText(st.num, 691, y + 74);
                 ctx.textAlign = 'left'; ctx.fillStyle = c.primary;
-                _fitCanvasText(ctx, st.t, 752, y + 66, 350, 34, 20, '900');
+                _fitCanvasTextMiddle(ctx, st.t, 752, y + 56, 350, 34, 20, '900');
                 ctx.fillStyle = _hexAlpha(c.ink, 0.78);
-                _fitCanvasText(ctx, st.d, 752, y + 106, 350, 24, 16, '700');
+                _fitCanvasTextMiddle(ctx, st.d, 752, y + 96, 350, 24, 16, '700');
             });
 
             ctx.strokeStyle = lineClr; ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(72, 878); ctx.lineTo(1128, 878); ctx.stroke();
 
             ctx.fillStyle = c.primary;
-            ctx.beginPath(); ctx.roundRect(72, 916, 130, 48, 12); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(72, 916, 130, 50, 12); ctx.fill();
             ctx.fillStyle = c.onPrimary; ctx.textAlign = 'center';
-            ctx.font = '900 24px Nunito, sans-serif'; ctx.fillText('QRIS', 137, 949);
+            ctx.font = `900 24px ${qrEffFamily}`; ctx.fillText('QRIS', 137, 941);
             ctx.textAlign = 'left'; ctx.fillStyle = _hexAlpha(c.ink, 0.75);
-            ctx.font = '800 24px Nunito, sans-serif'; ctx.fillText('SELF-ORDER', 220, 949);
-            ctx.fillStyle = c.ink; ctx.font = '700 27px Nunito, sans-serif';
-            _drawWrappedText(ctx, noticeText, 72, 1004, isNoTable ? 760 : 710, 36, 3);
+            ctx.font = `800 24px ${qrEffFamily}`; ctx.fillText('SELF-ORDER', 220, 941);
+            ctx.fillStyle = c.ink; ctx.font = `700 26px ${qrEffFamily}`;
+            _drawWrappedText(ctx, noticeText, 72, 1002, isNoTable ? 760 : 710, 36, 3);
 
             if (!isNoTable) {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(825, 908, 303, 224, 30); ctx.fill();
                 ctx.lineWidth = 6; ctx.strokeStyle = c.accent; ctx.stroke();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText('NO. MEJA', 976, 960);
-                ctx.font = '900 118px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 976, 1090);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('NO. MEJA', 976.5, 954);
+                _fitCanvasTextMiddle(ctx, displayTableNumber, 976.5, 1046, 250, 108, 52, '900');
             } else {
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.roundRect(880, 960, 248, 100, 24); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onAccent;
-                ctx.font = '900 30px Nunito, sans-serif'; ctx.fillText('COUNTER', 1004, 1020);
+                ctx.font = `900 30px ${qrEffFamily}`; ctx.fillText('COUNTER', 1004, 1010);
             }
         }
         // --------------------------------------------------------------------
@@ -3463,52 +3529,52 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 464, 82, 72, 72);
             }
             ctx.textAlign = 'center'; ctx.fillStyle = c.primary;
-            _fitCanvasText(ctx, storeTitle, 500, 206, 820, 26, 16, '900');
+            _fitCanvasTextMiddle(ctx, storeTitle, 500, 198, 820, 26, 16, '900');
             ctx.fillStyle = c.ink;
-            _fitCanvasText(ctx, headline, 500, 268, 840, 60, 32, '900');
+            _fitCanvasTextMiddle(ctx, headline, 500, 252, 840, 58, 30, '900');
             ctx.fillStyle = c.accent;
-            _fitCanvasText(ctx, `${subHeadline} • ${branchName}`, 500, 314, 820, 24, 14, '800');
+            _fitCanvasTextMiddle(ctx, `${subHeadline} • ${branchName}`, 500, 304, 820, 23, 14, '800');
 
             ctx.fillStyle = '#ffffff';
             ctx.beginPath(); ctx.roundRect(225, 355, 550, 585, 34); ctx.fill();
             ctx.lineWidth = 5; ctx.strokeStyle = c.primary; ctx.stroke();
             if (qrImg) ctx.drawImage(qrImg, 255, 382, 490, 490);
             ctx.fillStyle = c.bg;
-            ctx.beginPath(); ctx.roundRect(335, 882, 330, 42, 21); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(335, 880, 330, 46, 23); ctx.fill();
             ctx.fillStyle = c.primary; ctx.textAlign = 'center';
-            ctx.font = '900 21px Nunito, sans-serif'; ctx.fillText('SCAN ORDER', 500, 910);
+            _fitCanvasTextMiddle(ctx, qrCaptionText, 500, 903, 300, 21, 13, '900');
 
             ctx.fillStyle = _hexAlpha(c.primary, 0.1);
             ctx.beginPath(); ctx.roundRect(86, 980, 828, 72, 18); ctx.fill();
             ctx.lineWidth = 2; ctx.strokeStyle = _hexAlpha(c.primary, 0.35); ctx.stroke();
             ctx.fillStyle = c.accent; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, `1. SCAN   •   2. BAYAR   •   ${step3Title}`, 500, 1025, 780, 26, 16, '900');
+            _fitCanvasTextMiddle(ctx, `1. SCAN   •   2. BAYAR   •   ${step3Title}`, 500, 1016, 780, 26, 16, '900');
 
             ctx.strokeStyle = _hexAlpha(c.primary, 0.32); ctx.lineWidth = 3;
             ctx.beginPath(); ctx.moveTo(86, 1094); ctx.lineTo(914, 1094); ctx.stroke();
 
             ctx.fillStyle = c.primary;
-            ctx.beginPath(); ctx.roundRect(86, 1126, 192, 42, 10); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(86, 1126, 192, 44, 10); ctx.fill();
             ctx.fillStyle = _contrastOn(c.primary); ctx.textAlign = 'center';
-            ctx.font = '900 20px Nunito, sans-serif'; ctx.fillText('QRIS & CASH', 182, 1154);
+            ctx.font = `900 20px ${qrEffFamily}`; ctx.fillText('QRIS & CASH', 182, 1148);
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
-            ctx.font = '600 24px Nunito, sans-serif';
-            _drawWrappedText(ctx, noticeText, 86, 1206, isNoTable ? 600 : 570, 32, 3);
+            ctx.font = `600 24px ${qrEffFamily}`;
+            _drawWrappedText(ctx, noticeText, 86, 1204, isNoTable ? 600 : 570, 32, 3);
 
             if (!isNoTable) {
                 ctx.fillStyle = _hexAlpha(c.primary, 0.16);
                 ctx.beginPath(); ctx.roundRect(694, 1120, 220, 152, 24); ctx.fill();
                 ctx.lineWidth = 4; ctx.strokeStyle = c.primary; ctx.stroke();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.primary;
-                ctx.font = '900 22px Nunito, sans-serif'; ctx.fillText('MEJA', 804, 1160);
+                ctx.font = `900 22px ${qrEffFamily}`; ctx.fillText('MEJA', 804, 1152);
                 ctx.fillStyle = c.ink;
-                ctx.font = '900 84px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 804, 1246);
+                _fitCanvasTextMiddle(ctx, displayTableNumber, 804, 1216, 180, 78, 40, '900');
             } else {
                 ctx.strokeStyle = c.primary; ctx.lineWidth = 4;
                 ctx.beginPath(); ctx.roundRect(694, 1152, 220, 88, 20); ctx.stroke();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.primary;
-                ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText('COUNTER', 804, 1205);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('COUNTER', 804, 1196);
             }
         }
         // --------------------------------------------------------------------
@@ -3533,23 +3599,23 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 469, 81, 62, 62);
             }
             ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-            _fitCanvasText(ctx, storeTitle, 500, 186, 780, 26, 16, '900');
-            _fitCanvasText(ctx, headline, 500, 246, 820, 58, 30, '900');
+            _fitCanvasTextMiddle(ctx, storeTitle, 500, 178, 780, 26, 16, '900');
+            _fitCanvasTextMiddle(ctx, headline, 500, 228, 820, 56, 30, '900');
 
             const bPill = `${subHeadline} • ${branchName}`;
-            ctx.font = '900 21px Nunito, sans-serif';
+            ctx.font = `900 21px ${qrEffFamily}`;
             const bpW = Math.min(820, Math.max(260, ctx.measureText(bPill).width + 52));
             ctx.fillStyle = c.accent;
             ctx.beginPath(); ctx.roundRect(500 - bpW / 2, 266, bpW, 44, 22); ctx.fill();
             ctx.fillStyle = c.onAccent;
-            _fitCanvasText(ctx, bPill, 500, 295, bpW - 36, 21, 13, '900');
+            _fitCanvasTextMiddle(ctx, bPill, 500, 288, bpW - 36, 20, 13, '900');
 
             ctx.fillStyle = '#ffffff';
             ctx.beginPath(); ctx.roundRect(215, 365, 570, 580, 40); ctx.fill();
             ctx.lineWidth = 5; ctx.strokeStyle = _hexAlpha(c.primary, 0.35); ctx.stroke();
             if (qrImg) ctx.drawImage(qrImg, 250, 392, 500, 500);
             ctx.fillStyle = c.primary; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, 'PESAN LANGSUNG DARI MEJA', 500, 922, 500, 22, 14, '900');
+            _fitCanvasTextMiddle(ctx, qrCaptionText, 500, 916, 500, 22, 14, '900');
 
             [
                 { num: '1', t: 'SCAN', d: 'Kamera' },
@@ -3563,11 +3629,11 @@ window.unduhGambarQrMeja = async () => {
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.arc(bx + 142, 1012, 21, 0, Math.PI * 2); ctx.fill();
                 ctx.fillStyle = c.onAccent; ctx.textAlign = 'center';
-                ctx.font = '900 22px Nunito, sans-serif'; ctx.fillText(st.num, bx + 142, 1020);
+                ctx.font = `900 22px ${qrEffFamily}`; ctx.fillText(st.num, bx + 142, 1012);
                 ctx.fillStyle = c.primary;
-                _fitCanvasText(ctx, st.t, bx + 142, 1054, 248, 24, 15, '900');
+                _fitCanvasTextMiddle(ctx, st.t, bx + 142, 1048, 248, 24, 15, '900');
                 ctx.fillStyle = _hexAlpha(c.ink, 0.8);
-                _fitCanvasText(ctx, st.d, bx + 142, 1080, 248, 19, 13, '700');
+                _fitCanvasTextMiddle(ctx, st.d, bx + 142, 1076, 248, 19, 13, '700');
             });
 
             ctx.fillStyle = '#ffffff';
@@ -3575,33 +3641,34 @@ window.unduhGambarQrMeja = async () => {
             ctx.lineWidth = 3; ctx.strokeStyle = _hexAlpha(c.primary, 0.25); ctx.stroke();
 
             ctx.fillStyle = softTint;
-            ctx.beginPath(); ctx.roundRect(75, 1152, 192, 38, 10); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(75, 1152, 192, 42, 10); ctx.fill();
             ctx.fillStyle = c.primary; ctx.textAlign = 'center';
-            ctx.font = '900 20px Nunito, sans-serif'; ctx.fillText('QRIS & TUNAI', 171, 1178);
+            ctx.font = `900 20px ${qrEffFamily}`; ctx.fillText('QRIS & TUNAI', 171, 1173);
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
-            ctx.font = '700 24px Nunito, sans-serif';
-            _drawWrappedText(ctx, noticeText, 75, 1222, isNoTable ? 610 : 590, 30, 2);
+            ctx.font = `700 24px ${qrEffFamily}`;
+            _drawWrappedText(ctx, noticeText, 75, 1220, isNoTable ? 610 : 590, 30, 2);
 
             if (!isNoTable) {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(712, 1144, 212, 132, 24); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 21px Nunito, sans-serif'; ctx.fillText('MEJA', 818, 1180);
-                ctx.font = '900 78px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 818, 1258);
+                ctx.font = `900 21px ${qrEffFamily}`; ctx.fillText('MEJA', 818, 1174);
+                _fitCanvasTextMiddle(ctx, displayTableNumber, 818, 1228, 172, 72, 36, '900');
             } else {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(712, 1172, 212, 76, 20); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 25px Nunito, sans-serif'; ctx.fillText('COUNTER', 818, 1219);
+                ctx.font = `900 25px ${qrEffFamily}`; ctx.fillText('COUNTER', 818, 1210);
             }
         }
         // --------------------------------------------------------------------
-        // TEMA 1: CLASSIC ACRYLIC (1200 x 1200)
+        // TEMA 1: CLASSIC ACRYLIC (1200 x 1200) — FIX BASELINE, OVERLAP & PIN
         // --------------------------------------------------------------------
         else {
             canvas.width = 1200;
             canvas.height = 1200;
+            ctx.textBaseline = 'middle';
 
             const grad = ctx.createLinearGradient(0, 0, 1200, 1200);
             grad.addColorStop(0, c.bgLight);
@@ -3618,37 +3685,81 @@ window.unduhGambarQrMeja = async () => {
                 ctx.drawImage(logoImg, 1003, 76, 109, 109);
             }
 
-            ctx.font = '900 30px Nunito, sans-serif';
-            const pillW = Math.min(310, Math.max(200, ctx.measureText(subHeadline).width + 44));
-            const maxHeadW = 950 - 72 - pillW - 22;
-            ctx.textAlign = 'left'; ctx.fillStyle = c.onBg;
-            const actualHeadSize = _fitCanvasText(ctx, headline, 72, 128, maxHeadW, 60, 30, '900');
-            ctx.font = `900 ${actualHeadSize}px Nunito, sans-serif`;
-            const headW = ctx.measureText(headline).width;
+            // Hitung ukuran pill subHeadline dengan font AKTIF yang sama agar tidak pernah menabrak headline
+            const subScaleFont = `900 26px ${qrEffFamily}`;
+            ctx.font = subScaleFont;
+            const pillW = Math.min(310, Math.max(196, Math.ceil(ctx.measureText(subHeadline).width) + 48));
+            const pillH = 60;
+            const pillTop = 64;
+            const pillCenterY = pillTop + pillH / 2;
+            const rightSafeEdge = 955;
+            const gapHeadToPill = 26;
+            const maxHeadW = Math.max(240, rightSafeEdge - 72 - pillW - gapHeadToPill);
 
-            const pillX = Math.min(955 - pillW, 72 + headW + 24);
+            ctx.textAlign = 'left';
+            ctx.fillStyle = c.onBg;
+            const headScale = Math.max(0.8, Math.min(1.2, Number(dText.headlineScale || 1)));
+            let headSize = Math.round(56 * headScale);
+            ctx.font = `900 ${headSize}px ${qrEffFamily}`;
+            while (headSize > 28 && ctx.measureText(headline).width > maxHeadW) {
+                headSize -= 1;
+                ctx.font = `900 ${headSize}px ${qrEffFamily}`;
+            }
+            ctx.fillText(headline, 72, pillCenterY);
+            const headW = Math.ceil(ctx.measureText(headline).width);
+
+            const pillX = Math.min(rightSafeEdge - pillW, 72 + headW + gapHeadToPill);
             ctx.fillStyle = c.primary;
-            ctx.beginPath(); ctx.roundRect(pillX, 74, pillW, 68, 18); ctx.fill();
-            ctx.fillStyle = c.accent; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, subHeadline, pillX + pillW / 2, 118, pillW - 28, 28, 16, '900');
+            ctx.beginPath(); ctx.roundRect(pillX, pillTop, pillW, pillH, 18); ctx.fill();
+            ctx.fillStyle = c.accent;
+            ctx.textAlign = 'center';
+            _fitCanvasTextMiddle(ctx, subHeadline, pillX + pillW / 2, pillCenterY, pillW - 30, 26, 15, '900');
 
-            ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
-            _fitCanvasText(ctx, `📍 ${branchName}`, 72, 192, 880, 28, 16, '900');
+            // Baris alamat cabang dengan pin lokasi vektor tajam + auto-wrap 2 baris tanpa menabrak headline/garis
+            const cleanBranch = String(branchName || '').replace(/📍/g, '').trim();
+            if (cleanBranch) {
+                const addrSize = 23;
+                const pinSize = 22;
+                const pinGap = 10;
+                const addrStartX = 72 + pinSize + pinGap;
+                const addrMaxW = 950 - addrStartX;
+                ctx.save();
+                ctx.font = `800 ${addrSize}px ${qrEffFamily}`;
+                let addrLines = _wrapLines(ctx, cleanBranch, addrMaxW);
+                let finalAddrSz = addrSize;
+                while (addrLines.length > 2 && finalAddrSz > 16) {
+                    finalAddrSz -= 1;
+                    ctx.font = `800 ${finalAddrSz}px ${qrEffFamily}`;
+                    addrLines = _wrapLines(ctx, cleanBranch, addrMaxW);
+                }
+                const addrLineH = Math.round(finalAddrSz * 1.3);
+                const addrBaseY = addrLines.length > 1 ? 156 : 172;
+                _drawCanvasLocPin(ctx, 72 + pinSize / 2, addrBaseY, pinSize, c.ink);
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = c.ink;
+                addrLines.slice(0, 2).forEach((ln, li) => {
+                    ctx.fillText(ln, addrStartX, addrBaseY + li * addrLineH);
+                });
+                ctx.restore();
+            }
 
             ctx.strokeStyle = _hexAlpha(c.ink, 0.15); ctx.lineWidth = 4;
-            ctx.beginPath(); ctx.moveTo(72, 225); ctx.lineTo(1128, 225); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(72, 224); ctx.lineTo(1128, 224); ctx.stroke();
 
+            // Kotak QR + pill caption terpusat presisi
             ctx.fillStyle = '#ffffff';
-            ctx.beginPath(); ctx.roundRect(72, 260, 495, 540, 36); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(72, 258, 495, 548, 36); ctx.fill();
             ctx.lineWidth = 4; ctx.strokeStyle = '#e2e8f0'; ctx.stroke();
-            if (qrImg) ctx.drawImage(qrImg, 100, 285, 439, 439);
+            if (qrImg) ctx.drawImage(qrImg, 100, 282, 439, 439);
 
             ctx.fillStyle = c.primary;
-            ctx.beginPath(); ctx.roundRect(96, 738, 447, 46, 12); ctx.fill();
+            ctx.beginPath(); ctx.roundRect(96, 738, 447, 50, 25); ctx.fill();
             ctx.fillStyle = c.accent; ctx.textAlign = 'center';
-            _fitCanvasText(ctx, String(dText.qrCaption || '').trim().toUpperCase() || 'SCAN UNTUK MENU', 319, 769, 412, 22, 13, '900');
+            _fitCanvasTextMiddle(ctx, qrCaptionText, 319.5, 763, 412, 22, 13, '900');
 
-            const stepTitles = ['1. SCAN', '2. BAYAR', step3Title];
+            // 3 Kartu Langkah di Kanan
+            const stepTitles = ['SCAN', 'BAYAR', step3Title.replace(/^3\.\s*/, '')];
             const stepDescs = ['Kamera HP / QR', 'QRIS / Kasir', step3Desc];
             for (let i = 0; i < 3; i++) {
                 const y = 278 + i * 172;
@@ -3656,40 +3767,60 @@ window.unduhGambarQrMeja = async () => {
                 ctx.beginPath(); ctx.roundRect(605, y, 523, 142, 28); ctx.fill();
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.arc(672, y + 71, 36, 0, Math.PI * 2); ctx.fill();
-                ctx.fillStyle = c.onAccent; ctx.font = '900 36px Nunito, sans-serif'; ctx.textAlign = 'center';
-                ctx.fillText(String(i + 1), 672, y + 84);
-                ctx.textAlign = 'left'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 36px Nunito, sans-serif'; ctx.fillText(stepTitles[i], 732, y + 64);
-                ctx.font = '700 25px Nunito, sans-serif'; ctx.fillText(stepDescs[i], 732, y + 104);
+                ctx.fillStyle = c.onAccent;
+                ctx.font = `900 34px ${qrEffFamily}`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(String(i + 1), 672, y + 71);
+                ctx.textAlign = 'left';
+                ctx.fillStyle = c.onPrimary;
+                ctx.font = `900 34px ${qrEffFamily}`;
+                ctx.fillText(stepTitles[i], 732, y + 53);
+                ctx.font = `700 24px ${qrEffFamily}`;
+                ctx.fillText(stepDescs[i], 732, y + 93);
             }
 
             ctx.strokeStyle = _hexAlpha(c.ink, 0.15); ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(72, 845); ctx.lineTo(1128, 845); ctx.stroke();
 
+            // Footer: QRIS badge + pembayaran + peringatan + kotak NO. MEJA
             ctx.fillStyle = '#ffffff';
-            ctx.beginPath(); ctx.roundRect(72, 880, 145, 52, 12); ctx.fill();
-            ctx.fillStyle = '#0f172a'; ctx.font = '900 28px Nunito, sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText('QRIS', 144, 916);
+            ctx.beginPath(); ctx.roundRect(72, 882, 145, 54, 12); ctx.fill();
+            ctx.lineWidth = 3; ctx.strokeStyle = _hexAlpha(c.primary, 0.25); ctx.stroke();
+            ctx.fillStyle = '#0f172a';
+            ctx.font = `900 26px ${qrEffFamily}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('QRIS', 144.5, 909);
 
             ctx.textAlign = 'left'; ctx.fillStyle = c.ink;
-            ctx.font = '900 26px Nunito, sans-serif'; ctx.fillText('SEMUA PEMBAYARAN', 235, 916);
-            ctx.font = '900 28px Nunito, sans-serif';
-            _drawWrappedText(ctx, noticeText, 72, 982, isNoTable ? 760 : 690, 40, 3);
+            ctx.font = `900 26px ${qrEffFamily}`;
+            ctx.fillText('PEMBAYARAN', 236, 909);
+            ctx.font = `800 26px ${qrEffFamily}`;
+            ctx.textBaseline = 'top';
+            _drawWrappedText(ctx, noticeText, 72, 968, isNoTable ? 760 : 690, 38, 3);
+            ctx.textBaseline = 'middle';
 
             if (!isNoTable) {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(805, 875, 323, 255, 36); ctx.fill();
                 ctx.lineWidth = 6; ctx.strokeStyle = c.accent; ctx.stroke();
-                ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = '900 30px Nunito, sans-serif'; ctx.fillText('NO. MEJA', 966, 932);
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = c.onPrimary;
+                ctx.font = `900 28px ${qrEffFamily}`;
+                ctx.fillText('NO. MEJA', 966.5, 926);
                 ctx.fillStyle = c.accent;
-                ctx.font = '900 124px Nunito, sans-serif'; ctx.fillText(displayTableNumber, 966, 1072);
+                _fitCanvasTextMiddle(ctx, displayTableNumber, 966.5, 1034, 270, 118, 56, '900');
             } else {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(885, 915, 243, 108, 28); ctx.fill();
                 ctx.lineWidth = 4; ctx.strokeStyle = c.accent; ctx.stroke();
-                ctx.textAlign = 'center'; ctx.fillStyle = c.accent;
-                ctx.font = '900 30px Nunito, sans-serif'; ctx.fillText('COUNTER', 1006, 980);
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = c.accent;
+                ctx.font = `900 30px ${qrEffFamily}`;
+                ctx.fillText('COUNTER', 1006.5, 969);
             }
         }
 

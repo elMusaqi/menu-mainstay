@@ -67,7 +67,7 @@ function printHtmlViaIframe(htmlDoc) {
         } catch (err) {
             notify('Gagal membuka dialog cetak: ' + (err?.message || err), 'error');
         }
-    }, 280);
+    }, 140);
 }
 
 function getModalRoot(id) {
@@ -790,6 +790,12 @@ function printLabelCup() {
 // ============================================================================
 // 4. REKAP GAJI, LEMBUR & POTONGAN OTOMATIS (HRD)
 // ============================================================================
+function toNonNegNum(val, fallback = 0) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(0, n);
+}
+
 function readPayrollConfig() {
     const def = {
         dailyWage: 80000,
@@ -803,7 +809,12 @@ function readPayrollConfig() {
     };
     const stored = safeJsonParse(localStorage.getItem(PAYROLL_CONFIG_KEY) || '{}', {});
     const remote = window.storeSettings?.payroll_config || {};
-    return { ...def, ...remote, ...stored, staffOverrides: { ...(remote.staffOverrides || {}), ...(stored.staffOverrides || {}) } };
+    return {
+        ...def,
+        ...remote,
+        ...stored,
+        staffOverrides: { ...(remote.staffOverrides || {}), ...(stored.staffOverrides || {}) }
+    };
 }
 
 function writePayrollConfig(cfg) {
@@ -823,65 +834,170 @@ let _payrollMonth = (() => {
 let _payrollLogsCache = [];
 let _payrollTab = 'rekap';
 
+function formatPayrollMonthLabel(monthStr) {
+    if (!/^\d{4}-\d{2}$/.test(String(monthStr || ''))) return String(monthStr || '-');
+    const [y, m] = monthStr.split('-').map(Number);
+    try {
+        return new Date(y, m - 1, 1).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+    } catch (_) {
+        return monthStr;
+    }
+}
+
+function normalizeDateKey(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (dmy) return `${dmy[3]}-${String(dmy[2]).padStart(2, '0')}-${String(dmy[1]).padStart(2, '0')}`;
+    const dt = new Date(s);
+    if (!isNaN(dt.getTime())) {
+        return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    }
+    return '';
+}
+
 function parseClockMinutes(str) {
     const m = String(str || '').match(/(\d{1,2})[:.](\d{2})/);
     if (!m) return null;
-    return (Number(m[1]) * 60) + Number(m[2]);
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return (h * 60) + min;
 }
 
-async function fetchAttendanceForPayroll() {
+function collectCachedAttendanceLogs() {
     const merged = [];
     const seen = new Set();
+    const activeBranch = String(window.ACTIVE_BRANCH_ID || 'pusat').trim().toLowerCase();
     const pushRec = (r) => {
         if (!r || typeof r !== 'object') return;
-        const key = `${r.tanggal || ''}_${r.nama || ''}_${r.tipe || ''}_${r.waktu || r.jam || ''}`;
+        const recBranch = String(r.branchId || r.cabangId || '').trim().toLowerCase();
+        if (recBranch && activeBranch && recBranch !== activeBranch) return;
+        const dateKey = normalizeDateKey(r.tanggal || r.date || r.timestamp);
+        const nameKey = String(r.nama || r.name || '').trim().toLowerCase();
+        const typeKey = String(r.tipe || r.type || '').trim().toLowerCase();
+        const timeKey = String(r.jam || r.waktu || r.time || '').trim();
+        if (!dateKey || !nameKey) return;
+        const key = `${dateKey}|${nameKey}|${typeKey}|${timeKey}`;
         if (seen.has(key)) return;
         seen.add(key);
-        merged.push(r);
+        merged.push({ ...r, _dateKey: dateKey });
     };
     if (Array.isArray(window._attendanceRawLogs)) {
         window._attendanceRawLogs.forEach(pushRec);
     }
     const localLogs = safeJsonParse(localStorage.getItem('mainstay_attendance_local_logs') || '[]', []);
     if (Array.isArray(localLogs)) localLogs.forEach(pushRec);
+    return { merged, pushRec };
+}
+
+async function fetchAttendanceForPayroll() {
+    const { merged, pushRec } = collectCachedAttendanceLogs();
+    _payrollLogsCache = merged;
     try {
         if (typeof window.fetchAttendanceLogsForPayroll === 'function') {
             const remoteLogs = await window.fetchAttendanceLogsForPayroll();
             if (Array.isArray(remoteLogs)) remoteLogs.forEach(pushRec);
         }
-    } catch (_) {}
+    } catch (err) {
+        console.warn('[Payroll] Gagal memuat absensi cloud, memakai cache lokal:', err?.message || err);
+    }
     _payrollLogsCache = merged;
     return merged;
 }
 
+function getStaffMapByLowerName() {
+    const staffMap = (typeof window.getEffectiveBranchStaffMap === 'function' ? window.getEffectiveBranchStaffMap() : null) || window.globalStaff || {};
+    const byName = {};
+    Object.values(staffMap).forEach(st => {
+        if (st && st.name) {
+            byName[String(st.name).trim().toLowerCase()] = st;
+        }
+    });
+    return byName;
+}
+
+function getStaffOverrideKey(staffName, monthStr) {
+    return `${staffName}__${monthStr}`;
+}
+
+function getEffectiveStaffOverride(cfg, staffName, monthStr) {
+    const baseOv = cfg.staffOverrides?.[staffName] || {};
+    const monthlyOv = cfg.staffOverrides?.[getStaffOverrideKey(staffName, monthStr)] || {};
+    return { ...baseOv, ...monthlyOv };
+}
+
+function normalizeAllowanceList(arr) {
+    if (!Array.isArray(arr)) return [];
+    return arr
+        .map(item => ({
+            label: String(item?.label || '').trim(),
+            amount: Math.round(toNonNegNum(item?.amount, 0))
+        }))
+        .filter(item => item.label.length > 0 && item.amount >= 0);
+}
+
+function normalizeTaxList(arr) {
+    if (!Array.isArray(arr)) return [];
+    return arr
+        .map(item => {
+            const type = item?.type === 'percent' ? 'percent' : 'nominal';
+            const rawVal = toNonNegNum(item?.value, 0);
+            const value = type === 'percent' ? Math.min(100, Math.round(rawVal * 100) / 100) : Math.round(rawVal);
+            return {
+                label: String(item?.label || '').trim(),
+                type,
+                value
+            };
+        })
+        .filter(item => item.label.length > 0 && item.value >= 0);
+}
+
 function computePayrollRows(monthStr, logs) {
     const cfg = readPayrollConfig();
-    const staffMap = (typeof window.getEffectiveBranchStaffMap === 'function' ? window.getEffectiveBranchStaffMap() : null) || window.globalStaff || {};
+    const safeMonth = /^\d{4}-\d{2}$/.test(String(monthStr || '')) ? monthStr : _payrollMonth;
+    const staffByName = getStaffMapByLowerName();
     const namesSet = new Set();
-    Object.values(staffMap).forEach(st => {
+    Object.values(staffByName).forEach(st => {
         if (st && st.name) namesSet.add(String(st.name).trim());
     });
-    logs.forEach(l => {
-        if (l && l.nama && String(l.tanggal || '').startsWith(monthStr)) {
+    (Array.isArray(logs) ? logs : []).forEach(l => {
+        const dKey = l?._dateKey || normalizeDateKey(l?.tanggal || l?.date || l?.timestamp);
+        if (l && l.nama && dKey.startsWith(safeMonth)) {
             namesSet.add(String(l.nama).trim());
         }
     });
 
-    const names = Array.from(namesSet).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    const names = Array.from(namesSet).filter(Boolean).sort((a, b) => a.localeCompare(b, 'id'));
+    const normalHours = Math.max(1, toNonNegNum(cfg.normalHoursPerDay, 8));
+    const otRate = toNonNegNum(cfg.overtimeRatePerHour, 0);
+    const lateRate = toNonNegNum(cfg.lateDeductionPerEvent, 0);
+    const earlyRate = toNonNegNum(cfg.earlyLeaveDeduction, 0);
+    const targetDays = Math.max(1, Math.round(toNonNegNum(cfg.targetWorkDays, 26)));
+    const absentRate = toNonNegNum(cfg.absentDeductionPerDay, 0);
+
     return names.map((name) => {
-        const staffLogs = logs.filter(l => l && String(l.nama || '').trim().toLowerCase() === name.toLowerCase() && String(l.tanggal || '').startsWith(monthStr));
+        const nameLower = name.toLowerCase();
+        const staffMeta = staffByName[nameLower] || {};
+        const staffLogs = (Array.isArray(logs) ? logs : []).filter(l => {
+            if (!l) return false;
+            const dKey = l._dateKey || normalizeDateKey(l.tanggal || l.date || l.timestamp);
+            return String(l.nama || l.name || '').trim().toLowerCase() === nameLower && dKey.startsWith(safeMonth);
+        });
+
         const byDay = {};
         staffLogs.forEach(l => {
-            const d = String(l.tanggal || '');
+            const d = l._dateKey || normalizeDateKey(l.tanggal || l.date || l.timestamp);
             if (!d) return;
             if (!byDay[d]) byDay[d] = { inRec: null, outRec: null, late: false, earlyLeave: false };
-            const tipe = String(l.tipe || '').toLowerCase();
+            const tipe = String(l.tipe || l.type || '').toLowerCase();
             if (tipe.includes('masuk') || tipe === 'in') {
-                byDay[d].inRec = l;
+                if (!byDay[d].inRec) byDay[d].inRec = l;
                 if (/terlambat|telat|late/i.test(String(l.status || ''))) byDay[d].late = true;
             } else if (tipe.includes('pulang') || tipe === 'out') {
                 byDay[d].outRec = l;
-                if (l.isPulangAwal) byDay[d].earlyLeave = true;
+                if (l.isPulangAwal || /pulang\s*awal|early/i.test(String(l.status || ''))) byDay[d].earlyLeave = true;
             }
         });
 
@@ -895,48 +1011,91 @@ function computePayrollRows(monthStr, logs) {
             if (day.late) lateCount++;
             if (day.earlyLeave) earlyCount++;
             if (day.inRec && day.outRec) {
-                const mIn = parseClockMinutes(day.inRec.jam || day.inRec.waktu);
-                const mOut = parseClockMinutes(day.outRec.jam || day.outRec.waktu);
+                const mIn = parseClockMinutes(day.inRec.jam || day.inRec.waktu || day.inRec.time);
+                const mOut = parseClockMinutes(day.outRec.jam || day.outRec.waktu || day.outRec.time);
                 if (mIn !== null && mOut !== null && mOut > mIn) {
                     const workedHours = (mOut - mIn) / 60;
-                    const ot = workedHours - Number(cfg.normalHoursPerDay || 8);
+                    const ot = workedHours - normalHours;
                     if (ot >= 0.5) overtimeHours += Math.round(ot * 2) / 2;
                 }
             }
         });
 
-        const ov = cfg.staffOverrides?.[name] || {};
-        const dailyWage = Number(ov.dailyWage ?? cfg.dailyWage ?? 80000);
-        const monthlyFixed = Number(ov.monthlyFixed || 0);
-        const bonus = Number(ov.bonus || 0);
-        const extraDeduction = Number(ov.extraDeduction || 0);
+        const ov = getEffectiveStaffOverride(cfg, name, safeMonth);
+        const payTypeLower = String(staffMeta.payType || '').toLowerCase();
+        const staffSalaryRaw = toNonNegNum(staffMeta.salary, 0);
+        const staffIsMonthly = payTypeLower.includes('bulan') && staffSalaryRaw > 0;
+        const staffDailyDefault = (!payTypeLower.includes('bulan') && staffSalaryRaw > 0)
+            ? staffSalaryRaw
+            : toNonNegNum(cfg.dailyWage, 80000);
 
-        const baseSalary = monthlyFixed > 0 ? monthlyFixed : (hadirDays * dailyWage);
-        const overtimePay = Math.round(overtimeHours * Number(cfg.overtimeRatePerHour || 0));
-        const latePenalty = lateCount * Number(cfg.lateDeductionPerEvent || 0);
-        const earlyPenalty = earlyCount * Number(cfg.earlyLeaveDeduction || 0);
-        const absentDays = Math.max(0, Number(cfg.targetWorkDays || 26) - hadirDays);
-        const absentPenalty = monthlyFixed > 0 ? (absentDays * Number(cfg.absentDeductionPerDay || 0)) : 0;
-        const totalDeduction = latePenalty + earlyPenalty + absentPenalty + extraDeduction;
-        const netPay = Math.max(0, baseSalary + overtimePay + bonus - totalDeduction);
+        const dailyWage = ov.dailyWage !== undefined && ov.dailyWage !== '' ? toNonNegNum(ov.dailyWage, staffDailyDefault) : staffDailyDefault;
+        const monthlyFixed = ov.monthlyFixed !== undefined && ov.monthlyFixed !== ''
+            ? toNonNegNum(ov.monthlyFixed, 0)
+            : (staffIsMonthly ? staffSalaryRaw : 0);
+        const uangMakanHarian = ov.uangMakanHarian !== undefined && ov.uangMakanHarian !== ''
+            ? toNonNegNum(ov.uangMakanHarian, 0)
+            : toNonNegNum(staffMeta.uangMakanHarian ?? staffMeta.uangMakan, 0);
+
+        const bonus = toNonNegNum(ov.bonus, 0);
+        const extraDeduction = toNonNegNum(ov.extraDeduction, 0);
+        const customAllowances = normalizeAllowanceList(ov.customAllowances);
+        const customTaxes = normalizeTaxList(ov.customTaxes);
+        const isPaid = ov.paymentStatus === 'lunas';
+        const note = String(ov.note || '').trim();
+        const roleLabel = String(staffMeta.role || staffMeta.jabatan || '').trim();
+
+        const isMonthlyMode = monthlyFixed > 0;
+        const baseSalary = Math.round(isMonthlyMode ? monthlyFixed : (hadirDays * dailyWage));
+        const mealAllowance = Math.round(hadirDays * uangMakanHarian);
+        const overtimePay = Math.round(overtimeHours * otRate);
+        const customAllowanceTotal = customAllowances.reduce((s, a) => s + a.amount, 0);
+        const latePenalty = Math.round(lateCount * lateRate);
+        const earlyPenalty = Math.round(earlyCount * earlyRate);
+        const absentDays = Math.max(0, targetDays - hadirDays);
+        const absentPenalty = isMonthlyMode ? Math.round(absentDays * absentRate) : 0;
+
+        const grossPay = baseSalary + mealAllowance + overtimePay + bonus + customAllowanceTotal;
+        const taxItems = customTaxes.map(t => ({
+            ...t,
+            computed: t.type === 'percent'
+                ? Math.round((grossPay * Math.min(100, t.value)) / 100)
+                : Math.round(t.value)
+        }));
+        const customTaxTotal = taxItems.reduce((s, t) => s + t.computed, 0);
+        const totalDeduction = latePenalty + earlyPenalty + absentPenalty + extraDeduction + customTaxTotal;
+        const netPay = Math.max(0, grossPay - totalDeduction);
 
         return {
             name,
+            roleLabel,
+            isMonthlyMode,
             hadirDays,
+            absentDays,
             lateCount,
             earlyCount,
             overtimeHours,
             dailyWage,
             monthlyFixed,
+            uangMakanHarian,
+            mealAllowance,
             bonus,
             extraDeduction,
+            customAllowances,
+            customAllowanceTotal,
+            customTaxes,
+            taxItems,
+            customTaxTotal,
             baseSalary,
             overtimePay,
             latePenalty,
             earlyPenalty,
             absentPenalty,
+            grossPay,
             totalDeduction,
-            netPay
+            netPay,
+            isPaid,
+            note
         };
     });
 }
@@ -947,6 +1106,7 @@ function renderPayrollModal() {
     const totalPayroll = rows.reduce((a, r) => a + r.netPay, 0);
     const totalLembur = rows.reduce((a, r) => a + r.overtimePay, 0);
     const totalPotongan = rows.reduce((a, r) => a + r.totalDeduction, 0);
+    const monthLabel = formatPayrollMonthLabel(_payrollMonth);
 
     const contentHtml = _payrollTab === 'aturan'
         ? `
@@ -954,27 +1114,31 @@ function renderPayrollModal() {
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-4">
                     <div>
                         <label class="block text-[11px] font-bold text-slate-600 mb-1">Gaji Pokok Harian (Default)</label>
-                        <input type="number" id="pr-daily-wage" value="${cfg.dailyWage}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
+                        <input type="number" min="0" id="pr-daily-wage" value="${toNonNegNum(cfg.dailyWage, 80000)}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
                     </div>
                     <div>
                         <label class="block text-[11px] font-bold text-slate-600 mb-1">Jam Kerja Normal / Hari</label>
-                        <input type="number" id="pr-normal-hours" step="0.5" value="${cfg.normalHoursPerDay}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
+                        <input type="number" min="1" max="24" id="pr-normal-hours" step="0.5" value="${toNonNegNum(cfg.normalHoursPerDay, 8)}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
                     </div>
                     <div>
                         <label class="block text-[11px] font-bold text-slate-600 mb-1">Tarif Lembur / Jam</label>
-                        <input type="number" id="pr-ot-rate" value="${cfg.overtimeRatePerHour}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
+                        <input type="number" min="0" id="pr-ot-rate" value="${toNonNegNum(cfg.overtimeRatePerHour, 0)}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
                     </div>
                     <div>
                         <label class="block text-[11px] font-bold text-slate-600 mb-1">Potongan Terlambat / Kejadian</label>
-                        <input type="number" id="pr-late-ded" value="${cfg.lateDeductionPerEvent}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
+                        <input type="number" min="0" id="pr-late-ded" value="${toNonNegNum(cfg.lateDeductionPerEvent, 0)}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
                     </div>
                     <div>
                         <label class="block text-[11px] font-bold text-slate-600 mb-1">Potongan Pulang Awal / Kejadian</label>
-                        <input type="number" id="pr-early-ded" value="${cfg.earlyLeaveDeduction}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
+                        <input type="number" min="0" id="pr-early-ded" value="${toNonNegNum(cfg.earlyLeaveDeduction, 0)}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
                     </div>
                     <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Potongan Tidak Hadir / Hari (Gaji Tetap)</label>
+                        <input type="number" min="0" id="pr-absent-ded" value="${toNonNegNum(cfg.absentDeductionPerDay, 0)}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
+                    </div>
+                    <div class="sm:col-span-2">
                         <label class="block text-[11px] font-bold text-slate-600 mb-1">Target Hari Kerja / Bulan</label>
-                        <input type="number" id="pr-target-days" value="${cfg.targetWorkDays}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
+                        <input type="number" min="1" max="31" id="pr-target-days" value="${toNonNegNum(cfg.targetWorkDays, 26)}" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 tabular-nums">
                     </div>
                 </div>
                 <div class="flex justify-end">
@@ -1000,25 +1164,27 @@ function renderPayrollModal() {
                 </div>
             </div>
             ${rows.length === 0
-                ? `<div class="py-10 text-center text-xs font-bold text-slate-500">Belum ada data karyawan atau absensi di bulan ${esc(_payrollMonth)}.</div>`
+                ? `<div class="py-10 text-center text-xs font-bold text-slate-500">Belum ada data karyawan atau absensi di bulan ${esc(monthLabel)}.</div>`
                 : `<div class="space-y-2.5">
                     ${rows.map(r => `
-                        <div class="rounded-2xl border border-slate-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div class="rounded-2xl border ${r.isPaid ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200 bg-white'} p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div class="min-w-0 flex-1">
-                                <div class="flex items-center gap-2 flex-wrap">
+                                <div class="flex items-center gap-1.5 flex-wrap">
                                     <span class="text-xs sm:text-sm font-black text-slate-900">${esc(r.name)}</span>
-                                    <span class="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full tabular-nums">${r.hadirDays} hari hadir</span>
+                                    <span class="text-[9.5px] font-black uppercase ${r.isMonthlyMode ? 'text-blue-700 bg-blue-50 border border-blue-200' : 'text-amber-700 bg-amber-50 border border-amber-200'} px-1.5 py-0.5 rounded-md">${r.isMonthlyMode ? 'Bulanan' : 'Harian'}</span>
+                                    ${r.isPaid ? `<span class="text-[9.5px] font-black uppercase text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-md">Lunas</span>` : ''}
+                                    <span class="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full tabular-nums">${r.hadirDays} hr hadir</span>
                                     ${r.lateCount > 0 ? `<span class="text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full tabular-nums">${r.lateCount}x telat</span>` : ''}
                                     ${r.overtimeHours > 0 ? `<span class="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full tabular-nums">+${r.overtimeHours}j lembur</span>` : ''}
                                 </div>
-                                <p class="text-[11px] text-slate-500 mt-1 tabular-nums">Pokok ${rp(r.baseSalary)} · Lembur ${rp(r.overtimePay)} · Bonus ${rp(r.bonus)} · Potongan <span class="text-rose-600 font-bold">-${rp(r.totalDeduction)}</span></p>
+                                <p class="text-[11px] text-slate-500 mt-1 tabular-nums">Pokok ${rp(r.baseSalary)}${r.mealAllowance > 0 ? ` · Makan ${rp(r.mealAllowance)}` : ''}${r.customAllowanceTotal > 0 ? ` · Tunjangan ${rp(r.customAllowanceTotal)}` : ''} · Lembur ${rp(r.overtimePay)} · Bonus ${rp(r.bonus)} · Potongan <span class="text-rose-600 font-bold">-${rp(r.totalDeduction)}</span>${r.customTaxTotal > 0 ? ` (pajak ${rp(r.customTaxTotal)})` : ''}</p>
                             </div>
                             <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                                 <div class="text-left sm:text-right">
                                     <p class="text-[9.5px] font-bold uppercase text-slate-400">Diterima</p>
                                     <p class="text-sm font-black text-emerald-700 tabular-nums">${rp(r.netPay)}</p>
                                 </div>
-                                <button type="button" onclick="window.posProFeatures.openSlipGajiModal('${esc(r.name)}')" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer transition active:scale-95">Slip Gaji</button>
+                                <button type="button" data-staff="${esc(r.name)}" onclick="window.posProFeatures.openSlipGajiModal(this.dataset.staff)" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer transition active:scale-95">Slip Gaji</button>
                             </div>
                         </div>
                     `).join('')}
@@ -1030,7 +1196,7 @@ function renderPayrollModal() {
             <div class="bg-slate-900 px-5 py-4 flex items-center justify-between gap-3 shrink-0">
                 <div class="min-w-0">
                     <h3 class="text-sm font-black text-white flex items-center gap-2"><i class="fa-solid fa-money-check-dollar text-teal-400"></i> Rekap Gaji, Lembur &amp; Potongan</h3>
-                    <p class="text-[11px] text-slate-300 font-medium">Dihitung otomatis dari data absensi cabang aktif</p>
+                    <p class="text-[11px] text-slate-300 font-medium">Dihitung otomatis dari data HRD &amp; absensi cabang aktif</p>
                 </div>
                 <button type="button" onclick="window.posProFeatures.closeOverlay('modal-payroll-hrd')" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition"><i class="fa-solid fa-xmark"></i></button>
             </div>
@@ -1048,8 +1214,16 @@ function renderPayrollModal() {
 
 async function openPayrollModal() {
     _payrollTab = 'rekap';
-    await fetchAttendanceForPayroll();
+    // Tampilkan instan dari cache lokal, lalu segarkan data cloud di belakang layar
+    const { merged } = collectCachedAttendanceLogs();
+    _payrollLogsCache = merged;
     renderPayrollModal();
+    const prevCount = merged.length;
+    await fetchAttendanceForPayroll();
+    const modal = document.getElementById('modal-payroll-hrd');
+    if (modal && !modal.classList.contains('hidden') && _payrollLogsCache.length !== prevCount) {
+        renderPayrollModal();
+    }
 }
 
 function setPayrollTab(tab) {
@@ -1058,146 +1232,620 @@ function setPayrollTab(tab) {
 }
 
 function setPayrollMonth(val) {
-    if (val) _payrollMonth = val;
-    renderPayrollModal();
+    if (val && /^\d{4}-\d{2}$/.test(val)) {
+        _payrollMonth = val;
+        renderPayrollModal();
+    }
 }
 
 function savePayrollRules() {
     const cfg = readPayrollConfig();
-    cfg.dailyWage = Math.max(0, Number(document.getElementById('pr-daily-wage')?.value || 0));
-    cfg.normalHoursPerDay = Math.max(1, Number(document.getElementById('pr-normal-hours')?.value || 8));
-    cfg.overtimeRatePerHour = Math.max(0, Number(document.getElementById('pr-ot-rate')?.value || 0));
-    cfg.lateDeductionPerEvent = Math.max(0, Number(document.getElementById('pr-late-ded')?.value || 0));
-    cfg.earlyLeaveDeduction = Math.max(0, Number(document.getElementById('pr-early-ded')?.value || 0));
-    cfg.targetWorkDays = Math.max(1, Number(document.getElementById('pr-target-days')?.value || 26));
+    cfg.dailyWage = Math.round(toNonNegNum(document.getElementById('pr-daily-wage')?.value, 0));
+    cfg.normalHoursPerDay = Math.min(24, Math.max(1, toNonNegNum(document.getElementById('pr-normal-hours')?.value, 8)));
+    cfg.overtimeRatePerHour = Math.round(toNonNegNum(document.getElementById('pr-ot-rate')?.value, 0));
+    cfg.lateDeductionPerEvent = Math.round(toNonNegNum(document.getElementById('pr-late-ded')?.value, 0));
+    cfg.earlyLeaveDeduction = Math.round(toNonNegNum(document.getElementById('pr-early-ded')?.value, 0));
+    cfg.absentDeductionPerDay = Math.round(toNonNegNum(document.getElementById('pr-absent-ded')?.value, 0));
+    cfg.targetWorkDays = Math.min(31, Math.max(1, Math.round(toNonNegNum(document.getElementById('pr-target-days')?.value, 26))));
     writePayrollConfig(cfg);
     _payrollTab = 'rekap';
     renderPayrollModal();
     notify('Aturan tarif gaji & lembur berhasil disimpan.', 'success');
 }
 
-function openSlipGajiModal(staffName) {
-    const row = computePayrollRows(_payrollMonth, _payrollLogsCache).find(r => r.name === staffName);
+function buildAllowanceRowHtml(item = { label: '', amount: '' }) {
+    return `<div data-allow-row class="flex items-center gap-1.5">
+        <input type="text" data-allow-label value="${esc(item.label || '')}" placeholder="Cth: Transport / Jabatan" class="flex-1 min-w-0 bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-medium text-slate-800">
+        <input type="number" min="0" data-allow-amount value="${item.amount !== '' && item.amount !== undefined ? toNonNegNum(item.amount, 0) : ''}" placeholder="Nominal" class="w-28 bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 tabular-nums">
+        <button type="button" onclick="window.posProFeatures.removeSlipCustomRow(this)" title="Hapus baris" class="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 cursor-pointer transition"><i class="fa-solid fa-trash-can text-[11px]"></i></button>
+    </div>`;
+}
+
+function buildTaxRowHtml(item = { label: '', type: 'percent', value: '' }) {
+    const type = item.type === 'nominal' ? 'nominal' : 'percent';
+    return `<div data-tax-row class="flex items-center gap-1.5">
+        <input type="text" data-tax-label value="${esc(item.label || '')}" placeholder="Cth: PPh 21 / BPJS" class="flex-1 min-w-0 bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-medium text-slate-800">
+        <select data-tax-type class="bg-white border border-slate-200 rounded-xl px-2 py-2 text-xs font-bold text-slate-800 shrink-0">
+            <option value="percent" ${type === 'percent' ? 'selected' : ''}>%</option>
+            <option value="nominal" ${type === 'nominal' ? 'selected' : ''}>Rp</option>
+        </select>
+        <input type="number" min="0" step="0.1" data-tax-value value="${item.value !== '' && item.value !== undefined ? toNonNegNum(item.value, 0) : ''}" placeholder="Nilai" class="w-20 bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 tabular-nums">
+        <button type="button" onclick="window.posProFeatures.removeSlipCustomRow(this)" title="Hapus baris" class="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 cursor-pointer transition"><i class="fa-solid fa-trash-can text-[11px]"></i></button>
+    </div>`;
+}
+
+function addSlipAllowanceRow() {
+    const list = document.getElementById('slip-allowances-list');
+    if (!list) return;
+    const emptyHint = list.querySelector('[data-empty-hint]');
+    if (emptyHint) emptyHint.remove();
+    list.insertAdjacentHTML('beforeend', buildAllowanceRowHtml());
+}
+
+function addSlipTaxRow() {
+    const list = document.getElementById('slip-taxes-list');
+    if (!list) return;
+    const emptyHint = list.querySelector('[data-empty-hint]');
+    if (emptyHint) emptyHint.remove();
+    list.insertAdjacentHTML('beforeend', buildTaxRowHtml());
+}
+
+function removeSlipCustomRow(btn) {
+    const row = btn?.closest('[data-allow-row], [data-tax-row]');
     if (!row) return;
+    const parent = row.parentElement;
+    row.remove();
+    if (parent && parent.children.length === 0) {
+        const msg = parent.id === 'slip-taxes-list'
+            ? 'Belum ada potongan pajak/wajib khusus.'
+            : 'Belum ada tunjangan tambahan khusus.';
+        parent.innerHTML = `<p data-empty-hint class="text-[11px] text-slate-400 italic">${msg}</p>`;
+    }
+}
+
+function openSlipGajiModal(staffName) {
+    const targetName = String(staffName || '').trim();
+    const row = computePayrollRows(_payrollMonth, _payrollLogsCache).find(r => r.name === targetName);
+    if (!row) {
+        notify(`Data gaji untuk "${targetName || 'karyawan'}" tidak ditemukan.`, 'warning');
+        return;
+    }
     const cfg = readPayrollConfig();
-    const ov = cfg.staffOverrides?.[staffName] || {};
+    const ov = getEffectiveStaffOverride(cfg, targetName, _payrollMonth);
+    const monthLabel = formatPayrollMonthLabel(_payrollMonth);
+    const allowRowsHtml = row.customAllowances.length > 0
+        ? row.customAllowances.map(a => buildAllowanceRowHtml(a)).join('')
+        : `<p data-empty-hint class="text-[11px] text-slate-400 italic">Belum ada tunjangan tambahan khusus.</p>`;
+    const taxRowsHtml = row.customTaxes.length > 0
+        ? row.customTaxes.map(t => buildTaxRowHtml(t)).join('')
+        : `<p data-empty-hint class="text-[11px] text-slate-400 italic">Belum ada potongan pajak/wajib khusus.</p>`;
 
     openOverlay('modal-slip-gaji', `
-        <div class="bg-white rounded-3xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+        <div class="bg-white rounded-3xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
             <div class="bg-slate-900 px-5 py-4 flex items-center justify-between gap-3 shrink-0">
-                <div>
-                    <h3 class="text-sm font-black text-white">Slip Gaji · ${esc(row.name)}</h3>
-                    <p class="text-[11px] text-slate-300 font-medium">Periode ${esc(_payrollMonth)}</p>
+                <div class="min-w-0">
+                    <h3 class="text-sm font-black text-white truncate">Slip Gaji · ${esc(row.name)}</h3>
+                    <p class="text-[11px] text-slate-300 font-medium">${esc(monthLabel)}${row.roleLabel ? ` · ${esc(row.roleLabel)}` : ''} · ${row.isMonthlyMode ? 'Gaji Tetap' : 'Harian'}</p>
                 </div>
-                <button type="button" onclick="window.posProFeatures.closeOverlay('modal-slip-gaji')" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+                <button type="button" onclick="window.posProFeatures.closeOverlay('modal-slip-gaji')" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <div class="p-4 overflow-y-auto space-y-4 flex-1">
                 <div class="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 space-y-1.5 text-xs">
-                    <div class="flex justify-between"><span class="text-slate-600">Kehadiran (${row.hadirDays} hari)</span><span class="font-bold tabular-nums">${rp(row.baseSalary)}</span></div>
-                    <div class="flex justify-between"><span class="text-slate-600">Lembur (${row.overtimeHours} jam)</span><span class="font-bold text-indigo-700 tabular-nums">+${rp(row.overtimePay)}</span></div>
-                    <div class="flex justify-between"><span class="text-slate-600">Bonus / Tunjangan</span><span class="font-bold text-indigo-700 tabular-nums">+${rp(row.bonus)}</span></div>
-                    <div class="flex justify-between"><span class="text-slate-600">Potongan Telat (${row.lateCount}x)</span><span class="font-bold text-rose-600 tabular-nums">-${rp(row.latePenalty)}</span></div>
-                    <div class="flex justify-between"><span class="text-slate-600">Potongan Pulang Awal (${row.earlyCount}x)</span><span class="font-bold text-rose-600 tabular-nums">-${rp(row.earlyPenalty)}</span></div>
-                    <div class="flex justify-between"><span class="text-slate-600">Potongan Kasbon / Lain</span><span class="font-bold text-rose-600 tabular-nums">-${rp(row.extraDeduction)}</span></div>
-                    <div class="border-t border-slate-200 pt-2 mt-2 flex justify-between text-sm font-black text-emerald-700"><span>TOTAL DITERIMA</span><span class="tabular-nums">${rp(row.netPay)}</span></div>
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-[10px] font-black uppercase tracking-wider text-slate-500">Rincian Pendapatan</span>
+                        <span class="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full ${row.isPaid ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">${row.isPaid ? 'LUNAS' : 'BELUM DIBAYAR'}</span>
+                    </div>
+                    <div class="flex justify-between gap-2"><span class="text-slate-600">${row.isMonthlyMode ? 'Gaji Pokok Bulanan' : `Gaji Harian (${row.hadirDays} hr × ${rp(row.dailyWage)})`}</span><span class="font-bold tabular-nums shrink-0">${rp(row.baseSalary)}</span></div>
+                    ${(row.mealAllowance > 0 || row.uangMakanHarian > 0) ? `<div class="flex justify-between gap-2"><span class="text-slate-600">Uang Makan (${row.hadirDays} hr × ${rp(row.uangMakanHarian)})</span><span class="font-bold text-indigo-700 tabular-nums shrink-0">+${rp(row.mealAllowance)}</span></div>` : ''}
+                    <div class="flex justify-between gap-2"><span class="text-slate-600">Lembur (${row.overtimeHours} jam)</span><span class="font-bold text-indigo-700 tabular-nums shrink-0">+${rp(row.overtimePay)}</span></div>
+                    <div class="flex justify-between gap-2"><span class="text-slate-600">Bonus / Insentif</span><span class="font-bold text-indigo-700 tabular-nums shrink-0">+${rp(row.bonus)}</span></div>
+                    ${row.customAllowances.map(a => `<div class="flex justify-between gap-2"><span class="text-slate-600">Tunjangan: ${esc(a.label)}</span><span class="font-bold text-indigo-700 tabular-nums shrink-0">+${rp(a.amount)}</span></div>`).join('')}
+                    <div class="border-t border-slate-200/80 pt-1.5 mt-1.5">
+                        <span class="text-[10px] font-black uppercase tracking-wider text-slate-500">Potongan</span>
+                    </div>
+                    <div class="flex justify-between gap-2"><span class="text-slate-600">Potongan Telat (${row.lateCount}x)</span><span class="font-bold text-rose-600 tabular-nums shrink-0">-${rp(row.latePenalty)}</span></div>
+                    <div class="flex justify-between gap-2"><span class="text-slate-600">Potongan Pulang Awal (${row.earlyCount}x)</span><span class="font-bold text-rose-600 tabular-nums shrink-0">-${rp(row.earlyPenalty)}</span></div>
+                    ${row.absentPenalty > 0 ? `<div class="flex justify-between gap-2"><span class="text-slate-600">Potongan Tidak Hadir (${row.absentDays} hr)</span><span class="font-bold text-rose-600 tabular-nums shrink-0">-${rp(row.absentPenalty)}</span></div>` : ''}
+                    <div class="flex justify-between gap-2"><span class="text-slate-600">Kasbon / Pot. Lain</span><span class="font-bold text-rose-600 tabular-nums shrink-0">-${rp(row.extraDeduction)}</span></div>
+                    ${row.taxItems.map(t => `<div class="flex justify-between gap-2"><span class="text-slate-600">${esc(t.label)}${t.type === 'percent' ? ` (${t.value}%)` : ''}</span><span class="font-bold text-rose-600 tabular-nums shrink-0">-${rp(t.computed)}</span></div>`).join('')}
+                    <div class="border-t border-slate-300 pt-2 mt-2 flex justify-between items-center text-sm font-black text-emerald-700"><span>TOTAL DITERIMA</span><span class="tabular-nums">${rp(row.netPay)}</span></div>
+                    ${row.note ? `<p class="text-[11px] italic text-slate-600 pt-1 border-t border-dashed border-slate-200">Catatan: ${esc(row.note)}</p>` : ''}
                 </div>
                 <div class="grid grid-cols-2 gap-2.5">
                     <div>
-                        <label class="block text-[10px] font-bold text-slate-500 mb-1">Bonus / Tunjangan (Rp)</label>
-                        <input type="number" id="slip-bonus" value="${Number(ov.bonus || 0)}" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold tabular-nums">
+                        <label class="block text-[10px] font-bold text-slate-500 mb-1">Bonus / Insentif (Rp)</label>
+                        <input type="number" min="0" id="slip-bonus" value="${toNonNegNum(ov.bonus, 0)}" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold tabular-nums">
                     </div>
                     <div>
                         <label class="block text-[10px] font-bold text-slate-500 mb-1">Kasbon / Pot. Lain (Rp)</label>
-                        <input type="number" id="slip-extra-ded" value="${Number(ov.extraDeduction || 0)}" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold tabular-nums">
+                        <input type="number" min="0" id="slip-extra-ded" value="${toNonNegNum(ov.extraDeduction, 0)}" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold tabular-nums">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 mb-1">Uang Makan / Hari (Rp)</label>
+                        <input type="number" min="0" id="slip-uang-makan" value="${row.uangMakanHarian}" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold tabular-nums">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 mb-1">Status Pembayaran</label>
+                        <select id="slip-pay-status" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold">
+                            <option value="belum" ${!row.isPaid ? 'selected' : ''}>Belum Dibayar</option>
+                            <option value="lunas" ${row.isPaid ? 'selected' : ''}>Lunas</option>
+                        </select>
                     </div>
                     <div class="col-span-2">
-                        <label class="block text-[10px] font-bold text-slate-500 mb-1">Gaji Bulanan Tetap (Opsional, 0 = hitung per hari hadir)</label>
-                        <input type="number" id="slip-monthly-fixed" value="${Number(ov.monthlyFixed || 0)}" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold tabular-nums">
+                        <label class="block text-[10px] font-bold text-slate-500 mb-1">Gaji Bulanan Tetap (Opsional, 0 = ikut harian/HRD)</label>
+                        <input type="number" min="0" id="slip-monthly-fixed" value="${ov.monthlyFixed !== undefined ? toNonNegNum(ov.monthlyFixed, 0) : row.monthlyFixed}" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold tabular-nums">
                     </div>
                 </div>
-                <button type="button" onclick="window.posProFeatures.saveStaffPayrollOverride('${esc(row.name)}')" class="w-full py-2 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-black cursor-pointer">Terapkan Penyesuaian</button>
+
+                <div class="rounded-2xl border border-indigo-100 bg-indigo-50/40 p-3 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[10.5px] font-black uppercase tracking-wider text-indigo-800"><i class="fa-solid fa-plus-circle mr-1"></i> Tunjangan Kustom</span>
+                        <button type="button" onclick="window.posProFeatures.addSlipAllowanceRow()" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-black cursor-pointer transition">+ Tambah</button>
+                    </div>
+                    <div id="slip-allowances-list" class="space-y-2">${allowRowsHtml}</div>
+                </div>
+
+                <div class="rounded-2xl border border-rose-100 bg-rose-50/40 p-3 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[10.5px] font-black uppercase tracking-wider text-rose-800"><i class="fa-solid fa-percent mr-1"></i> Potongan Pajak / Wajib</span>
+                        <button type="button" onclick="window.posProFeatures.addSlipTaxRow()" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-black cursor-pointer transition">+ Tambah</button>
+                    </div>
+                    <p class="text-[10px] text-rose-700/80 leading-snug">Pilih <strong>%</strong> (dihitung dari total pendapatan kotor) atau <strong>Rp</strong> (nominal tetap).</p>
+                    <div id="slip-taxes-list" class="space-y-2">${taxRowsHtml}</div>
+                </div>
+
+                <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-1">Catatan Slip (Opsional)</label>
+                    <input type="text" id="slip-note" value="${esc(row.note)}" placeholder="Cth: Transfer BCA / dibayar tunai" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-medium">
+                </div>
+                <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.saveStaffPayrollOverride(this.dataset.staff)" class="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black cursor-pointer transition active:scale-95"><i class="fa-solid fa-floppy-disk mr-1.5"></i> Simpan Penyesuaian Slip</button>
             </div>
-            <div class="px-4 py-3 border-t border-slate-100 bg-slate-50 flex items-center gap-2 shrink-0">
-                <button type="button" onclick="window.posProFeatures.printSlipGaji('${esc(row.name)}')" class="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer flex items-center justify-center gap-1.5"><i class="fa-solid fa-print text-amber-400"></i> Cetak Slip</button>
-                <button type="button" onclick="window.posProFeatures.shareSlipGaji('${esc(row.name)}')" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer flex items-center justify-center gap-1.5"><i class="fa-brands fa-whatsapp"></i> Bagikan WA</button>
+            <div class="px-4 py-3 border-t border-slate-100 bg-slate-50 grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
+                <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.downloadSlipGajiPdf(this.dataset.staff)" title="Unduh dokumen slip gaji format PDF A4" class="py-2.5 px-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-solid fa-download"></i> Unduh PDF</button>
+                <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.downloadSlipGajiImage(this.dataset.staff)" title="Unduh gambar slip gaji format struk" class="py-2.5 px-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-solid fa-download"></i> Unduh Struk</button>
+                <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.printSlipGaji(this.dataset.staff)" title="Lihat preview lalu cetak struk thermal" class="py-2.5 px-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-solid fa-receipt text-amber-400"></i> Cetak Struk</button>
+                <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.shareSlipGaji(this.dataset.staff)" title="Kirim ringkasan ke WhatsApp" class="py-2.5 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-brands fa-whatsapp"></i> Kirim WA</button>
             </div>
         </div>
     `);
 }
 
 function saveStaffPayrollOverride(staffName) {
+    const targetName = String(staffName || '').trim();
+    if (!targetName) {
+        notify('Nama karyawan tidak valid.', 'error');
+        return;
+    }
+    const allowList = [];
+    document.querySelectorAll('#slip-allowances-list [data-allow-row]').forEach(el => {
+        const label = String(el.querySelector('[data-allow-label]')?.value || '').trim();
+        const amount = Math.round(toNonNegNum(el.querySelector('[data-allow-amount]')?.value, 0));
+        if (label) allowList.push({ label, amount });
+    });
+    const taxList = [];
+    document.querySelectorAll('#slip-taxes-list [data-tax-row]').forEach(el => {
+        const label = String(el.querySelector('[data-tax-label]')?.value || '').trim();
+        const type = el.querySelector('[data-tax-type]')?.value === 'nominal' ? 'nominal' : 'percent';
+        const rawVal = toNonNegNum(el.querySelector('[data-tax-value]')?.value, 0);
+        const value = type === 'percent' ? Math.min(100, Math.round(rawVal * 100) / 100) : Math.round(rawVal);
+        if (label) taxList.push({ label, type, value });
+    });
+
     const cfg = readPayrollConfig();
     if (!cfg.staffOverrides) cfg.staffOverrides = {};
-    cfg.staffOverrides[staffName] = {
-        ...(cfg.staffOverrides[staffName] || {}),
-        bonus: Math.max(0, Number(document.getElementById('slip-bonus')?.value || 0)),
-        extraDeduction: Math.max(0, Number(document.getElementById('slip-extra-ded')?.value || 0)),
-        monthlyFixed: Math.max(0, Number(document.getElementById('slip-monthly-fixed')?.value || 0))
+    const mKey = getStaffOverrideKey(targetName, _payrollMonth);
+    cfg.staffOverrides[mKey] = {
+        ...(cfg.staffOverrides[mKey] || {}),
+        bonus: Math.round(toNonNegNum(document.getElementById('slip-bonus')?.value, 0)),
+        extraDeduction: Math.round(toNonNegNum(document.getElementById('slip-extra-ded')?.value, 0)),
+        uangMakanHarian: Math.round(toNonNegNum(document.getElementById('slip-uang-makan')?.value, 0)),
+        monthlyFixed: Math.round(toNonNegNum(document.getElementById('slip-monthly-fixed')?.value, 0)),
+        customAllowances: allowList,
+        customTaxes: taxList,
+        paymentStatus: document.getElementById('slip-pay-status')?.value === 'lunas' ? 'lunas' : 'belum',
+        note: String(document.getElementById('slip-note')?.value || '').trim(),
+        updatedAt: Date.now()
     };
     writePayrollConfig(cfg);
     renderPayrollModal();
-    openSlipGajiModal(staffName);
-    notify(`Penyesuaian gaji ${staffName} disimpan.`, 'success');
+    openSlipGajiModal(targetName);
+    notify(`Penyesuaian slip gaji ${targetName} disimpan.`, 'success');
 }
 
 function buildSlipText(row) {
     const storeName = window.storeSettings?.store_title || 'Mainstay Drink';
-    return [
-        `*SLIP GAJI — ${storeName.toUpperCase()}*`,
-        `Nama: ${row.name}`,
-        `Periode: ${_payrollMonth}`,
+    const branchLabel = window.storeSettings?.branch_name || window.ACTIVE_BRANCH_ID || 'Pusat';
+    const monthLabel = formatPayrollMonthLabel(_payrollMonth);
+    const lines = [
+        `*SLIP GAJI — ${String(storeName).toUpperCase()}*`,
+        `Cabang: ${branchLabel}`,
+        `Nama: ${row.name}${row.roleLabel ? ` (${row.roleLabel})` : ''}`,
+        `Periode: ${monthLabel}`,
+        `Status: ${row.isPaid ? 'LUNAS' : 'BELUM DIBAYAR'}`,
         `------------------------`,
-        `Hadir: ${row.hadirDays} hari → ${rp(row.baseSalary)}`,
-        `Lembur: ${row.overtimeHours} jam → +${rp(row.overtimePay)}`,
-        `Bonus/Tunjangan: +${rp(row.bonus)}`,
-        `Potongan Telat (${row.lateCount}x): -${rp(row.latePenalty)}`,
-        `Potongan Pulang Awal (${row.earlyCount}x): -${rp(row.earlyPenalty)}`,
-        `Kasbon/Potongan Lain: -${rp(row.extraDeduction)}`,
-        `------------------------`,
-        `*TOTAL DITERIMA: ${rp(row.netPay)}*`
-    ].join('\n');
+        row.isMonthlyMode
+            ? `Gaji Pokok Bulanan: ${rp(row.baseSalary)}`
+            : `Gaji Harian (${row.hadirDays} hr × ${rp(row.dailyWage)}): ${rp(row.baseSalary)}`
+    ];
+    if (row.mealAllowance > 0) {
+        lines.push(`Uang Makan (${row.hadirDays} hr × ${rp(row.uangMakanHarian)}): +${rp(row.mealAllowance)}`);
+    }
+    lines.push(`Lembur (${row.overtimeHours} jam): +${rp(row.overtimePay)}`);
+    if (row.bonus > 0) lines.push(`Bonus/Insentif: +${rp(row.bonus)}`);
+    row.customAllowances.forEach(a => lines.push(`Tunjangan ${a.label}: +${rp(a.amount)}`));
+    lines.push(`Potongan Telat (${row.lateCount}x): -${rp(row.latePenalty)}`);
+    if (row.earlyPenalty > 0) lines.push(`Potongan Pulang Awal (${row.earlyCount}x): -${rp(row.earlyPenalty)}`);
+    if (row.absentPenalty > 0) lines.push(`Potongan Tidak Hadir (${row.absentDays} hr): -${rp(row.absentPenalty)}`);
+    if (row.extraDeduction > 0) lines.push(`Kasbon/Potongan Lain: -${rp(row.extraDeduction)}`);
+    row.taxItems.forEach(t => lines.push(`${t.label}${t.type === 'percent' ? ` (${t.value}%)` : ''}: -${rp(t.computed)}`));
+    lines.push(`------------------------`);
+    lines.push(`*TOTAL DITERIMA: ${rp(row.netPay)}*`);
+    if (row.note) lines.push(`Catatan: ${row.note}`);
+    return lines.join('\n');
 }
 
-async function shareSlipGaji(staffName) {
-    const row = computePayrollRows(_payrollMonth, _payrollLogsCache).find(r => r.name === staffName);
-    if (!row) return;
-    const text = buildSlipText(row);
+function copyTextFallback(text) {
     try {
-        if (navigator.share) {
-            await navigator.share({ title: `Slip Gaji ${row.name} (${_payrollMonth})`, text });
-            return;
-        }
-    } catch (_) {}
-    try {
-        await navigator.clipboard.writeText(text);
-        notify('Ringkasan slip gaji disalin! Siap ditempel ke WhatsApp.', 'success');
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
     } catch (_) {
-        notify('Slip gaji siap dicetak.', 'info');
+        return false;
     }
 }
 
-function printSlipGaji(staffName) {
-    const row = computePayrollRows(_payrollMonth, _payrollLogsCache).find(r => r.name === staffName);
-    if (!row) return;
+async function shareSlipGaji(staffName) {
+    const targetName = String(staffName || '').trim();
+    const row = computePayrollRows(_payrollMonth, _payrollLogsCache).find(r => r.name === targetName);
+    if (!row) {
+        notify('Data slip gaji tidak ditemukan.', 'warning');
+        return;
+    }
+    const text = buildSlipText(row);
+    try {
+        if (navigator.share) {
+            await navigator.share({ title: `Slip Gaji ${row.name} (${formatPayrollMonthLabel(_payrollMonth)})`, text });
+            return;
+        }
+    } catch (err) {
+        if (err && err.name === 'AbortError') return;
+    }
+    try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(text);
+            notify('Ringkasan slip gaji disalin! Siap ditempel ke WhatsApp.', 'success');
+            return;
+        }
+    } catch (_) {}
+    if (copyTextFallback(text)) {
+        notify('Ringkasan slip gaji disalin! Siap ditempel ke WhatsApp.', 'success');
+    } else {
+        notify('Gagal menyalin otomatis. Gunakan tombol Cetak Slip.', 'warning');
+    }
+}
+
+function buildSlipExportCardHtml(row) {
     const storeName = window.storeSettings?.store_title || 'Mainstay Drink';
+    const branchLabel = window.storeSettings?.branch_name || window.ACTIVE_BRANCH_ID || 'Pusat';
+    const storeAddress = window.storeSettings?.store_address || '';
+    const monthLabel = formatPayrollMonthLabel(_payrollMonth);
+    const printedAt = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
+    const rowLine = (label, value, color = '#0f172a') => `
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:7px 0;border-bottom:1px dashed #e2e8f0;font-size:13px;">
+            <span style="color:#334155;font-weight:500;">${label}</span>
+            <span style="color:${color};font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;">${value}</span>
+        </div>`;
+
+    const earningRows = [
+        rowLine(row.isMonthlyMode ? 'Gaji Pokok Bulanan' : `Gaji Harian (${row.hadirDays} hr × ${rp(row.dailyWage)})`, rp(row.baseSalary)),
+        (row.mealAllowance > 0 || row.uangMakanHarian > 0) ? rowLine(`Uang Makan (${row.hadirDays} hr × ${rp(row.uangMakanHarian)})`, `+${rp(row.mealAllowance)}`, '#3730a3') : '',
+        row.overtimePay > 0 || row.overtimeHours > 0 ? rowLine(`Lembur (${row.overtimeHours} jam)`, `+${rp(row.overtimePay)}`, '#3730a3') : '',
+        row.bonus > 0 ? rowLine('Bonus / Insentif', `+${rp(row.bonus)}`, '#3730a3') : '',
+        ...row.customAllowances.map(a => rowLine(`Tunjangan: ${esc(a.label)}`, `+${rp(a.amount)}`, '#3730a3'))
+    ].filter(Boolean).join('');
+
+    const dedRows = [
+        row.latePenalty > 0 || row.lateCount > 0 ? rowLine(`Potongan Telat (${row.lateCount}×)`, `-${rp(row.latePenalty)}`, '#be123c') : '',
+        row.earlyPenalty > 0 || row.earlyCount > 0 ? rowLine(`Pulang Awal (${row.earlyCount}×)`, `-${rp(row.earlyPenalty)}`, '#be123c') : '',
+        row.absentPenalty > 0 ? rowLine(`Tidak Hadir (${row.absentDays} hr)`, `-${rp(row.absentPenalty)}`, '#be123c') : '',
+        row.extraDeduction > 0 ? rowLine('Kasbon / Potongan Lain', `-${rp(row.extraDeduction)}`, '#be123c') : '',
+        ...row.taxItems.map(t => rowLine(`${esc(t.label)}${t.type === 'percent' ? ` (${t.value}%)` : ''}`, `-${rp(t.computed)}`, '#be123c'))
+    ].filter(Boolean).join('') || `<div style="padding:10px 0;font-size:12.5px;color:#94a3b8;font-style:italic;">Tidak ada potongan</div>`;
+
+    return `
+    <div style="width:760px;background:#ffffff;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;border:1px solid #cbd5e1;border-radius:20px;overflow:hidden;box-sizing:border-box;">
+        <div style="background:#0f172a;color:#ffffff;padding:26px 32px;display:flex;justify-content:space-between;align-items:flex-start;gap:20px;">
+            <div>
+                <div style="font-size:11px;font-weight:800;letter-spacing:0.14em;color:#5eead4;text-transform:uppercase;margin-bottom:4px;">Slip Gaji Karyawan</div>
+                <div style="font-size:24px;font-weight:900;letter-spacing:-0.02em;line-height:1.15;">${esc(storeName)}</div>
+                <div style="font-size:12.5px;color:#cbd5e1;margin-top:4px;">Cabang ${esc(branchLabel)}${storeAddress ? ` · ${esc(storeAddress)}` : ''}</div>
+            </div>
+            <div style="text-align:right;flex-shrink:0;">
+                <div style="display:inline-block;padding:6px 14px;border-radius:999px;font-size:11px;font-weight:900;letter-spacing:0.08em;background:${row.isPaid ? '#10b981' : '#f59e0b'};color:${row.isPaid ? '#ffffff' : '#0f172a'};">${row.isPaid ? 'LUNAS' : 'BELUM DIBAYAR'}</div>
+                <div style="font-size:12.5px;color:#e2e8f0;margin-top:8px;font-weight:600;">Periode: ${esc(monthLabel)}</div>
+            </div>
+        </div>
+
+        <div style="padding:24px 32px 28px;">
+            <div style="display:flex;justify-content:space-between;gap:16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:14px 18px;margin-bottom:22px;">
+                <div>
+                    <div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;">Nama Karyawan</div>
+                    <div style="font-size:16px;font-weight:900;color:#0f172a;margin-top:2px;">${esc(row.name)}</div>
+                    ${row.roleLabel ? `<div style="font-size:12px;color:#475569;margin-top:1px;">${esc(row.roleLabel)}</div>` : ''}
+                </div>
+                <div style="display:flex;gap:22px;text-align:right;">
+                    <div>
+                        <div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;">Sistem Gaji</div>
+                        <div style="font-size:13px;font-weight:800;color:#0f172a;margin-top:3px;">${row.isMonthlyMode ? 'Bulanan Tetap' : 'Harian'}</div>
+                    </div>
+                    <div>
+                        <div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;">Kehadiran</div>
+                        <div style="font-size:13px;font-weight:800;color:#0f172a;margin-top:3px;">${row.hadirDays} hari</div>
+                    </div>
+                    <div>
+                        <div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;">Lembur</div>
+                        <div style="font-size:13px;font-weight:800;color:#3730a3;margin-top:3px;">${row.overtimeHours} jam</div>
+                    </div>
+                </div>
+            </div>
+
+            <div style="display:flex;gap:24px;margin-bottom:20px;">
+                <div style="flex:1;min-width:0;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;">
+                    <div style="font-size:11px;font-weight:900;color:#0f766e;text-transform:uppercase;letter-spacing:0.08em;padding-bottom:8px;border-bottom:2px solid #0d9488;margin-bottom:4px;">Pendapatan</div>
+                    ${earningRows}
+                    <div style="display:flex;justify-content:space-between;padding-top:10px;margin-top:4px;font-size:13px;font-weight:900;color:#0f766e;">
+                        <span>Total Pendapatan</span>
+                        <span style="font-variant-numeric:tabular-nums;">${rp(row.grossPay)}</span>
+                    </div>
+                </div>
+                <div style="flex:1;min-width:0;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;">
+                    <div style="font-size:11px;font-weight:900;color:#be123c;text-transform:uppercase;letter-spacing:0.08em;padding-bottom:8px;border-bottom:2px solid #e11d48;margin-bottom:4px;">Potongan</div>
+                    ${dedRows}
+                    <div style="display:flex;justify-content:space-between;padding-top:10px;margin-top:4px;font-size:13px;font-weight:900;color:#be123c;">
+                        <span>Total Potongan</span>
+                        <span style="font-variant-numeric:tabular-nums;">-${rp(row.totalDeduction)}</span>
+                    </div>
+                </div>
+            </div>
+
+            <div style="background:#ecfdf5;border:2px solid #10b981;border-radius:16px;padding:18px 22px;display:flex;justify-content:space-between;align-items:center;gap:12px;">
+                <div>
+                    <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#047857;">Total Gaji Bersih Diterima (Take Home Pay)</div>
+                    ${row.note ? `<div style="font-size:12px;color:#065f46;margin-top:3px;font-style:italic;">Catatan: ${esc(row.note)}</div>` : ''}
+                </div>
+                <div style="font-size:26px;font-weight:900;color:#065f46;white-space:nowrap;font-variant-numeric:tabular-nums;">${rp(row.netPay)}</div>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;margin-top:36px;padding:0 18px;font-size:12px;color:#334155;text-align:center;">
+                <div style="width:200px;">
+                    <div style="font-weight:700;margin-bottom:54px;">Diterima Oleh,</div>
+                    <div style="border-top:1px solid #334155;padding-top:6px;font-weight:800;color:#0f172a;">${esc(row.name)}</div>
+                </div>
+                <div style="width:200px;">
+                    <div style="font-weight:700;margin-bottom:54px;">Disetujui Oleh (Owner / HRD),</div>
+                    <div style="border-top:1px solid #334155;padding-top:6px;font-weight:800;color:#0f172a;">${esc(storeName)}</div>
+                </div>
+            </div>
+
+            <div style="margin-top:24px;padding-top:12px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;font-size:10.5px;color:#94a3b8;">
+                <span>Dokumen ini dicetak otomatis oleh sistem ${esc(storeName)}.</span>
+                <span>Dicetak: ${esc(printedAt)}</span>
+            </div>
+        </div>
+    </div>`;
+}
+
+function buildSlipReceiptInnerHtml(row) {
+    const storeName = window.storeSettings?.store_title || 'Mainstay Drink';
+    const branchLabel = window.storeSettings?.branch_name || window.ACTIVE_BRANCH_ID || 'Pusat';
+    const monthLabel = formatPayrollMonthLabel(_payrollMonth);
+    const printedAt = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+    const rowHtml = (l, r, extraStyle = '') => `
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin:3px 0;font-size:11.5px;${extraStyle}">
+            <span style="min-width:0;word-break:break-word;">${l}</span>
+            <span style="white-space:nowrap;font-variant-numeric:tabular-nums;">${r}</span>
+        </div>`;
+
+    return `
+        <div style="width:320px;max-width:100%;margin:0 auto;background:#ffffff;color:#111827;font-family:'Courier New',Courier,monospace;font-size:11.5px;line-height:1.4;padding:18px 16px;box-sizing:border-box;">
+            <div style="text-align:center;border-bottom:1px dashed #111827;padding-bottom:10px;margin-bottom:10px;">
+                <div style="font-size:15px;font-weight:900;text-transform:uppercase;letter-spacing:0.05em;">${esc(storeName)}</div>
+                <div style="font-size:10.5px;font-weight:700;margin-top:2px;">STRUK SLIP GAJI KARYAWAN</div>
+                <div style="font-size:10px;color:#374151;margin-top:2px;">Cabang: ${esc(branchLabel)}</div>
+                <div style="font-size:10px;color:#374151;">Periode: ${esc(monthLabel)}</div>
+            </div>
+
+            <div style="border-bottom:1px dashed #111827;padding-bottom:8px;margin-bottom:8px;">
+                ${rowHtml('Nama', `<strong>${esc(row.name)}</strong>`)}
+                ${row.roleLabel ? rowHtml('Jabatan', esc(row.roleLabel)) : ''}
+                ${rowHtml('Sistem', row.isMonthlyMode ? 'Bulanan Tetap' : 'Harian')}
+                ${rowHtml('Hadir', `${row.hadirDays} hari`)}
+            </div>
+
+            <div style="font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;border-bottom:1px dotted #6b7280;padding-bottom:2px;margin:8px 0 4px;">Pendapatan</div>
+            ${rowHtml(row.isMonthlyMode ? 'Gaji Pokok Bulanan' : `Gaji (${row.hadirDays} hr x ${rp(row.dailyWage)})`, rp(row.baseSalary))}
+            ${(row.mealAllowance > 0 || row.uangMakanHarian > 0) ? rowHtml(`Uang Makan (${row.hadirDays} hr)`, `+${rp(row.mealAllowance)}`) : ''}
+            ${rowHtml(`Lembur (${row.overtimeHours} jam)`, `+${rp(row.overtimePay)}`)}
+            ${rowHtml('Bonus / Insentif', `+${rp(row.bonus)}`)}
+            ${row.customAllowances.map(a => rowHtml(esc(a.label), `+${rp(a.amount)}`)).join('')}
+            ${rowHtml('Subtotal Pendapatan', rp(row.grossPay), 'border-top:1px dotted #111827;margin-top:5px;padding-top:4px;font-weight:700;')}
+
+            <div style="font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;border-bottom:1px dotted #6b7280;padding-bottom:2px;margin:10px 0 4px;">Potongan</div>
+            ${rowHtml(`Pot. Telat (${row.lateCount}x)`, `-${rp(row.latePenalty)}`)}
+            ${rowHtml(`Pulang Awal (${row.earlyCount}x)`, `-${rp(row.earlyPenalty)}`)}
+            ${row.absentPenalty > 0 ? rowHtml(`Tdk Hadir (${row.absentDays} hr)`, `-${rp(row.absentPenalty)}`) : ''}
+            ${rowHtml('Kasbon / Lain', `-${rp(row.extraDeduction)}`)}
+            ${row.taxItems.map(t => rowHtml(`${esc(t.label)}${t.type === 'percent' ? ` (${t.value}%)` : ''}`, `-${rp(t.computed)}`)).join('')}
+            ${rowHtml('Subtotal Potongan', `-${rp(row.totalDeduction)}`, 'border-top:1px dotted #111827;margin-top:5px;padding-top:4px;font-weight:700;')}
+
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px dashed #111827;border-bottom:1px dashed #111827;margin:10px 0 8px;padding:8px 0;font-size:13.5px;font-weight:900;">
+                <span>TOTAL DITERIMA</span>
+                <span style="white-space:nowrap;font-variant-numeric:tabular-nums;">${rp(row.netPay)}</span>
+            </div>
+
+            <div style="text-align:center;font-size:10.5px;font-weight:900;letter-spacing:0.08em;margin:6px 0 10px;">
+                ${row.isPaid ? '[ LUNAS ]' : '[ BELUM DIBAYAR ]'}
+            </div>
+
+            ${row.note ? `<div style="font-size:10px;font-style:italic;border-bottom:1px dashed #111827;padding-bottom:8px;margin-bottom:10px;">Catatan: ${esc(row.note)}</div>` : ''}
+
+            <div style="display:flex;justify-content:space-between;gap:12px;margin-top:16px;font-size:10px;text-align:center;">
+                <div style="flex:1;">
+                    <div>Penerima</div>
+                    <div style="margin-top:30px;border-top:1px solid #111827;padding-top:3px;font-weight:700;">${esc(row.name)}</div>
+                </div>
+                <div style="flex:1;">
+                    <div>Owner / HRD</div>
+                    <div style="margin-top:30px;border-top:1px solid #111827;padding-top:3px;font-weight:700;">${esc(storeName)}</div>
+                </div>
+            </div>
+
+            <div style="text-align:center;font-size:9.5px;color:#4b5563;margin-top:14px;border-top:1px dotted #9ca3af;padding-top:6px;">
+                Dicetak: ${esc(printedAt)}
+            </div>
+        </div>
+    `;
+}
+
+async function captureSlipElementCanvas(staffName, mode = 'pdf') {
+    const targetName = String(staffName || '').trim();
+    const row = computePayrollRows(_payrollMonth, _payrollLogsCache).find(r => r.name === targetName);
+    if (!row) {
+        notify('Data slip gaji tidak ditemukan.', 'warning');
+        return null;
+    }
+    if (typeof window.html2canvas !== 'function') {
+        notify('Fitur ekspor gambar sedang dimuat. Silakan coba beberapa saat lagi.', 'warning');
+        return null;
+    }
+    const isReceipt = mode === 'receipt';
+    const host = document.createElement('div');
+    host.style.cssText = isReceipt
+        ? 'position:fixed;left:-10000px;top:0;z-index:-1;background:#f1f5f9;padding:20px;'
+        : 'position:fixed;left:-10000px;top:0;z-index:-1;background:#ffffff;padding:24px;';
+    host.innerHTML = isReceipt
+        ? `<div style="display:inline-block;background:#ffffff;border:1px solid #e2e8f0;box-shadow:0 4px 12px rgba(15,23,42,0.08);border-radius:4px;overflow:hidden;">${buildSlipReceiptInnerHtml(row)}</div>`
+        : buildSlipExportCardHtml(row);
+    document.body.appendChild(host);
+    try {
+        const card = host.firstElementChild;
+        const canvas = await window.html2canvas(card, {
+            scale: isReceipt ? 3 : 2.5,
+            backgroundColor: '#ffffff',
+            useCORS: true,
+            logging: false
+        });
+        return { canvas, row };
+    } finally {
+        host.remove();
+    }
+}
+
+function safeSlipFilename(name) {
+    const clean = String(name || 'karyawan').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'karyawan';
+    return `Slip_Gaji_${clean}_${_payrollMonth}`;
+}
+
+async function downloadSlipGajiImage(staffName) {
+    notify('Menyiapkan gambar struk slip gaji...', 'info');
+    try {
+        const res = await captureSlipElementCanvas(staffName, 'receipt');
+        if (!res) return;
+        const dataUrl = res.canvas.toDataURL('image/png', 1.0);
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = `Struk_${safeSlipFilename(res.row.name)}.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        notify(`Struk slip gaji ${res.row.name} berhasil diunduh (PNG).`, 'success');
+    } catch (err) {
+        console.error('[Payroll Receipt PNG]', err);
+        notify('Gagal mengunduh gambar struk slip gaji. Silakan coba lagi.', 'error');
+    }
+}
+
+async function downloadSlipGajiPdf(staffName) {
+    notify('Menyiapkan dokumen PDF slip gaji...', 'info');
+    try {
+        const res = await captureSlipElementCanvas(staffName, 'pdf');
+        if (!res) return;
+        const { jsPDF } = await import('jspdf');
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+        const pageW = pdf.internal.pageSize.getWidth();
+        const pageH = pdf.internal.pageSize.getHeight();
+        const margin = 12;
+        const usableW = pageW - margin * 2;
+        const usableH = pageH - margin * 2;
+        const imgData = res.canvas.toDataURL('image/png', 1.0);
+        let imgW = usableW;
+        let imgH = (res.canvas.height * imgW) / res.canvas.width;
+        if (imgH > usableH) {
+            imgH = usableH;
+            imgW = (res.canvas.width * imgH) / res.canvas.height;
+        }
+        const x = (pageW - imgW) / 2;
+        const y = margin;
+        pdf.addImage(imgData, 'PNG', x, y, imgW, imgH, undefined, 'FAST');
+        pdf.save(`${safeSlipFilename(res.row.name)}.pdf`);
+        notify(`Dokumen PDF slip gaji ${res.row.name} berhasil diunduh.`, 'success');
+    } catch (err) {
+        console.error('[Payroll PDF]', err);
+        notify('Gagal membuat file PDF slip gaji. Silakan coba lagi.', 'error');
+    }
+}
+
+function executePrintSlipGaji(staffName) {
+    const targetName = String(staffName || '').trim();
+    const row = computePayrollRows(_payrollMonth, _payrollLogsCache).find(r => r.name === targetName);
+    if (!row) {
+        notify('Data slip gaji tidak ditemukan.', 'warning');
+        return;
+    }
     printHtmlViaIframe(`<!doctype html><html lang="id"><head><meta charset="utf-8"><style>
-        @page { size: 80mm auto; margin: 4mm; }
-        body { font-family: 'Courier New', monospace; font-size: 11px; color: #000; }
-        h2 { text-align: center; font-size: 14px; margin-bottom: 2px; }
-        .sub { text-align: center; font-size: 10px; margin-bottom: 10px; border-bottom: 1px dashed #000; padding-bottom: 6px; }
-        .row { display: flex; justify-content: space-between; margin: 4px 0; }
-        .total { border-top: 1px dashed #000; margin-top: 8px; padding-top: 6px; font-weight: 900; font-size: 13px; }
-    </style></head><body>
-        <h2>${esc(storeName)}</h2>
-        <div class="sub">SLIP GAJI · PERIODE ${esc(_payrollMonth)}<br><strong>${esc(row.name)}</strong></div>
-        <div class="row"><span>Hadir (${row.hadirDays} hari)</span><span>${rp(row.baseSalary)}</span></div>
-        <div class="row"><span>Lembur (${row.overtimeHours} jam)</span><span>+${rp(row.overtimePay)}</span></div>
-        <div class="row"><span>Bonus / Tunjangan</span><span>+${rp(row.bonus)}</span></div>
-        <div class="row"><span>Pot. Telat (${row.lateCount}x)</span><span>-${rp(row.latePenalty)}</span></div>
-        <div class="row"><span>Pot. Pulang Awal (${row.earlyCount}x)</span><span>-${rp(row.earlyPenalty)}</span></div>
-        <div class="row"><span>Kasbon / Lain</span><span>-${rp(row.extraDeduction)}</span></div>
-        <div class="row total"><span>TOTAL DITERIMA</span><span>${rp(row.netPay)}</span></div>
-    </body></html>`);
+        @page { size: 80mm auto; margin: 2mm; }
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: 0; background: #fff; color: #111827; }
+    </style></head><body>${buildSlipReceiptInnerHtml(row)}</body></html>`);
+}
+
+function printSlipGaji(staffName) {
+    const targetName = String(staffName || '').trim();
+    const row = computePayrollRows(_payrollMonth, _payrollLogsCache).find(r => r.name === targetName);
+    if (!row) {
+        notify('Data slip gaji tidak ditemukan.', 'warning');
+        return;
+    }
+    const monthLabel = formatPayrollMonthLabel(_payrollMonth);
+    openOverlay('modal-slip-struk-preview', `
+        <div class="bg-white rounded-3xl w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div class="bg-slate-900 px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
+                <div class="min-w-0">
+                    <h3 class="text-sm font-black text-white flex items-center gap-2 truncate"><i class="fa-solid fa-receipt text-amber-400"></i> Preview Struk Slip Gaji</h3>
+                    <p class="text-[11px] text-slate-300 font-medium truncate">${esc(row.name)} · ${esc(monthLabel)} · Format Thermal 80mm</p>
+                </div>
+                <button type="button" onclick="window.posProFeatures.closeOverlay('modal-slip-struk-preview')" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="p-4 sm:p-5 overflow-y-auto flex-1 bg-slate-100 flex justify-center items-start">
+                <div class="bg-white rounded-md shadow-lg border border-slate-200/90 overflow-hidden w-full max-w-[340px]">
+                    <div class="h-1.5 bg-[repeating-linear-gradient(90deg,#e2e8f0_0,#e2e8f0_6px,transparent_6px,transparent_12px)] opacity-70"></div>
+                    ${buildSlipReceiptInnerHtml(row)}
+                    <div class="h-1.5 bg-[repeating-linear-gradient(90deg,#e2e8f0_0,#e2e8f0_6px,transparent_6px,transparent_12px)] opacity-70"></div>
+                </div>
+            </div>
+            <div class="px-4 py-3 border-t border-slate-200 bg-white flex items-center gap-2 shrink-0">
+                <button type="button" onclick="window.posProFeatures.closeOverlay('modal-slip-struk-preview')" class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition">Tutup</button>
+                <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.downloadSlipGajiImage(this.dataset.staff)" class="flex-1 py-2.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-solid fa-download"></i> Unduh Struk</button>
+                <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.executePrintSlipGaji(this.dataset.staff)" class="flex-1 py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-solid fa-print text-amber-400"></i> Cetak Sekarang</button>
+            </div>
+        </div>
+    `);
 }
 
 // ============================================================================
@@ -1548,8 +2196,14 @@ export const posProFeatures = {
     setPayrollMonth,
     savePayrollRules,
     openSlipGajiModal,
+    addSlipAllowanceRow,
+    addSlipTaxRow,
+    removeSlipCustomRow,
     saveStaffPayrollOverride,
     shareSlipGaji,
+    downloadSlipGajiPdf,
+    downloadSlipGajiImage,
+    executePrintSlipGaji,
     printSlipGaji,
     openMultiBranchModal,
     setMultiBranchTab,
