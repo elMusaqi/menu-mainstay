@@ -1,0 +1,385 @@
+// Native bridge integration for Mainstay POS Android APK (Capacitor)
+// On Web/PWA (where window.AndroidPOS is absent), this module is a complete no-op.
+
+const BT_MAC_KEY = 'mainstay_last_bt_mac';
+const BT_NAME_KEY = 'mainstay_last_bt_printer';
+
+function getNative() {
+    return typeof window !== 'undefined' && window.AndroidPOS ? window.AndroidPOS : null;
+}
+
+function uint8ToBase64(bytes) {
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+        const sub = bytes.subarray(i, Math.min(i + chunk, bytes.length));
+        binary += String.fromCharCode.apply(null, sub);
+    }
+    return btoa(binary);
+}
+
+function safeJsonParse(raw, fallback) {
+    try {
+        return JSON.parse(raw);
+    } catch (_) {
+        return fallback;
+    }
+}
+
+function notify(msg, type = 'info') {
+    if (typeof window.tampilkanNotifikasi === 'function') {
+        window.tampilkanNotifikasi(msg, type);
+    }
+}
+
+function showNativeBluetoothPickerModal(printers, onSelect) {
+    const existing = document.getElementById('modal-android-bt-picker');
+    if (existing) existing.remove();
+
+    const sorted = [...printers].sort((a, b) => (b.likelyPrinter ? 1 : 0) - (a.likelyPrinter ? 1 : 0));
+    const savedMac = localStorage.getItem(BT_MAC_KEY) || '';
+
+    const wrap = document.createElement('div');
+    wrap.id = 'modal-android-bt-picker';
+    wrap.className = 'fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4';
+    wrap.innerHTML = `
+        <div class="w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-slate-100 overflow-hidden">
+            <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+                <div>
+                    <h3 class="text-sm font-black tracking-tight">Pilih Printer Thermal Bluetooth</h3>
+                    <p class="text-[11px] text-slate-300 mt-0.5">Perangkat yang sudah di-pair di Pengaturan HP</p>
+                </div>
+                <button type="button" id="btn-close-bt-picker" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white text-sm font-bold flex items-center justify-center">✕</button>
+            </div>
+            <div class="p-4 max-h-72 overflow-y-auto space-y-2">
+                ${sorted.length === 0 ? `
+                    <div class="text-center py-6 px-3">
+                        <p class="text-sm font-bold text-slate-800">Belum Ada Printer Ter-pair</p>
+                        <p class="text-xs text-slate-500 mt-1">Pasangkan printer thermal (RPP/Xprinter/Panda/Epson) di <b>Pengaturan Bluetooth HP</b> terlebih dahulu, lalu coba lagi.</p>
+                    </div>
+                ` : sorted.map((p) => {
+                    const isSaved = p.address === savedMac;
+                    return `
+                        <button type="button" data-mac="${String(p.address).replace(/"/g, '&quot;')}" data-name="${String(p.name).replace(/"/g, '&quot;')}"
+                            class="bt-pick-row w-full text-left px-4 py-3 rounded-2xl border transition flex items-center justify-between gap-3 ${isSaved ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200 bg-slate-50 hover:bg-amber-50 hover:border-amber-300'}">
+                            <div class="min-w-0">
+                                <p class="text-xs font-black text-slate-900 truncate">${String(p.name || 'Printer Bluetooth')}</p>
+                                <p class="text-[11px] text-slate-500 font-mono truncate">${String(p.address)}</p>
+                            </div>
+                            <span class="text-[10px] font-extrabold px-2 py-1 rounded-full shrink-0 ${p.likelyPrinter ? 'bg-amber-200 text-amber-900' : 'bg-slate-200 text-slate-700'}">
+                                ${isSaved ? 'Terpilih' : (p.likelyPrinter ? 'Printer' : 'Pilih')}
+                            </span>
+                        </button>
+                    `;
+                }).join('')}
+            </div>
+            <div class="px-4 py-3 bg-slate-50 border-t border-slate-100 flex justify-end">
+                <button type="button" id="btn-cancel-bt-picker" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-200/80 hover:bg-slate-200">Tutup</button>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.querySelector('#btn-close-bt-picker')?.addEventListener('click', close);
+    wrap.querySelector('#btn-cancel-bt-picker')?.addEventListener('click', close);
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+
+    wrap.querySelectorAll('.bt-pick-row').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const mac = btn.getAttribute('data-mac');
+            const name = btn.getAttribute('data-name') || 'Printer Thermal';
+            close();
+            if (typeof onSelect === 'function') onSelect({ address: mac, name });
+        });
+    });
+}
+
+function openAndroidApkSettingsModal() {
+    const native = getNative();
+    if (!native) return;
+    const existing = document.getElementById('modal-android-apk-settings');
+    if (existing) existing.remove();
+
+    const info = safeJsonParse(native.getAppInfo(), {});
+    const bgActive = Boolean(native.isBackgroundModeRunning());
+    const batteryOk = Boolean(native.isIgnoringBatteryOptimizations());
+    const savedPrinter = localStorage.getItem(BT_NAME_KEY) || 'Belum dipilih';
+
+    const wrap = document.createElement('div');
+    wrap.id = 'modal-android-apk-settings';
+    wrap.className = 'fixed inset-0 z-[9998] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4';
+    wrap.innerHTML = `
+        <div class="w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-slate-100 overflow-hidden">
+            <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+                <div>
+                    <h3 class="text-sm font-black tracking-tight">Pengaturan APK Mainstay POS</h3>
+                    <p class="text-[11px] text-amber-300 font-bold mt-0.5">v${info.versionName || '1.0'} • Android API ${info.sdkInt || '-'}</p>
+                </div>
+                <button type="button" id="btn-close-apk-cfg" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white text-sm font-bold flex items-center justify-center">✕</button>
+            </div>
+            <div class="p-4 space-y-2.5 text-xs">
+                <div class="p-3.5 rounded-2xl border ${bgActive ? 'border-emerald-200 bg-emerald-50/70' : 'border-slate-200 bg-slate-50'} flex items-center justify-between gap-3">
+                    <div>
+                        <p class="font-black text-slate-900">Mode Belakang Layar</p>
+                        <p class="text-[11px] text-slate-600 mt-0.5">${bgActive ? 'Aktif — kasir & pesanan tetap dipantau' : 'Nonaktif — bisa dimatikan Android'}</p>
+                    </div>
+                    <button type="button" id="btn-apk-toggle-bg" class="px-3 py-1.5 rounded-xl font-extrabold text-[11px] shrink-0 ${bgActive ? 'bg-rose-500 text-white' : 'bg-emerald-600 text-white'}">
+                        ${bgActive ? 'Matikan' : 'Aktifkan'}
+                    </button>
+                </div>
+
+                <div class="p-3.5 rounded-2xl border ${batteryOk ? 'border-emerald-200 bg-emerald-50/70' : 'border-amber-200 bg-amber-50/80'} flex items-center justify-between gap-3">
+                    <div>
+                        <p class="font-black text-slate-900">Baterai Tanpa Pembatasan</p>
+                        <p class="text-[11px] text-slate-600 mt-0.5">${batteryOk ? 'Sudah diizinkan (aman)' : 'Wajib agar APK tidak tertidur'}</p>
+                    </div>
+                    <button type="button" id="btn-apk-battery" class="px-3 py-1.5 rounded-xl font-extrabold text-[11px] shrink-0 bg-amber-500 text-slate-950">
+                        Atur
+                    </button>
+                </div>
+
+                <div class="p-3.5 rounded-2xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <p class="font-black text-slate-900">Printer Thermal Bluetooth</p>
+                        <p class="text-[11px] text-slate-600 truncate mt-0.5">${savedPrinter}</p>
+                    </div>
+                    <button type="button" id="btn-apk-bt" class="px-3 py-1.5 rounded-xl font-extrabold text-[11px] shrink-0 bg-slate-900 text-white">
+                        Pilih
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 pt-1">
+                    <button type="button" id="btn-apk-perms" class="px-3 py-2.5 rounded-2xl border border-slate-200 bg-white font-extrabold text-slate-700 hover:bg-slate-50">
+                        Izinkan Akses POS
+                    </button>
+                    <button type="button" id="btn-apk-min" class="px-3 py-2.5 rounded-2xl border border-slate-200 bg-white font-extrabold text-slate-700 hover:bg-slate-50">
+                        Minimalkan APK
+                    </button>
+                </div>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.querySelector('#btn-close-apk-cfg')?.addEventListener('click', close);
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+
+    wrap.querySelector('#btn-apk-toggle-bg')?.addEventListener('click', () => {
+        if (native.isBackgroundModeRunning()) {
+            native.stopBackgroundMode();
+            notify('Mode belakang layar dimatikan.', 'info');
+        } else {
+            native.startBackgroundMode('Mainstay POS Aktif', 'Memantau pesanan & sinkronisasi kasir di belakang layar');
+            notify('Mode belakang layar diaktifkan.', 'success');
+        }
+        setTimeout(() => openAndroidApkSettingsModal(), 250);
+    });
+
+    wrap.querySelector('#btn-apk-battery')?.addEventListener('click', () => {
+        native.requestBatteryOptimizationExemption();
+    });
+
+    wrap.querySelector('#btn-apk-bt')?.addEventListener('click', () => {
+        close();
+        if (window.btThermalPrinter && typeof window.btThermalPrinter.scanAndConnect === 'function') {
+            window.btThermalPrinter.scanAndConnect(true);
+        }
+    });
+
+    wrap.querySelector('#btn-apk-perms')?.addEventListener('click', () => {
+        native.requestPosPermissions();
+        notify('Meminta izin Notifikasi, Kamera, GPS & Bluetooth...', 'info');
+    });
+
+    wrap.querySelector('#btn-apk-min')?.addEventListener('click', () => {
+        close();
+        native.minimizeToBackground();
+    });
+}
+
+function patchBluetoothPrinterForAndroid(native) {
+    const bt = window.btThermalPrinter;
+    if (!bt || bt._androidNativePatched) return;
+    bt._androidNativePatched = true;
+
+    const origIsConnected = bt.isConnected?.bind(bt);
+    const origWriteBytes = bt._writeBytes?.bind(bt);
+    const origAutoDetect = bt.autoDetectKnown?.bind(bt);
+    const origScanAndConnect = bt.scanAndConnect?.bind(bt);
+
+    bt.isConnected = function () {
+        if (localStorage.getItem(BT_MAC_KEY)) return true;
+        return origIsConnected ? origIsConnected() : false;
+    };
+
+    bt.autoDetectKnown = async function () {
+        const list = safeJsonParse(native.listPairedBluetoothPrinters(), []);
+        const savedMac = localStorage.getItem(BT_MAC_KEY) || '';
+        const match = list.find((p) => p.address === savedMac) || list.find((p) => p.likelyPrinter);
+        if (match) {
+            localStorage.setItem(BT_MAC_KEY, match.address);
+            localStorage.setItem(BT_NAME_KEY, match.name);
+            if (typeof this.updateUI === 'function') {
+                this.updateUI(`Tersambung: ${match.name}`, `Mode Native APK (${window._thermalPaperWidth || '58mm'})`, true);
+            }
+            return true;
+        }
+        return origAutoDetect ? origAutoDetect() : false;
+    };
+
+    bt.scanAndConnect = async function (userInitiated = true) {
+        const list = safeJsonParse(native.listPairedBluetoothPrinters(), []);
+        if (list.length === 0 && !userInitiated) {
+            return origScanAndConnect ? origScanAndConnect(false) : false;
+        }
+        return new Promise((resolve) => {
+            showNativeBluetoothPickerModal(list, (picked) => {
+                localStorage.setItem(BT_MAC_KEY, picked.address);
+                localStorage.setItem(BT_NAME_KEY, picked.name);
+                if (typeof this.updateUI === 'function') {
+                    this.updateUI(`Tersambung: ${picked.name}`, `Mode Native APK (${window._thermalPaperWidth || '58mm'})`, true);
+                }
+                notify(`Printer dipilih: ${picked.name}`, 'success');
+                resolve(true);
+            });
+        });
+    };
+
+    bt._writeBytes = async function (bytes) {
+        const mac = localStorage.getItem(BT_MAC_KEY);
+        if (mac) {
+            const b64 = uint8ToBase64(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+            const rawResp = native.printEscPosBluetooth(mac, b64);
+            const resp = safeJsonParse(rawResp, { ok: false, error: 'Gagal mengirim data printer.' });
+            if (!resp.ok) throw new Error(resp.error || 'Gagal cetak Bluetooth.');
+            return true;
+        }
+        if (origWriteBytes) return origWriteBytes(bytes);
+        throw new Error('Printer Bluetooth belum dipilih.');
+    };
+}
+
+function patchPrintingForAndroid(native) {
+    // Patch window.print() agar memanggil Android PrintManager asli
+    window.print = function () {
+        const jobTitle = document.title || 'Struk Mainstay POS';
+        native.printCurrentPage(jobTitle);
+    };
+
+    // Patch cetak HTML via hidden iframe agar langsung masuk Android PrintManager
+    if (typeof window._printHtmlViaHiddenIframe === 'function' && !window._printHtmlViaHiddenIframe._androidPatched) {
+        const patchedIframePrint = (htmlDoc, jobTitle) => {
+            const mode = /size\s*:\s*A4/i.test(String(htmlDoc || '')) ? 'a4' : 'thermal';
+            native.printHtml(String(htmlDoc || ''), jobTitle || document.title || 'Struk Mainstay POS', mode);
+        };
+        patchedIframePrint._androidPatched = true;
+        window._printHtmlViaHiddenIframe = patchedIframePrint;
+    }
+
+    // Patch cetakLangsungAtauPindaiBluetooth agar langsung memakai Bluetooth Classic Native
+    if (typeof window.cetakLangsungAtauPindaiBluetooth === 'function' && !window.cetakLangsungAtauPindaiBluetooth._androidPatched) {
+        const origDirect = window.cetakLangsungAtauPindaiBluetooth;
+        const patchedDirect = async (opts = {}) => {
+            const { title = 'Struk Mainstay POS', htmlContent = '' } = opts;
+            const width = window._thermalPaperWidth || '58mm';
+            patchBluetoothPrinterForAndroid(native);
+            const bt = window.btThermalPrinter;
+            if (bt && localStorage.getItem(BT_MAC_KEY)) {
+                try {
+                    const bytes = await bt.buildEscPosBytesFromHtml(htmlContent, width);
+                    await bt._writeBytes(bytes);
+                    notify(`Mencetak ke ${localStorage.getItem(BT_NAME_KEY) || 'Printer Bluetooth'}...`, 'success');
+                    return true;
+                } catch (err) {
+                    notify('Gagal Bluetooth, membuka cetak Android: ' + (err.message || err), 'warning');
+                }
+            }
+            if (typeof window._buildUniversalStandaloneDoc === 'function') {
+                const standalone = window._buildUniversalStandaloneDoc({ title, htmlContent, mode: 'thermal', widthMode: width });
+                native.printHtml(standalone, title, 'thermal');
+                return true;
+            }
+            return origDirect(opts);
+        };
+        patchedDirect._androidPatched = true;
+        window.cetakLangsungAtauPindaiBluetooth = patchedDirect;
+    }
+    // Patch eksekusiPrintThermalUniversal agar tidak memicu fallback PDF ganda di APK
+    if (typeof window.eksekusiPrintThermalUniversal === 'function' && !window.eksekusiPrintThermalUniversal._androidPatched) {
+        const patchedThermal = (opts = {}) => {
+            const { title = 'Struk Mainstay POS', htmlContent = '' } = opts;
+            const width = window._thermalPaperWidth || '58mm';
+            if (typeof window._buildUniversalStandaloneDoc === 'function') {
+                const standalone = window._buildUniversalStandaloneDoc({ title, htmlContent, mode: 'thermal', widthMode: width });
+                native.printHtml(standalone, title, 'thermal');
+                return;
+            }
+            native.printCurrentPage(title);
+        };
+        patchedThermal._androidPatched = true;
+        window.eksekusiPrintThermalUniversal = patchedThermal;
+    }
+
+    // Pastikan WhatsApp selalu terbuka langsung via Intent native Android di dalam APK
+    if (typeof window.openWhatsAppDirect === 'function' && !window.openWhatsAppDirect._androidPatched) {
+        const patchedWa = (rawPhone, pesan = '') => {
+            const clean = String(rawPhone || '').replace(/\D/g, '');
+            const phone = clean.startsWith('0') ? '62' + clean.slice(1) : clean;
+            const encoded = encodeURIComponent(String(pesan || ''));
+            const deep = phone ? `whatsapp://send?phone=${phone}&text=${encoded}` : `whatsapp://send?text=${encoded}`;
+            native.openExternalUrl(deep);
+        };
+        patchedWa._androidPatched = true;
+        window.openWhatsAppDirect = patchedWa;
+    }
+}
+
+function patchDataDownloadsForAndroid(native) {
+    document.addEventListener('click', (e) => {
+        const a = e.target?.closest?.('a[download]');
+        if (!a) return;
+        const href = a.getAttribute('href') || '';
+        if (!href.startsWith('data:')) return;
+        e.preventDefault();
+        const filename = a.getAttribute('download') || `mainstay-${Date.now()}.png`;
+        const mimeMatch = href.match(/^data:([^;,]+)/i);
+        const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+        native.saveBase64File(href, filename, mime);
+    }, true);
+}
+
+function mountCompactApkBadge() {
+    if (document.getElementById('btn-android-apk-settings')) return;
+    const btn = document.createElement('button');
+    btn.id = 'btn-android-apk-settings';
+    btn.type = 'button';
+    btn.title = 'Pengaturan APK (Printer Bluetooth & Mode Belakang Layar)';
+    btn.className = 'fixed bottom-3 left-3 z-[900] px-2.5 py-1.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-400/40 shadow-lg text-[10px] font-black tracking-wide flex items-center gap-1.5 active:scale-95 transition';
+    btn.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>APK POS`;
+    btn.addEventListener('click', openAndroidApkSettingsModal);
+    document.body.appendChild(btn);
+}
+
+export function initAndroidApkBridge() {
+    const native = getNative();
+    if (!native) return;
+
+    document.documentElement.classList.add('is-android-apk');
+    window.isAndroidApk = () => true;
+    window.openAndroidApkSettingsModal = openAndroidApkSettingsModal;
+
+    const applyPatches = () => {
+        patchBluetoothPrinterForAndroid(native);
+        patchPrintingForAndroid(native);
+    };
+
+    applyPatches();
+    patchDataDownloadsForAndroid(native);
+    mountCompactApkBadge();
+
+    // Re-apply after app.js registers global print helpers
+    setTimeout(applyPatches, 600);
+    setTimeout(applyPatches, 2000);
+}

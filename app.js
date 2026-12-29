@@ -7,11 +7,13 @@ import { shiftSyncService } from './src/core/shiftSyncService.js';
 import { backupIntegrity } from './src/core/backupIntegrity.js';
 import { posTransition } from './src/core/posTransition.js';
 import { posProFeatures } from './src/core/posProFeatures.js';
+import { initAndroidApkBridge } from './src/core/androidApkBridge.js';
 
 window.mainstayDialog = dialogService;
 window.mainstaySecurity = securityService;
 window.mainstayShiftSync = shiftSyncService;
 window.posProFeatures = posProFeatures;
+initAndroidApkBridge();
 window.safeJsonParse = (raw, fallback = null) => {
     if (raw == null || raw === '') return fallback;
     try {
