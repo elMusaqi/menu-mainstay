@@ -1,0 +1,21 @@
+{
+	"appId": "com.mainstaydrink.pos",
+	"appName": "Mainstay POS",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"backgroundColor": "#0f172a",
+		"allowMixedContent": false,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false
+	},
+	"plugins": {
+		"SplashScreen": {
+			"launchShowDuration": 1200,
+			"backgroundColor": "#0f172a",
+			"showSpinner": false
+		}
+	}
+}
