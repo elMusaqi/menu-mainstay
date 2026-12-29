@@ -412,7 +412,6 @@ import {
     doc,
     doc as fsDoc,
     setDoc,
-    getDocFromServer as fsGetDocFromServer,
     getDocs as fsGetDocs,
     addDoc as fsAddDoc,
     updateDoc as fsUpdateDoc,
