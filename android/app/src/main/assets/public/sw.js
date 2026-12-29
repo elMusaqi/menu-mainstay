@@ -79,9 +79,9 @@ define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "b01441856c68284c98b605d1a2c128a3"
+    "revision": "cfeb9ca06e62cf2fb7131a2af8fa80fb"
   }, {
-    "url": "assets/index-C1zI5nPO.js",
+    "url": "assets/index-CTmVZpv-.js",
     "revision": null
   }, {
     "url": "fontawesome/css/all.min.css",

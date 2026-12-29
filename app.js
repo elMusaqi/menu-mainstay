@@ -32530,6 +32530,9 @@ window.renderPanelSettings = () => {
     const webhookGoFoodEnabled = s.webhook_gofood_enabled !== false;
     const webhookShopeeEnabled = s.webhook_shopee_enabled !== false;
     const webhookEndpointUrl = `${window.location.origin}/api/webhooks/merchant-orders`;
+    const apkDownloadUrl = s.apk_download_url || '';
+    const apkPromoEnabled = s.apk_promo_popup_enabled !== false;
+    const isRunningAndroidApk = Boolean(window.AndroidPOS);
     const targetOmzetHarian = Number(s.target_omzet_harian || 0) || '';
     const receiptFooter = s.receipt_footer !== undefined ? s.receipt_footer : 'Terima kasih atas kunjungan Anda!\nNikmati kesegaran minuman kami.';
     const receiptSocialHandles = s.receipt_social_handles || '';
@@ -32600,7 +32603,8 @@ window.renderPanelSettings = () => {
                             ['fset-sec-news', 'Berita & Info'],
                             ['fset-sec-receipt', 'Struk & Thermal'],
                             ['fset-sec-auto', 'Otomatisasi'],
-                            ['fset-sec-webhook', 'Webhook']
+                            ['fset-sec-webhook', 'Webhook'],
+                            ['fset-sec-apk', 'APK Android']
                         ].map(([id, lbl]) => `
                             <button type="button" onclick="document.getElementById('${id}')?.scrollIntoView({ behavior: 'smooth', block: 'start' })" class="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-100 text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 border border-slate-200/70 whitespace-nowrap transition cursor-pointer shrink-0">${lbl}</button>
                         `).join('')}
@@ -33421,6 +33425,74 @@ window.renderPanelSettings = () => {
                             <button type="button" onclick="window.renderRecentWebhookLogs()" class="text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer">Muat ulang</button>
                         </div>
                         <div id="webhook-recent-logs-list" class="space-y-1 text-[11px] text-slate-500">Memuat riwayat dari memori...</div>
+                    </div>
+                </section>
+
+                <!-- 10. APLIKASI ANDROID (APK) -->
+                <section id="fset-sec-apk" class="${cardCls}">
+                    <div class="${secHeadCls}">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <div class="w-10 h-10 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center text-base shrink-0 shadow-xs">
+                                <i class="fa-brands fa-android"></i>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <h3 class="text-sm font-black text-slate-900 tracking-tight leading-snug">Aplikasi Android (APK POS)</h3>
+                                <p class="text-[11px] text-slate-500 font-semibold leading-snug mt-0.5">Aturan mode belakang layar, printer Bluetooth native, &amp; tautan unduhan APK</p>
+                            </div>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-xl text-[10px] font-black ${isRunningAndroidApk ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'} shrink-0">
+                            ${isRunningAndroidApk ? 'Aktif di APK' : 'Mode Web / PWA'}
+                        </span>
+                    </div>
+
+                    <div class="space-y-4">
+                        <!-- Kontrol Native APK (Dipindahkan dari halaman Self-Order) -->
+                        <div class="p-4 rounded-2xl border ${isRunningAndroidApk ? 'border-emerald-200 bg-emerald-50/60' : 'border-slate-200 bg-slate-50/80'} flex flex-wrap items-center justify-between gap-3">
+                            <div class="min-w-0 flex-1">
+                                <p class="text-xs font-black text-slate-900">Kontrol Perangkat &amp; Mode Belakang Layar</p>
+                                <p class="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                                    ${isRunningAndroidApk
+                                        ? 'Atur layanan latar belakang, pengecualian baterai, izin POS (Kamera/GPS/Notifikasi/Bluetooth), dan pilih printer thermal Bluetooth.'
+                                        : 'Kontrol native otomatis aktif ketika aplikasi ini dibuka melalui file APK Android Mainstay POS.'}
+                                </p>
+                            </div>
+                            ${isRunningAndroidApk ? `
+                                <button type="button" onclick="if(typeof window.openAndroidApkSettingsModal==='function') window.openAndroidApkSettingsModal();"
+                                    class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-95 text-white text-xs font-black shadow-sm flex items-center gap-2 shrink-0 cursor-pointer transition">
+                                    <i class="fa-solid fa-sliders text-amber-400"></i>
+                                    <span>Atur Mode APK</span>
+                                </button>
+                            ` : ''}
+                        </div>
+
+                        <!-- Link Download APK untuk Pop-up Web/PWA -->
+                        <div>
+                            <label for="fset-apk-download-url" class="${labelCls}">Tautan Unduhan File APK Android (Opsional)</label>
+                            <input type="url" id="fset-apk-download-url" value="${escAttr(apkDownloadUrl)}" placeholder="https://contoh.com/mainstay-pos.apk atau link Google Drive / GitHub Releases" class="${fieldCls}" />
+                            <p class="text-[10.5px] text-slate-500 font-medium mt-1.5 leading-snug">Tautan ini dipakai oleh tombol <strong>Download APK</strong> pada pop-up rekomendasi yang muncul saat pelanggan/kasir membuka versi Web atau PWA.</p>
+                        </div>
+
+                        <!-- Toggle Pop-up Rekomendasi APK di Web/PWA -->
+                        <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                            <div class="min-w-0 flex-1">
+                                <p class="text-xs font-black text-slate-900">Tampilkan Pop-up Rekomendasi APK (Web / PWA)</p>
+                                <p class="text-[11px] text-slate-500 font-medium mt-0.5 leading-snug">Muncul sekali per sesi saat membuka aplikasi lewat browser Web/PWA</p>
+                            </div>
+                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                                <input type="checkbox" id="fset-apk-promo-enabled" ${apkPromoEnabled ? 'checked' : ''} class="sr-only peer" />
+                                <div class="${toggleTrackCls}"></div>
+                            </label>
+                        </div>
+
+                        ${!isRunningAndroidApk ? `
+                            <div class="flex justify-end">
+                                <button type="button" onclick="if(typeof window.openApkDownloadPopup==='function') window.openApkDownloadPopup(true);"
+                                    class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition">
+                                    <i class="fa-solid fa-eye text-[10px]"></i>
+                                    <span>Pratinjau Pop-up Download APK</span>
+                                </button>
+                            </div>
+                        ` : ''}
                     </div>
                 </section>
 
@@ -34469,7 +34541,9 @@ window.simpanSemuaPengaturanToko = async () => {
         webhook_merchant_sound_enabled: document.getElementById('fset-webhook-sound-enabled') ? document.getElementById('fset-webhook-sound-enabled').checked : (window.storeSettings?.webhook_merchant_sound_enabled !== false),
         webhook_grab_enabled: document.getElementById('fset-webhook-grab') ? document.getElementById('fset-webhook-grab').checked : (window.storeSettings?.webhook_grab_enabled !== false),
         webhook_gofood_enabled: document.getElementById('fset-webhook-gofood') ? document.getElementById('fset-webhook-gofood').checked : (window.storeSettings?.webhook_gofood_enabled !== false),
-        webhook_shopee_enabled: document.getElementById('fset-webhook-shopee') ? document.getElementById('fset-webhook-shopee').checked : (window.storeSettings?.webhook_shopee_enabled !== false)
+        webhook_shopee_enabled: document.getElementById('fset-webhook-shopee') ? document.getElementById('fset-webhook-shopee').checked : (window.storeSettings?.webhook_shopee_enabled !== false),
+        apk_download_url: (document.getElementById('fset-apk-download-url')?.value ?? window.storeSettings?.apk_download_url ?? '').trim(),
+        apk_promo_popup_enabled: document.getElementById('fset-apk-promo-enabled') ? document.getElementById('fset-apk-promo-enabled').checked : (window.storeSettings?.apk_promo_popup_enabled !== false)
     };
 
     const prevSettingsSnap = window.storeSettings || {};

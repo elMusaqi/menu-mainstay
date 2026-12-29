@@ -350,25 +350,192 @@ function patchDataDownloadsForAndroid(native) {
     }, true);
 }
 
-function mountCompactApkBadge() {
-    if (document.getElementById('btn-android-apk-settings')) return;
-    const btn = document.createElement('button');
-    btn.id = 'btn-android-apk-settings';
-    btn.type = 'button';
-    btn.title = 'Pengaturan APK (Printer Bluetooth & Mode Belakang Layar)';
-    btn.className = 'fixed bottom-3 left-3 z-[900] px-2.5 py-1.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-400/40 shadow-lg text-[10px] font-black tracking-wide flex items-center gap-1.5 active:scale-95 transition';
-    btn.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>APK POS`;
-    btn.addEventListener('click', openAndroidApkSettingsModal);
-    document.body.appendChild(btn);
+const APK_POPUP_DISMISS_DATE_KEY = 'mainstay_apk_popup_dismiss_date';
+const APK_POPUP_SESSION_KEY = 'mainstay_apk_popup_shown_session';
+
+function getTodayDateKey() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function getEffectiveApkDownloadUrl() {
+    const rawSettings = window.storeSettings || window.safeStorageGetJson?.('mainstay_store_settings', {}) || {};
+    const url = String(rawSettings.apk_download_url || window.MAINSTAY_APK_DOWNLOAD_URL || '').trim();
+    return /^https?:\/\//i.test(url) ? url : '';
+}
+
+function isApkPromoPopupEnabled() {
+    const rawSettings = window.storeSettings || window.safeStorageGetJson?.('mainstay_store_settings', {}) || {};
+    return rawSettings.apk_promo_popup_enabled !== false;
+}
+
+function closeApkDownloadPopup(dontShowToday = false) {
+    const modal = document.getElementById('modal-apk-download-promo');
+    if (modal) {
+        modal.classList.add('opacity-0');
+        setTimeout(() => modal.remove(), 180);
+    }
+    try {
+        sessionStorage.setItem(APK_POPUP_SESSION_KEY, '1');
+        if (dontShowToday) {
+            localStorage.setItem(APK_POPUP_DISMISS_DATE_KEY, getTodayDateKey());
+        }
+    } catch (_) {}
+}
+
+function openApkDownloadPopup(force = false) {
+    // Jangan pernah tampilkan pop-up download APK saat sudah di dalam APK Android
+    if (getNative()) return;
+    if (!force && !isApkPromoPopupEnabled()) return;
+    if (document.getElementById('modal-apk-download-promo')) return;
+
+    const rawSettings = window.storeSettings || window.safeStorageGetJson?.('mainstay_store_settings', {}) || {};
+    const storeName = String(rawSettings.store_title || 'Mainstay Drink').trim();
+    const storeLogo = String(rawSettings.store_logo || 'logo-192.png').trim();
+    const downloadUrl = getEffectiveApkDownloadUrl();
+    const hasLink = Boolean(downloadUrl);
+
+    const wrap = document.createElement('div');
+    wrap.id = 'modal-apk-download-promo';
+    wrap.className = 'fixed inset-0 z-[9990] bg-slate-950/55 backdrop-blur-sm flex items-center justify-center p-4 transition-opacity duration-200';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-labelledby', 'apk-promo-title');
+    wrap.innerHTML = `
+        <div class="relative w-full max-w-[360px] bg-white rounded-[28px] shadow-[0_24px_60px_rgba(15,23,42,0.28)] border border-slate-100 overflow-hidden px-6 pt-7 pb-6 text-center">
+            <button type="button" id="btn-apk-promo-exit" aria-label="Tutup"
+                class="absolute top-4 right-4 w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-500 hover:text-slate-800 flex items-center justify-center transition cursor-pointer">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                    <path d="M6 6l12 12M18 6L6 18"/>
+                </svg>
+            </button>
+
+            <div class="mx-auto w-20 h-20 rounded-3xl bg-white shadow-[0_10px_30px_rgba(245,158,11,0.22)] ring-4 ring-amber-50 border border-amber-100/80 flex items-center justify-center p-2.5 mb-4">
+                <img src="${storeLogo.replace(/"/g, '&quot;')}" alt="${storeName.replace(/"/g, '&quot;')}" class="w-full h-full object-contain rounded-xl" onerror="this.src='logo-192.png'" />
+            </div>
+
+            <h3 id="apk-promo-title" class="text-[19px] font-black text-slate-900 tracking-tight leading-snug">
+                Download Aplikasi Android
+            </h3>
+            <p class="text-[12.5px] font-medium text-slate-500 leading-relaxed mt-1.5 px-1">
+                Pasang versi APK <strong>${storeName}</strong> agar pengalaman lebih cepat, praktis, dan stabil di HP Android Anda.
+            </p>
+
+            <div class="mt-4 rounded-2xl bg-slate-50/90 border border-slate-100 px-4 py-3 text-left space-y-2">
+                <div class="flex items-center gap-2.5 text-[12px] font-semibold text-slate-700">
+                    <span class="w-5 h-5 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center shrink-0 text-[10px]">
+                        <i class="fa-solid fa-bolt"></i>
+                    </span>
+                    <span>Akses cepat langsung dari layar utama</span>
+                </div>
+                <div class="flex items-center gap-2.5 text-[12px] font-semibold text-slate-700">
+                    <span class="w-5 h-5 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0 text-[10px]">
+                        <i class="fa-solid fa-print"></i>
+                    </span>
+                    <span>Dukung cetak thermal Bluetooth &amp; notifikasi</span>
+                </div>
+                <div class="flex items-center gap-2.5 text-[12px] font-semibold text-slate-700">
+                    <span class="w-5 h-5 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center shrink-0 text-[10px]">
+                        <i class="fa-solid fa-shield-halved"></i>
+                    </span>
+                    <span>Tetap berjalan stabil di belakang layar</span>
+                </div>
+            </div>
+
+            <div id="apk-promo-link-note" class="hidden mt-3 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200/80 text-[11px] font-semibold text-amber-800 leading-snug text-left">
+                Link unduhan APK belum dipasang oleh Owner. Silakan atur link file APK di menu <strong>Setting Toko &rarr; Aplikasi Android (APK)</strong>.
+            </div>
+
+            <div class="mt-5 flex items-center gap-2.5">
+                <button type="button" id="btn-apk-promo-later"
+                    class="flex-1 h-11 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 text-[13px] font-extrabold transition cursor-pointer">
+                    Nanti Saja
+                </button>
+                <button type="button" id="btn-apk-promo-download"
+                    class="flex-[1.5] h-11 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-[0.98] text-white text-[13px] font-black shadow-lg shadow-amber-500/25 flex items-center justify-center gap-2 transition cursor-pointer">
+                    <i class="fa-brands fa-android text-base"></i>
+                    <span>${hasLink ? 'Download APK' : 'Unduh APK'}</span>
+                </button>
+            </div>
+
+            <label class="mt-4 inline-flex items-center justify-center gap-2 text-[11px] font-semibold text-slate-400 cursor-pointer select-none">
+                <input type="checkbox" id="chk-apk-promo-hide-today" class="w-3.5 h-3.5 rounded border-slate-300 text-amber-500 focus:ring-amber-400" />
+                <span>Jangan tampilkan lagi hari ini</span>
+            </label>
+        </div>
+    `;
+
+    document.body.appendChild(wrap);
+
+    const getHideFlag = () => Boolean(wrap.querySelector('#chk-apk-promo-hide-today')?.checked);
+    wrap.querySelector('#btn-apk-promo-exit')?.addEventListener('click', () => closeApkDownloadPopup(getHideFlag()));
+    wrap.querySelector('#btn-apk-promo-later')?.addEventListener('click', () => closeApkDownloadPopup(getHideFlag()));
+    wrap.addEventListener('click', (e) => {
+        if (e.target === wrap) closeApkDownloadPopup(getHideFlag());
+    });
+
+    wrap.querySelector('#btn-apk-promo-download')?.addEventListener('click', () => {
+        const latestUrl = getEffectiveApkDownloadUrl();
+        if (latestUrl) {
+            const a = document.createElement('a');
+            a.href = latestUrl;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            notify('Membuka tautan unduhan APK Mainstay POS...', 'success');
+            closeApkDownloadPopup(true);
+            return;
+        }
+        const noteEl = wrap.querySelector('#apk-promo-link-note');
+        if (noteEl) noteEl.classList.remove('hidden');
+        notify('Tautan APK belum diatur di Setting Toko.', 'info');
+    });
+}
+
+function maybeShowWebApkDownloadPopup() {
+    if (getNative()) return;
+    try {
+        if (sessionStorage.getItem(APK_POPUP_SESSION_KEY) === '1') return;
+        if (localStorage.getItem(APK_POPUP_DISMISS_DATE_KEY) === getTodayDateKey()) return;
+    } catch (_) {}
+
+    setTimeout(() => {
+        if (getNative()) return;
+        if (!isApkPromoPopupEnabled()) return;
+        // Jangan ganggu jika user sudah membuka modal login/dashboard lain
+        const ownerDash = document.getElementById('owner-dashboard');
+        const staffDash = document.getElementById('staff-dashboard');
+        const isOwnerOpen = ownerDash && !ownerDash.classList.contains('hidden');
+        const isStaffOpen = staffDash && !staffDash.classList.contains('hidden');
+        if (isOwnerOpen || isStaffOpen) return;
+        openApkDownloadPopup(false);
+    }, 1100);
 }
 
 export function initAndroidApkBridge() {
-    const native = getNative();
-    if (!native) return;
+    window.openApkDownloadPopup = openApkDownloadPopup;
+    window.openAndroidApkSettingsModal = openAndroidApkSettingsModal;
 
+    // Pastikan tombol mengambang lama di halaman self-order selalu dibersihkan
+    const staleBadge = document.getElementById('btn-android-apk-settings');
+    if (staleBadge) staleBadge.remove();
+
+    const native = getNative();
+    if (!native) {
+        // Mode Web / PWA: tampilkan pop-up rekomendasi download APK secara elegan
+        window.isAndroidApk = () => false;
+        maybeShowWebApkDownloadPopup();
+        return;
+    }
+
+    // Mode Native Android APK (Capacitor)
     document.documentElement.classList.add('is-android-apk');
     window.isAndroidApk = () => true;
-    window.openAndroidApkSettingsModal = openAndroidApkSettingsModal;
 
     const applyPatches = () => {
         patchBluetoothPrinterForAndroid(native);
@@ -377,7 +544,6 @@ export function initAndroidApkBridge() {
 
     applyPatches();
     patchDataDownloadsForAndroid(native);
-    mountCompactApkBadge();
 
     // Re-apply after app.js registers global print helpers
     setTimeout(applyPatches, 600);
