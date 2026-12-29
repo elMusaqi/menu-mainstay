@@ -1044,6 +1044,11 @@ function computePayrollRows(monthStr, logs) {
         const isPaid = ov.paymentStatus === 'lunas';
         const note = String(ov.note || '').trim();
         const roleLabel = String(staffMeta.role || staffMeta.jabatan || '').trim();
+        const staffWa = String(staffMeta.wa || staffMeta.phone || staffMeta.hp || '').trim();
+        const monthlyOvOnly = cfg.staffOverrides?.[getStaffOverrideKey(name, safeMonth)] || {};
+        const paymentProof = (monthlyOvOnly.paymentProof && monthlyOvOnly.paymentProof.dataUrl)
+            ? monthlyOvOnly.paymentProof
+            : null;
 
         const isMonthlyMode = monthlyFixed > 0;
         const baseSalary = Math.round(isMonthlyMode ? monthlyFixed : (hadirDays * dailyWage));
@@ -1095,7 +1100,9 @@ function computePayrollRows(monthStr, logs) {
             totalDeduction,
             netPay,
             isPaid,
-            note
+            note,
+            staffWa,
+            paymentProof
         };
     });
 }
@@ -1173,6 +1180,7 @@ function renderPayrollModal() {
                                     <span class="text-xs sm:text-sm font-black text-slate-900">${esc(r.name)}</span>
                                     <span class="text-[9.5px] font-black uppercase ${r.isMonthlyMode ? 'text-blue-700 bg-blue-50 border border-blue-200' : 'text-amber-700 bg-amber-50 border border-amber-200'} px-1.5 py-0.5 rounded-md">${r.isMonthlyMode ? 'Bulanan' : 'Harian'}</span>
                                     ${r.isPaid ? `<span class="text-[9.5px] font-black uppercase text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-md">Lunas</span>` : ''}
+                                    ${r.paymentProof ? `<span class="text-[9.5px] font-black uppercase text-teal-800 bg-teal-100 border border-teal-200 px-1.5 py-0.5 rounded-md"><i class="fa-solid fa-paperclip mr-0.5"></i>Bukti</span>` : ''}
                                     <span class="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full tabular-nums">${r.hadirDays} hr hadir</span>
                                     ${r.lateCount > 0 ? `<span class="text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full tabular-nums">${r.lateCount}x telat</span>` : ''}
                                     ${r.overtimeHours > 0 ? `<span class="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full tabular-nums">+${r.overtimeHours}j lembur</span>` : ''}
@@ -1398,13 +1406,47 @@ function openSlipGajiModal(staffName) {
                     <label class="block text-[10px] font-bold text-slate-500 mb-1">Catatan Slip (Opsional)</label>
                     <input type="text" id="slip-note" value="${esc(row.note)}" placeholder="Cth: Transfer BCA / dibayar tunai" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-medium">
                 </div>
+
+                <div class="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[10.5px] font-black uppercase tracking-wider text-emerald-900"><i class="fa-solid fa-receipt mr-1"></i> Bukti Sudah Bayar</span>
+                        ${row.paymentProof ? `<span class="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-600 text-white">Terlampir</span>` : `<span class="text-[9.5px] font-bold text-slate-500">Opsional</span>`}
+                    </div>
+                    ${row.paymentProof ? `
+                        <div class="flex items-center gap-3 bg-white border border-emerald-200 rounded-xl p-2">
+                            <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.previewSlipPaymentProof(this.dataset.staff)" class="w-16 h-16 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-100 cursor-pointer relative group" title="Klik untuk perbesar bukti">
+                                <img src="${esc(row.paymentProof.dataUrl)}" alt="Bukti bayar" class="w-full h-full object-cover">
+                            </button>
+                            <div class="min-w-0 flex-1">
+                                <p class="text-[11px] font-black text-slate-800 truncate">${esc(row.paymentProof.fileName || 'Bukti Transfer')}</p>
+                                <p class="text-[10px] text-slate-500 mt-0.5">${row.paymentProof.uploadedAt ? new Date(row.paymentProof.uploadedAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</p>
+                                <div class="flex items-center gap-1.5 mt-1.5">
+                                    <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.previewSlipPaymentProof(this.dataset.staff)" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-bold cursor-pointer">Lihat</button>
+                                    <label class="px-2 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-[10px] font-bold cursor-pointer">
+                                        Ganti
+                                        <input type="file" accept="image/*" class="hidden" data-staff="${esc(row.name)}" onchange="window.posProFeatures.uploadSlipPaymentProof(this.dataset.staff, this.files?.[0])">
+                                    </label>
+                                    <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.deleteSlipPaymentProof(this.dataset.staff)" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[10px] font-bold cursor-pointer">Hapus</button>
+                                </div>
+                            </div>
+                        </div>
+                    ` : `
+                        <label class="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-emerald-300 hover:border-emerald-500 bg-white/80 rounded-xl py-3 px-3 cursor-pointer transition text-center">
+                            <i class="fa-solid fa-cloud-arrow-up text-emerald-600 text-lg"></i>
+                            <span class="text-[11px] font-black text-emerald-900">Upload Bukti Transfer / Struk</span>
+                            <span class="text-[10px] text-slate-500">JPG / PNG · otomatis dikompres &amp; set status Lunas</span>
+                            <input type="file" accept="image/*" class="hidden" data-staff="${esc(row.name)}" onchange="window.posProFeatures.uploadSlipPaymentProof(this.dataset.staff, this.files?.[0])">
+                        </label>
+                    `}
+                </div>
+
                 <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.saveStaffPayrollOverride(this.dataset.staff)" class="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black cursor-pointer transition active:scale-95"><i class="fa-solid fa-floppy-disk mr-1.5"></i> Simpan Penyesuaian Slip</button>
             </div>
             <div class="px-4 py-3 border-t border-slate-100 bg-slate-50 grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
                 <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.downloadSlipGajiPdf(this.dataset.staff)" title="Unduh dokumen slip gaji format PDF A4" class="py-2.5 px-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-solid fa-download"></i> Unduh PDF</button>
                 <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.downloadSlipGajiImage(this.dataset.staff)" title="Unduh gambar slip gaji format struk" class="py-2.5 px-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-solid fa-download"></i> Unduh Struk</button>
                 <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.printSlipGaji(this.dataset.staff)" title="Lihat preview lalu cetak struk thermal" class="py-2.5 px-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-solid fa-receipt text-amber-400"></i> Cetak Struk</button>
-                <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.shareSlipGaji(this.dataset.staff)" title="Kirim ringkasan ke WhatsApp" class="py-2.5 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-brands fa-whatsapp"></i> Kirim WA</button>
+                <button type="button" data-staff="${esc(row.name)}" onclick="window.posProFeatures.shareSlipGaji(this.dataset.staff)" title="Kirim draft &amp; gambar struk ke WhatsApp" class="py-2.5 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer flex items-center justify-center gap-1.5 transition active:scale-95"><i class="fa-brands fa-whatsapp"></i> Kirim WA</button>
             </div>
         </div>
     `);
@@ -1500,6 +1542,110 @@ function copyTextFallback(text) {
     }
 }
 
+function compressProofImageFile(file, maxDim = 900, quality = 0.72) {
+    return new Promise((resolve, reject) => {
+        if (!file || !String(file.type || '').startsWith('image/')) {
+            reject(new Error('Pilih file gambar (JPG/PNG/WebP).'));
+            return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+        reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => reject(new Error('Format gambar tidak didukung.'));
+            img.onload = () => {
+                let w = img.naturalWidth || img.width;
+                let h = img.naturalHeight || img.height;
+                if (w > maxDim || h > maxDim) {
+                    const ratio = Math.min(maxDim / w, maxDim / h);
+                    w = Math.max(1, Math.round(w * ratio));
+                    h = Math.max(1, Math.round(h * ratio));
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, w, h);
+                ctx.drawImage(img, 0, 0, w, h);
+                resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+async function uploadSlipPaymentProof(staffName, file) {
+    const targetName = String(staffName || '').trim();
+    if (!targetName || !file) return;
+    notify('Mengompres & menyimpan bukti pembayaran...', 'info');
+    try {
+        const dataUrl = await compressProofImageFile(file, 900, 0.72);
+        const cfg = readPayrollConfig();
+        if (!cfg.staffOverrides) cfg.staffOverrides = {};
+        const mKey = getStaffOverrideKey(targetName, _payrollMonth);
+        cfg.staffOverrides[mKey] = {
+            ...(cfg.staffOverrides[mKey] || {}),
+            paymentStatus: 'lunas',
+            paymentProof: {
+                dataUrl,
+                fileName: String(file.name || 'bukti_transfer.jpg').slice(0, 80),
+                uploadedAt: Date.now()
+            },
+            updatedAt: Date.now()
+        };
+        writePayrollConfig(cfg);
+        renderPayrollModal();
+        openSlipGajiModal(targetName);
+        notify(`Bukti bayar ${targetName} tersimpan & status otomatis Lunas.`, 'success');
+    } catch (err) {
+        notify(err?.message || 'Gagal mengunggah bukti pembayaran.', 'error');
+    }
+}
+
+function deleteSlipPaymentProof(staffName) {
+    const targetName = String(staffName || '').trim();
+    if (!targetName) return;
+    const cfg = readPayrollConfig();
+    const mKey = getStaffOverrideKey(targetName, _payrollMonth);
+    if (cfg.staffOverrides?.[mKey]) {
+        delete cfg.staffOverrides[mKey].paymentProof;
+        cfg.staffOverrides[mKey].updatedAt = Date.now();
+        writePayrollConfig(cfg);
+    }
+    renderPayrollModal();
+    openSlipGajiModal(targetName);
+    notify(`Bukti pembayaran ${targetName} dihapus.`, 'info');
+}
+
+function previewSlipPaymentProof(staffName) {
+    const targetName = String(staffName || '').trim();
+    const row = computePayrollRows(_payrollMonth, _payrollLogsCache).find(r => r.name === targetName);
+    if (!row?.paymentProof?.dataUrl) return;
+    const uploadedStr = row.paymentProof.uploadedAt
+        ? new Date(row.paymentProof.uploadedAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : '-';
+    openOverlay('modal-slip-proof-preview', `
+        <div class="bg-white rounded-3xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div class="bg-slate-900 px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
+                <div class="min-w-0">
+                    <h3 class="text-sm font-black text-white truncate">Bukti Pembayaran · ${esc(row.name)}</h3>
+                    <p class="text-[10.5px] text-slate-300 truncate">${esc(row.paymentProof.fileName || 'Bukti Transfer')} · ${esc(uploadedStr)}</p>
+                </div>
+                <button type="button" onclick="window.posProFeatures.closeOverlay('modal-slip-proof-preview')" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="p-3 bg-slate-950/90 flex-1 overflow-auto flex items-center justify-center">
+                <img src="${esc(row.paymentProof.dataUrl)}" alt="Bukti pembayaran" class="max-w-full max-h-[65dvh] object-contain rounded-xl">
+            </div>
+            <div class="px-4 py-3 border-t border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0">
+                <a href="${esc(row.paymentProof.dataUrl)}" download="Bukti_Bayar_${esc(safeSlipFilename(row.name))}.jpg" class="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black text-center cursor-pointer flex items-center justify-center gap-1.5"><i class="fa-solid fa-download"></i> Unduh Bukti</a>
+                <button type="button" onclick="window.posProFeatures.closeOverlay('modal-slip-proof-preview')" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">Tutup</button>
+            </div>
+        </div>
+    `);
+}
+
 async function shareSlipGaji(staffName) {
     const targetName = String(staffName || '').trim();
     const row = computePayrollRows(_payrollMonth, _payrollLogsCache).find(r => r.name === targetName);
@@ -1508,26 +1654,76 @@ async function shareSlipGaji(staffName) {
         return;
     }
     const text = buildSlipText(row);
+    notify('Menyiapkan draft & gambar struk slip gaji...', 'info');
+    let pngFile = null;
+    let pngBlob = null;
+    let pngDataUrl = '';
+    let fileName = `Struk_${safeSlipFilename(row.name)}.png`;
     try {
-        if (navigator.share) {
-            await navigator.share({ title: `Slip Gaji ${row.name} (${formatPayrollMonthLabel(_payrollMonth)})`, text });
-            return;
+        const res = await captureSlipElementCanvas(targetName, 'receipt');
+        if (res?.canvas) {
+            pngDataUrl = res.canvas.toDataURL('image/png', 1.0);
+            pngBlob = await new Promise(resolve => res.canvas.toBlob(resolve, 'image/png'));
+            if (pngBlob) {
+                pngFile = new File([pngBlob], fileName, { type: 'image/png' });
+            }
         }
-    } catch (err) {
-        if (err && err.name === 'AbortError') return;
+    } catch (_) {}
+
+    if (pngFile && navigator.share) {
+        try {
+            if (!navigator.canShare || navigator.canShare({ files: [pngFile] })) {
+                await navigator.share({
+                    title: `Slip Gaji ${row.name} (${formatPayrollMonthLabel(_payrollMonth)})`,
+                    text,
+                    files: [pngFile]
+                });
+                return;
+            }
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+        }
+    }
+
+    // Fallback: unduh gambar struk + salin draft + buka WhatsApp langsung tanpa halaman perantara
+    if (pngDataUrl) {
+        try {
+            const link = document.createElement('a');
+            link.href = pngDataUrl;
+            link.download = fileName;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+        } catch (_) {}
+    }
+    if (pngBlob && navigator.clipboard && window.ClipboardItem) {
+        try {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+        } catch (_) {}
     }
     try {
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
             await navigator.clipboard.writeText(text);
-            notify('Ringkasan slip gaji disalin! Siap ditempel ke WhatsApp.', 'success');
-            return;
+        } else {
+            copyTextFallback(text);
         }
-    } catch (_) {}
-    if (copyTextFallback(text)) {
-        notify('Ringkasan slip gaji disalin! Siap ditempel ke WhatsApp.', 'success');
-    } else {
-        notify('Gagal menyalin otomatis. Gunakan tombol Cetak Slip.', 'warning');
+    } catch (_) {
+        copyTextFallback(text);
     }
+
+    const cleanWa = typeof window.formatNomorWAInternasional === 'function'
+        ? window.formatNomorWAInternasional(row.staffWa || '')
+        : String(row.staffWa || '').replace(/\D/g, '');
+    if (typeof window.openWhatsAppDirect === 'function') {
+        window.openWhatsAppDirect(cleanWa, text);
+    } else {
+        const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+        const waUrl = isMobile
+            ? (cleanWa ? `whatsapp://send?phone=${cleanWa}&text=${encodeURIComponent(text)}` : `whatsapp://send?text=${encodeURIComponent(text)}`)
+            : (cleanWa ? `https://wa.me/${cleanWa}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`);
+        window.open(waUrl, '_blank');
+    }
+    notify('Gambar struk diunduh & draft WA dibuka. Lampirkan gambar struk di chat!', 'success', 4200);
 }
 
 function buildSlipExportCardHtml(row) {
@@ -2200,6 +2396,9 @@ export const posProFeatures = {
     addSlipTaxRow,
     removeSlipCustomRow,
     saveStaffPayrollOverride,
+    uploadSlipPaymentProof,
+    deleteSlipPaymentProof,
+    previewSlipPaymentProof,
     shareSlipGaji,
     downloadSlipGajiPdf,
     downloadSlipGajiImage,

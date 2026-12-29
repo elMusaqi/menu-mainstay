@@ -46940,7 +46940,11 @@ window.kirimStrukShiftWAOwner = () => {
         `* Simpan struk ini sebagai bukti resmi serah terima kasir *\n` +
         `Terima kasih! 🙏`;
 
-    window.open(`https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`, '_blank');
+    if (typeof window.openWhatsAppDirect === 'function') {
+        window.openWhatsAppDirect(cleanWA, pesan);
+    } else {
+        window.open(`https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`, '_blank');
+    }
 };
 
 window.downloadStrukShift = async () => {
@@ -47143,24 +47147,40 @@ window.captureShiftReceiptPngFile = async (d) => {
     }
 };
 
+window.buildWhatsAppDirectUrl = (rawPhone, pesan) => {
+    const cleanPhone = (typeof window.formatNomorWAInternasional === 'function'
+        ? window.formatNomorWAInternasional(rawPhone || '')
+        : String(rawPhone || '')).replace(/\D/g, '');
+    const encoded = encodeURIComponent(String(pesan || ''));
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    if (isMobile) {
+        return cleanPhone
+            ? `whatsapp://send?phone=${cleanPhone}&text=${encoded}`
+            : `whatsapp://send?text=${encoded}`;
+    }
+    return cleanPhone
+        ? `https://wa.me/${cleanPhone}?text=${encoded}`
+        : `https://wa.me/?text=${encoded}`;
+};
+
+window.openWhatsAppDirect = (rawPhone, pesan) => {
+    const url = window.buildWhatsAppDirectUrl(rawPhone, pesan);
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    if (isMobile && url.startsWith('whatsapp://')) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => a.remove(), 400);
+        return url;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return url;
+};
+
 window.sendShiftReceiptAndDraftToOwnerWA = async ({ d, cleanWA, pesan, preCaptured = null }) => {
     const cap = preCaptured || await window.captureShiftReceiptPngFile(d);
-    if (cap?.file && navigator.share) {
-        try {
-            if (!navigator.canShare || navigator.canShare({ files: [cap.file] })) {
-                await navigator.share({
-                    title: `Rekap Tutup Shift - ${d?.kasir || 'Kasir'}`,
-                    text: pesan,
-                    files: [cap.file]
-                });
-                return { sharedWithFile: true, imageDownloaded: true };
-            }
-        } catch (err) {
-            if (err && err.name === 'AbortError') {
-                return { sharedWithFile: false, cancelled: true, imageDownloaded: false };
-            }
-        }
-    }
     let imageDownloaded = false;
     if (cap?.dataUrl) {
         try {
@@ -47178,8 +47198,9 @@ window.sendShiftReceiptAndDraftToOwnerWA = async ({ d, cleanWA, pesan, preCaptur
             await navigator.clipboard.write([new ClipboardItem({ 'image/png': cap.blob })]);
         } catch (e) {}
     }
-    window.open(`https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`, '_blank');
-    return { sharedWithFile: false, imageDownloaded };
+    // Buka langsung aplikasi WhatsApp dengan draft teks tanpa halaman perantara api.whatsapp.com
+    window.openWhatsAppDirect(cleanWA, pesan);
+    return { sharedWithFile: false, imageDownloaded, openedDirect: true };
 };
 
 window.kirimRekapShiftWaOwner = async () => {
@@ -47697,7 +47718,11 @@ window.kirimStrukStokWAOwner = () => {
         `* Simpan struk ini sebagai arsip kontrol stok fisik *\n` +
         `Terima kasih! 🙏`;
 
-    window.open(`https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`, '_blank');
+    if (typeof window.openWhatsAppDirect === 'function') {
+        window.openWhatsAppDirect(cleanWA, pesan);
+    } else {
+        window.open(`https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`, '_blank');
+    }
 };
 
 window.downloadStrukStok = async () => {
@@ -48145,7 +48170,9 @@ window.eksekusiKirimLaporanHarianOtomatis = async (options = { isManual: false }
             ? window.formatNomorWAInternasional(ownerInfo.noWA || '08977099557')
             : (ownerInfo.noWA || '628977099557').replace(/\D/g, '');
 
-        const waUrl = `https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`;
+        const waUrl = typeof window.buildWhatsAppDirectUrl === 'function'
+            ? window.buildWhatsAppDirectUrl(cleanWA, pesan)
+            : `https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`;
 
         window._activeDailyReportData = {
             data: data,
@@ -48379,7 +48406,9 @@ window.bukaModalPreviewLaporanHarian = () => {
         ? window.formatNomorWAInternasional(ownerInfo.noWA || '08977099557')
         : (ownerInfo.noWA || '628977099557').replace(/\D/g, '');
 
-    const waUrl = `https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`;
+    const waUrl = typeof window.buildWhatsAppDirectUrl === 'function'
+        ? window.buildWhatsAppDirectUrl(cleanWA, pesan)
+        : `https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`;
 
     window._activeDailyReportData = {
         data: data,
@@ -61404,7 +61433,11 @@ Saya ingin meminta izin untuk *pulang lebih awal* dari shift saya hari ini.
 
 Mohon persetujuannya ya Bos. Terima kasih! 🙏`;
 
-    window.open(`https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`, '_blank');
+    if (typeof window.openWhatsAppDirect === 'function') {
+        window.openWhatsAppDirect(cleanWA, pesan);
+    } else {
+        window.open(`https://wa.me/${cleanWA}?text=${encodeURIComponent(pesan)}`, '_blank');
+    }
 };
 
 window.handleUploadBuktiIzin = (event) => {
@@ -61848,8 +61881,19 @@ window.renderDaftarPreOrder = () => {
                     <button type="button" onclick="window.printStrukPesanan('${escPreHtml(ordId)}')" class="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-[11px] transition active:scale-95 cursor-pointer" title="Cetak Struk Pre-Order">
                         <i class="fa-solid fa-print"></i>
                     </button>
+                    ${order.paymentProofUrl ? `
+                        <button type="button" onclick="window.previewBuktiBayarPreOrder('${escPreHtml(ordId)}')" class="px-2.5 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl font-black text-[11px] transition active:scale-95 cursor-pointer flex items-center gap-1 whitespace-nowrap" title="Lihat Bukti Pembayaran">
+                            <i class="fa-solid fa-paperclip"></i>
+                            <span>Bukti</span>
+                        </button>
+                    ` : ''}
                 </div>` : `
-                <div class="flex items-center justify-end gap-1.5 pt-0.5">
+                <div class="flex items-center justify-end gap-1.5 pt-0.5 flex-wrap">
+                    ${order.paymentProofUrl ? `
+                        <button type="button" onclick="window.previewBuktiBayarPreOrder('${escPreHtml(ordId)}')" class="px-3 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl font-black text-[11px] transition active:scale-95 cursor-pointer flex items-center gap-1.5">
+                            <i class="fa-solid fa-paperclip"></i> Lihat Bukti
+                        </button>
+                    ` : ''}
                     <button type="button" onclick="window.printStrukPesanan('${escPreHtml(ordId)}')" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-[11px] transition active:scale-95 cursor-pointer flex items-center gap-1.5">
                         <i class="fa-solid fa-print"></i> Cetak Struk
                     </button>
@@ -61887,7 +61931,92 @@ window.kirimBuktiWaPreOrderDirect = async (orderId) => {
         hp = hp.replace(/[^0-9]/g, '');
         if (hp.startsWith('0')) hp = '62' + hp.substring(1);
     }
-    window.open(`https://wa.me/${hp}?text=${encodeURIComponent(draft)}`, '_blank');
+    if (typeof window.openWhatsAppDirect === 'function') {
+        window.openWhatsAppDirect(hp, draft);
+    } else {
+        window.open(`https://wa.me/${hp}?text=${encodeURIComponent(draft)}`, '_blank');
+    }
+};
+
+window.compressOrderPaymentProof = (file, maxDim = 900, quality = 0.72) => {
+    return new Promise((resolve, reject) => {
+        if (!file || !String(file.type || '').startsWith('image/')) {
+            reject(new Error('Pilih file gambar (JPG/PNG/WebP).'));
+            return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+        reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => reject(new Error('Format gambar tidak didukung.'));
+            img.onload = () => {
+                let w = img.naturalWidth || img.width;
+                let h = img.naturalHeight || img.height;
+                if (w > maxDim || h > maxDim) {
+                    const ratio = Math.min(maxDim / w, maxDim / h);
+                    w = Math.max(1, Math.round(w * ratio));
+                    h = Math.max(1, Math.round(h * ratio));
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, w, h);
+                ctx.drawImage(img, 0, 0, w, h);
+                resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+    });
+};
+
+window.previewBuktiBayarPreOrder = (orderId) => {
+    let order = (globalOrders && globalOrders[orderId]) || null;
+    if (!order && globalOrders) {
+        const entry = Object.entries(globalOrders).find(([, o]) => o && (
+            o.orderId === orderId || o.id === orderId || o.firebaseKey === orderId ||
+            String(o.orderId || '').toUpperCase() === String(orderId).toUpperCase()
+        ));
+        if (entry) order = entry[1];
+    }
+    if (!order) {
+        try {
+            const cached = window.safeStorageGetJson('mainstay_offline_orders', []);
+            order = cached.find(o => o && ((o.orderId || o.id) === orderId || o.firebaseKey === orderId));
+        } catch (e) {}
+    }
+    if (!order?.paymentProofUrl) {
+        window.tampilkanNotifikasi?.('Belum ada gambar bukti bayar pada pesanan ini.', 'info');
+        return;
+    }
+    const esc = (v) => dialogService.escapeHtml(v);
+    const code = order.orderId || order.id || orderId;
+    const uploadedAt = order.paymentProofAt
+        ? new Date(order.paymentProofAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : '-';
+    document.getElementById('modal-preview-bukti-preorder')?.remove();
+    const html = `
+    <div id="modal-preview-bukti-preorder" class="fixed inset-0 z-[720] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 fade-in" onclick="if(event.target===this)this.remove()">
+        <div class="bg-white rounded-3xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div class="bg-slate-900 px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
+                <div class="min-w-0">
+                    <h3 class="text-sm font-black text-white truncate">Bukti Bayar · #${esc(code)}</h3>
+                    <p class="text-[10.5px] text-slate-300 truncate">${esc(order.paymentProofName || 'Bukti Transfer')} · ${esc(uploadedAt)}</p>
+                </div>
+                <button type="button" onclick="document.getElementById('modal-preview-bukti-preorder')?.remove()" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="p-3 bg-slate-950/90 flex-1 overflow-auto flex items-center justify-center">
+                <img src="${esc(order.paymentProofUrl)}" alt="Bukti pembayaran" class="max-w-full max-h-[65dvh] object-contain rounded-xl">
+            </div>
+            <div class="px-4 py-3 border-t border-slate-200 bg-white flex items-center gap-2 shrink-0">
+                <a href="${esc(order.paymentProofUrl)}" download="Bukti_Bayar_${esc(String(code).replace(/[^a-zA-Z0-9_-]/g, '_'))}.jpg" class="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black text-center flex items-center justify-center gap-1.5"><i class="fa-solid fa-download"></i> Unduh Bukti</a>
+                <button type="button" onclick="document.getElementById('modal-preview-bukti-preorder')?.remove()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">Tutup</button>
+            </div>
+        </div>
+    </div>`;
+    document.body.insertAdjacentHTML('beforeend', html);
 };
 
 window.konfirmasiPembayaranPreOrder = (orderId, onConfirmedCb = null) => {
@@ -61953,6 +62082,20 @@ window.konfirmasiPembayaranPreOrder = (orderId, onConfirmedCb = null) => {
                     <label class="block text-[10px] font-black text-slate-600 uppercase mb-1">Catatan Verifikasi (Opsional)</label>
                     <input type="text" id="prepay-note" placeholder="Cth: Bukti transfer / mutasi QRIS sudah dicek" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 outline-none focus:border-emerald-500">
                 </div>
+                <div class="space-y-1.5">
+                    <label class="block text-[10px] font-black text-slate-600 uppercase">Upload Bukti Transfer / Bayar (Opsional)</label>
+                    <label id="prepay-proof-drop" class="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-emerald-300 hover:border-emerald-500 bg-emerald-50/40 rounded-xl py-2.5 px-3 cursor-pointer transition text-center">
+                        <i class="fa-solid fa-cloud-arrow-up text-emerald-600 text-base"></i>
+                        <span class="text-[11px] font-black text-emerald-900">Pilih Gambar Bukti Transfer</span>
+                        <span class="text-[10px] text-slate-500">JPG / PNG · otomatis dikompres</span>
+                        <input type="file" id="prepay-proof-file" accept="image/*" class="hidden">
+                    </label>
+                    <div id="prepay-proof-preview" class="hidden flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-2">
+                        <img id="prepay-proof-img" src="" alt="Preview bukti" class="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0">
+                        <span id="prepay-proof-name" class="text-[11px] font-bold text-slate-700 truncate flex-1"></span>
+                        <button type="button" id="prepay-proof-clear" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center text-xs shrink-0 cursor-pointer" title="Hapus gambar"><i class="fa-solid fa-trash-can"></i></button>
+                    </div>
+                </div>
             </div>
 
             <div class="flex items-center gap-2 pt-1">
@@ -61964,6 +62107,50 @@ window.konfirmasiPembayaranPreOrder = (orderId, onConfirmedCb = null) => {
         </div>
     </div>`;
     document.body.insertAdjacentHTML('beforeend', modalHtml);
+
+    let uploadedProofDataUrl = order.paymentProofUrl || '';
+    let uploadedProofName = order.paymentProofName || '';
+    const proofInput = document.getElementById('prepay-proof-file');
+    const proofPreview = document.getElementById('prepay-proof-preview');
+    const proofImg = document.getElementById('prepay-proof-img');
+    const proofNameEl = document.getElementById('prepay-proof-name');
+    const proofDrop = document.getElementById('prepay-proof-drop');
+    const proofClear = document.getElementById('prepay-proof-clear');
+
+    const syncProofUi = () => {
+        if (uploadedProofDataUrl) {
+            if (proofImg) proofImg.src = uploadedProofDataUrl;
+            if (proofNameEl) proofNameEl.textContent = uploadedProofName || 'bukti_transfer.jpg';
+            proofPreview?.classList.remove('hidden');
+            proofDrop?.classList.add('hidden');
+        } else {
+            if (proofImg) proofImg.src = '';
+            proofPreview?.classList.add('hidden');
+            proofDrop?.classList.remove('hidden');
+        }
+    };
+    syncProofUi();
+
+    proofInput?.addEventListener('change', async (ev) => {
+        const f = ev.target?.files?.[0];
+        if (!f) return;
+        try {
+            const compressed = await window.compressOrderPaymentProof(f, 900, 0.72);
+            uploadedProofDataUrl = compressed;
+            uploadedProofName = String(f.name || 'bukti_transfer.jpg').slice(0, 80);
+            syncProofUi();
+        } catch (err) {
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi(err?.message || 'Gagal memproses gambar bukti.', 'error');
+            }
+        }
+    });
+    proofClear?.addEventListener('click', () => {
+        uploadedProofDataUrl = '';
+        uploadedProofName = '';
+        if (proofInput) proofInput.value = '';
+        syncProofUi();
+    });
 
     const submitBtn = document.getElementById('btn-submit-prepay-confirm');
     if (submitBtn) {
@@ -61984,7 +62171,12 @@ window.konfirmasiPembayaranPreOrder = (orderId, onConfirmedCb = null) => {
                 preOrderConfirmedAt: confirmedAt,
                 paidAt: order.paidAt || confirmedAt,
                 originalTimestamp: preservedTs,
-                ...(noteChosen ? { preOrderPaymentNote: noteChosen } : {})
+                ...(noteChosen ? { preOrderPaymentNote: noteChosen } : {}),
+                ...(uploadedProofDataUrl ? {
+                    paymentProofUrl: uploadedProofDataUrl,
+                    paymentProofName: uploadedProofName || 'bukti_transfer.jpg',
+                    paymentProofAt: confirmedAt
+                } : {})
             };
 
             Object.assign(order, patch);

@@ -1,0 +1,103 @@
+name: Build Mainstay POS APK (Capacitor Android)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "index.html"
+      - "app.js"
+      - "qrMejaGenerator.js"
+      - "src/**"
+      - "public/**"
+      - "package.json"
+      - "vite.config.js"
+      - "capacitor.config.json"
+      - "scripts/patch-android-manifest.mjs"
+      - ".github/workflows/build-apk.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "android-apk"
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Web Dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build Vite Web Bundle (Root Base Path untuk APK)
+        env:
+          VITE_BASE_PATH: /
+        run: npm run build
+
+      - name: Siapkan Capacitor Android Project
+        run: |
+          npm install --no-save --no-audit --no-fund @capacitor/core@^6 @capacitor/android@^6 @capacitor/cli@^6
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+      - name: Konfigurasi Izin Android POS (Kamera, GPS, Notifikasi, Bluetooth, WA)
+        run: node scripts/patch-android-manifest.mjs
+
+      - name: Pasang google-services.json (Opsional dari Secret)
+        env:
+          FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$FIREBASE_GOOGLE_SERVICES_JSON" ]; then
+            echo "$FIREBASE_GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "google-services.json berhasil dipasang."
+          else
+            echo "Secret FIREBASE_GOOGLE_SERVICES_JSON belum disetel (opsional)."
+          fi
+
+      - name: Generate Ikon Aplikasi APK dari Logo Mainstay
+        run: |
+          mkdir -p resources
+          cp public/logo-512.png resources/icon-only.png
+          cp public/pwa-maskable-512x512.png resources/icon-foreground.png
+          cp public/logo-512.png resources/splash.png
+          npx --yes @capacitor/assets generate --android --assetPath resources --iconBackgroundColor '#0f172a' --splashBackgroundColor '#0f172a' || echo "Info: memakai ikon bawaan Capacitor."
+
+      - name: Sync Web Bundle ke Android Project
+        run: npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Siapkan File APK
+        run: |
+          mkdir -p apk-output
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/mainstay-pos-debug.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mainstay-pos-android-apk
+          path: apk-output/mainstay-pos-debug.apk
+          retention-days: 30

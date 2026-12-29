@@ -831,7 +831,7 @@ window.renderPanelQrMeja = async () => {
                                     <label class="block text-[9px] font-black text-indigo-200 uppercase mb-1">Tipe Batch</label>
                                     <select id="qr-batch-mode" onchange="window.toggleQrBatchCustomMode()" class="w-full px-2.5 py-2 rounded-xl bg-slate-900/90 border border-white/20 text-[11px] font-black text-white outline-none focus:border-amber-400">
                                         <option value="range">Rentang No. Meja</option>
-                                        <option value="tanpa_meja">Tanpa Meja (Counter)</option>
+                                        <option value="tanpa_meja">Tanpa Meja (Outlet)</option>
                                     </select>
                                 </div>
                                 <div id="qr-batch-from-wrap">
@@ -1188,7 +1188,7 @@ window.setQrMejaMode = (mode) => {
     if (mode === 'tanpa_meja') {
         window.qrMejaState.nomorMeja = 'Tanpa Meja';
         window.qrMejaState.customNomor = '';
-        window.qrMejaState.noticeText = 'Scan dari HP Anda • Ambil pesanan di kasir/counter saat dipanggil';
+        window.qrMejaState.noticeText = 'Scan dari HP Anda • Ambil pesanan di kasir/outlet saat dipanggil';
     } else {
         window.qrMejaState.nomorMeja = '01';
         window.qrMejaState.customNomor = '';
@@ -1242,7 +1242,7 @@ window.setQrMejaNomor = (no) => {
     window.qrMejaState.mode = isNoTable ? 'tanpa_meja' : 'meja';
 
     window.qrMejaState.noticeText = isNoTable
-        ? 'Scan dari HP Anda • Ambil pesanan di kasir/counter saat dipanggil'
+        ? 'Scan dari HP Anda • Ambil pesanan di kasir/outlet saat dipanggil'
         : 'Apabila sudah order MOHON UNTUK TIDAK PINDAH MEJA';
     const inputNotice = document.getElementById('input-qr-notice');
     if (inputNotice) inputNotice.value = window.qrMejaState.noticeText;
@@ -1397,11 +1397,11 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
     const subHeadline = window.qrMejaState.subHeadline || 'TANPA ANTRI';
     const isNoTable = window.isQrMejaNoTable(tableNo);
     const noticeText = window.qrMejaState.noticeText || (isNoTable
-        ? 'Scan dari HP Anda • Ambil pesanan di kasir/counter saat dipanggil'
+        ? 'Scan dari HP Anda • Ambil pesanan di kasir/outlet saat dipanggil'
         : 'Apabila sudah order MOHON UNTUK TIDAK PINDAH MEJA');
     const displayTableNumber = isNoTable ? '' : String(tableNo).replace(/^meja\s*/i, '').trim();
     const step3Title = isNoTable ? 'AMBIL' : 'DIANTAR';
-    const step3Desc = isNoTable ? 'Di Counter' : 'Ke Meja';
+    const step3Desc = isNoTable ? 'Di Outlet' : 'Ke Meja';
 
     const c = window.getQrMejaActiveColors(template);
 
@@ -1457,7 +1457,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                                 <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tabular-nums">${displayTableNumber}</span>
                             </div>
                         ` : `
-                            <div class="px-3 py-2 rounded-xl text-center shrink-0 font-black text-[8.5px] uppercase tracking-wider" style="background-color:${c.primary}; color:${c.onPrimary};">COUNTER</div>
+                            <div class="px-3 py-2 rounded-xl text-center shrink-0 font-black text-[8.5px] uppercase tracking-wider" style="background-color:${c.primary}; color:${c.onPrimary};">OUTLET</div>
                         `}
                     </div>
                 </div>
@@ -1525,7 +1525,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                             <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tabular-nums">${displayTableNumber}</span>
                         </div>
                     ` : `
-                        <div class="px-3 py-2 rounded-xl font-black text-[8.5px] uppercase tracking-wider shrink-0" style="background-color:${c.accent}; color:${c.onAccent};">COUNTER</div>
+                        <div class="px-3 py-2 rounded-xl font-black text-[8.5px] uppercase tracking-wider shrink-0" style="background-color:${c.accent}; color:${c.onAccent};">OUTLET</div>
                     `}
                 </div>
             </div>
@@ -1572,7 +1572,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                                 <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tabular-nums" style="color:${c.ink};">${displayTableNumber}</span>
                             </div>
                         ` : `
-                            <div class="px-3 py-2 rounded-xl border text-center shrink-0 font-black text-[8.5px] uppercase tracking-wider" style="border-color:${c.primary}; color:${c.primary};">COUNTER</div>
+                            <div class="px-3 py-2 rounded-xl border text-center shrink-0 font-black text-[8.5px] uppercase tracking-wider" style="border-color:${c.primary}; color:${c.primary};">OUTLET</div>
                         `}
                     </div>
                 </div>
@@ -1629,7 +1629,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                             <span class="qr-meja-table-num text-2xl sm:text-3xl font-black leading-none tabular-nums">${displayTableNumber}</span>
                         </div>
                     ` : `
-                        <div class="px-3 py-2 rounded-xl text-center shrink-0 font-black text-[8.5px] uppercase" style="background-color:${c.primary}; color:${c.onPrimary};">COUNTER</div>
+                        <div class="px-3 py-2 rounded-xl text-center shrink-0 font-black text-[8.5px] uppercase" style="background-color:${c.primary}; color:${c.onPrimary};">OUTLET</div>
                     `}
                 </div>
             </div>
@@ -1867,7 +1867,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                         ` : `
                             <div class="px-2.5 py-1.5 rounded-xl text-center shrink-0 flex items-center gap-1" style="background-color:${c.primary}; color:${c.onPrimary};">
                                 <i class="fa-solid fa-qrcode text-[10px]"></i>
-                                <span class="text-[8px] font-black uppercase tracking-wider">Counter</span>
+                                <span class="text-[8px] font-black uppercase tracking-wider">Outlet</span>
                             </div>
                         `}
                     </div>
@@ -1927,7 +1927,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                             <span class="qr-meja-table-num text-2xl font-black leading-none tabular-nums">${displayTableNumber}</span>
                         </div>
                     ` : `
-                        <div class="px-2.5 py-1.5 rounded-xl text-center shrink-0 font-black text-[8px] uppercase" style="background-color:${c.primary}; color:${c.onPrimary};">COUNTER</div>
+                        <div class="px-2.5 py-1.5 rounded-xl text-center shrink-0 font-black text-[8px] uppercase" style="background-color:${c.primary}; color:${c.onPrimary};">OUTLET</div>
                     `}
                 </div>
             </div>
@@ -2092,7 +2092,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                         </div>
                     ` : `
                         <div class="rounded-xl p-2 text-center font-black text-[9px] uppercase tracking-wider" style="background-color:${c.accent}; color:${c.onAccent};">
-                            <i class="fa-solid fa-store mr-1"></i> COUNTER ORDER
+                            <i class="fa-solid fa-store mr-1"></i> OUTLET ORDER
                         </div>
                     `}
                 </div>
@@ -2194,7 +2194,7 @@ function _buildQrMejaCardHtmlRaw(template, tableNo, qrDataUrl, isPrintMode = fal
                     <div class="px-2.5 py-1.5 rounded-xl border text-center shrink-0 flex items-center gap-1 shadow-xs whitespace-nowrap"
                         style="background-color:${c.primary}; color:${c.accent}; border-color:${_hexAlpha(c.accent, 0.5)};">
                         <i class="fa-solid fa-store text-[10px]"></i>
-                        <span class="text-[8px] font-black uppercase tracking-wider">Counter</span>
+                        <span class="text-[8px] font-black uppercase tracking-wider">Outlet</span>
                     </div>
                 `}
             </div>
@@ -2453,7 +2453,7 @@ window.cetakBatchQrMeja = (fromNum, toNum, options = {}) => {
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 6px;">
                     <div>
                         <h2 style="font-size: 13px; font-weight: 900; margin: 0; text-transform: uppercase; color: #0f172a;">
-                            ${isNoTableBatch ? 'Lembar Batch QR Self-Order (Counter / Tembok)' : `Lembar Batch QR Meja ${String(startNum).padStart(2, '0')}–${String(endNum).padStart(2, '0')}`}
+                            ${isNoTableBatch ? 'Lembar Batch QR Self-Order (Outlet / Tembok)' : `Lembar Batch QR Meja ${String(startNum).padStart(2, '0')}–${String(endNum).padStart(2, '0')}`}
                         </h2>
                         <p style="font-size: 9px; color: #475569; margin: 2px 0 0 0;">Format CSS Print Grid A4 (${cols} Kolom • ${chunk.length} Stiker) • Margin aman printer 8mm</p>
                     </div>
@@ -2715,11 +2715,11 @@ window.unduhGambarQrMeja = async () => {
     const subHeadline = window.qrMejaState.subHeadline || 'TANPA ANTRI';
     const isNoTable = window.isQrMejaNoTable(tableNo);
     const noticeText = window.qrMejaState.noticeText || (isNoTable
-        ? 'Scan dari HP Anda • Ambil pesanan di kasir/counter saat dipanggil'
+        ? 'Scan dari HP Anda • Ambil pesanan di kasir/outlet saat dipanggil'
         : 'Apabila sudah order MOHON UNTUK TIDAK PINDAH MEJA');
     const displayTableNumber = isNoTable ? '' : String(tableNo).replace(/^meja\s*/i, '').trim();
     const step3Title = isNoTable ? '3. AMBIL' : '3. DIANTAR';
-    const step3Desc = isNoTable ? 'Pesanan di Counter' : 'Langsung ke Meja';
+    const step3Desc = isNoTable ? 'Pesanan di Outlet' : 'Langsung ke Meja';
 
     try {
         if (typeof window.tampilkanNotifikasi === 'function') {
@@ -2795,7 +2795,7 @@ window.unduhGambarQrMeja = async () => {
             const hSteps = [
                 { num: '1', t: 'SCAN', d: 'Kamera HP' },
                 { num: '2', t: 'BAYAR', d: 'QRIS / Kasir' },
-                { num: '3', t: isNoTable ? 'AMBIL' : 'DIANTAR', d: isNoTable ? 'Di Counter' : 'Ke Meja' }
+                { num: '3', t: isNoTable ? 'AMBIL' : 'DIANTAR', d: isNoTable ? 'Di Outlet' : 'Ke Meja' }
             ];
             hSteps.forEach((st, idx) => {
                 const bx = 48 + idx * 308;
@@ -3040,7 +3040,7 @@ window.unduhGambarQrMeja = async () => {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(910, 985, 238, 96, 24); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = `900 28px ${qrEffFamily}`; ctx.fillText('COUNTER', 1029, 1033);
+                ctx.font = `900 28px ${qrEffFamily}`; ctx.fillText('OUTLET', 1029, 1033);
             }
         }
         // --------------------------------------------------------------------
@@ -3117,7 +3117,7 @@ window.unduhGambarQrMeja = async () => {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(720, 1145, 205, 80, 24); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('COUNTER', 822.5, 1185);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('OUTLET', 822.5, 1185);
             }
         }
         // --------------------------------------------------------------------
@@ -3255,7 +3255,7 @@ window.unduhGambarQrMeja = async () => {
             ctx.font = `700 20px ${qrEffFamily}`;
             ctx.fillText('Kamera HP', 215, 990);
             ctx.fillText('QRIS / Kasir', 500, 990);
-            ctx.fillText(isNoTable ? 'Di Counter' : 'Ke Meja', 785, 990);
+            ctx.fillText(isNoTable ? 'Di Outlet' : 'Ke Meja', 785, 990);
 
             ctx.setLineDash([12, 10]); ctx.strokeStyle = _hexAlpha(c.primary, 0.45); ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(72, 1075); ctx.lineTo(928, 1075); ctx.stroke(); ctx.setLineDash([]);
@@ -3322,7 +3322,7 @@ window.unduhGambarQrMeja = async () => {
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.roundRect(56, 760, 518, 120, 28); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onAccent;
-                ctx.font = `900 36px ${qrEffFamily}`; ctx.fillText('COUNTER ORDER', 315, 820);
+                ctx.font = `900 36px ${qrEffFamily}`; ctx.fillText('OUTLET ORDER', 315, 820);
             }
 
             // Right Panel QR & Notice
@@ -3423,7 +3423,7 @@ window.unduhGambarQrMeja = async () => {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(700, 1152, 214, 88, 20); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('COUNTER', 807, 1196);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('OUTLET', 807, 1196);
             }
         }
         // --------------------------------------------------------------------
@@ -3505,7 +3505,7 @@ window.unduhGambarQrMeja = async () => {
                 ctx.fillStyle = c.accent;
                 ctx.beginPath(); ctx.roundRect(880, 960, 248, 100, 24); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onAccent;
-                ctx.font = `900 30px ${qrEffFamily}`; ctx.fillText('COUNTER', 1004, 1010);
+                ctx.font = `900 30px ${qrEffFamily}`; ctx.fillText('OUTLET', 1004, 1010);
             }
         }
         // --------------------------------------------------------------------
@@ -3574,7 +3574,7 @@ window.unduhGambarQrMeja = async () => {
                 ctx.strokeStyle = c.primary; ctx.lineWidth = 4;
                 ctx.beginPath(); ctx.roundRect(694, 1152, 220, 88, 20); ctx.stroke();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.primary;
-                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('COUNTER', 804, 1196);
+                ctx.font = `900 26px ${qrEffFamily}`; ctx.fillText('OUTLET', 804, 1196);
             }
         }
         // --------------------------------------------------------------------
@@ -3659,7 +3659,7 @@ window.unduhGambarQrMeja = async () => {
                 ctx.fillStyle = c.primary;
                 ctx.beginPath(); ctx.roundRect(712, 1172, 212, 76, 20); ctx.fill();
                 ctx.textAlign = 'center'; ctx.fillStyle = c.onPrimary;
-                ctx.font = `900 25px ${qrEffFamily}`; ctx.fillText('COUNTER', 818, 1210);
+                ctx.font = `900 25px ${qrEffFamily}`; ctx.fillText('OUTLET', 818, 1210);
             }
         }
         // --------------------------------------------------------------------
@@ -3820,7 +3820,7 @@ window.unduhGambarQrMeja = async () => {
                 ctx.textBaseline = 'middle';
                 ctx.fillStyle = c.accent;
                 ctx.font = `900 30px ${qrEffFamily}`;
-                ctx.fillText('COUNTER', 1006.5, 969);
+                ctx.fillText('OUTLET', 1006.5, 969);
             }
         }
 
