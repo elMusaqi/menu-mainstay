@@ -2,9 +2,15 @@ package com.mainstaydrink.pos;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
@@ -12,6 +18,7 @@ import android.webkit.DownloadListener;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
+import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
@@ -27,6 +34,8 @@ public class MainActivity extends BridgeActivity {
 
     private PosBridge posBridge;
     private boolean bridgeAttached = false;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -44,15 +53,139 @@ public class MainActivity extends BridgeActivity {
     public void onStart() {
         super.onStart();
         attachPosBridgeIfReady();
+        registerNetworkMonitor();
+    }
+
+    @Override
+    public void onDestroy() {
+        unregisterNetworkMonitor();
+        super.onDestroy();
     }
 
     @Override
     public void onBackPressed() {
-        if (this.bridge != null && this.bridge.getWebView() != null && this.bridge.getWebView().canGoBack()) {
-            this.bridge.getWebView().goBack();
-        } else {
-            // Minimalkan ke belakang layar agar POS tetap berjalan & menerima pesanan
-            moveTaskToBack(true);
+        WebView webView = (this.bridge != null) ? this.bridge.getWebView() : null;
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+            return;
+        }
+        if (webView != null) {
+            webView.evaluateJavascript(
+                    "(function(){ if (typeof window.__handleAndroidBackPress === 'function') { window.__handleAndroidBackPress(); return true; } return false; })()",
+                    value -> {
+                        if (!"true".equals(value)) {
+                            showNativeExitDialog();
+                        }
+                    }
+            );
+            return;
+        }
+        showNativeExitDialog();
+    }
+
+    private void showNativeExitDialog() {
+        runOnUiThread(() -> {
+            if (isFinishing()) return;
+            new AlertDialog.Builder(this)
+                    .setTitle("Keluar dari Aplikasi?")
+                    .setMessage("Pastikan semua pesanan sudah tersimpan. Aplikasi akan ditutup.")
+                    .setNegativeButton("Batal", null)
+                    .setPositiveButton("Keluar", (dialog, which) -> exitAppCompletely())
+                    .show();
+        });
+    }
+
+    public void exitAppCompletely() {
+        try {
+            stopService(new Intent(this, PosBackgroundService.class));
+        } catch (Exception ignored) {
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                finishAndRemoveTask();
+            } else {
+                finishAffinity();
+            }
+        } catch (Exception ignored) {
+            finish();
+        }
+    }
+
+    private boolean isCurrentlyOnline() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network network = cm.getActiveNetwork();
+                if (network == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            } else {
+                @SuppressWarnings("deprecation")
+                NetworkInfo ni = cm.getActiveNetworkInfo();
+                return ni != null && ni.isConnected();
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void applyWebViewCacheMode(boolean online) {
+        runOnUiThread(() -> {
+            try {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    WebSettings ws = this.bridge.getWebView().getSettings();
+                    ws.setCacheMode(online ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void notifyWebNetworkState(boolean online) {
+        applyWebViewCacheMode(online);
+        runOnUiThread(() -> {
+            try {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    this.bridge.getWebView().evaluateJavascript(
+                            "if (typeof window.__onAndroidNetworkChange === 'function') window.__onAndroidNetworkChange(" + (online ? "true" : "false") + ");",
+                            null
+                    );
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void registerNetworkMonitor() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || networkCallback != null) return;
+        try {
+            connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (connectivityManager == null) return;
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(@NonNull Network network) {
+                    notifyWebNetworkState(true);
+                }
+
+                @Override
+                public void onLost(@NonNull Network network) {
+                    notifyWebNetworkState(isCurrentlyOnline());
+                }
+            };
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
+        } catch (Exception ignored) {
+            networkCallback = null;
+        }
+    }
+
+    private void unregisterNetworkMonitor() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && connectivityManager != null && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) {
+            }
+            networkCallback = null;
         }
     }
 
@@ -122,6 +255,7 @@ public class MainActivity extends BridgeActivity {
         settings.setDatabaseEnabled(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setCacheMode(isCurrentlyOnline() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
 
         posBridge = new PosBridge(this, webView);
         webView.addJavascriptInterface(posBridge, "AndroidPOS");

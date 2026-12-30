@@ -11,7 +11,7 @@
   "launch_handler": {
     "client_mode": ["focus-existing", "auto"]
   },
-  "background_color": "#0f172a",
+  "background_color": "#ffffff",
   "theme_color": "#f59e0b",
   "orientation": "any",
   "icons": [

@@ -58,6 +58,17 @@ export default defineConfig(({ command }) => {
   base: basePath,
   plugins: [
     mainstayWebhookPlugin(),
+    {
+      name: 'skip-large-app-js-dev-sourcemap',
+      apply: 'serve',
+      enforce: 'post',
+      transform(code, id) {
+        if (id.split('?')[0].endsWith('/app.js')) {
+          return { code, map: { mappings: '' } };
+        }
+        return null;
+      }
+    },
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: false,
@@ -70,7 +81,9 @@ export default defineConfig(({ command }) => {
         globPatterns: [
           'index.html',
           'assets/index-*.js',
-          'assets/*.css',
+          'assets/vite-preload-*.js',
+          'assets/workbox-window*.js',
+          'vendor/*.js',
           'fontawesome/css/*.css',
           'fontawesome/webfonts/*.woff2',
           'manifest.json',
@@ -81,7 +94,8 @@ export default defineConfig(({ command }) => {
           'apple-touch-icon.png',
           'banner*.png',
           'qris-mainstay.png',
-          'notif-mainstay.mp3'
+          'notif-mainstay.mp3',
+          'mainstay-drink.mp3'
         ],
         globIgnores: [
           'assets/aistudio/**',

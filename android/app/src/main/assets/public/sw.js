@@ -79,10 +79,22 @@ define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "8133dc2ced04b87b77ab666367064eb4"
+    "revision": "607e39e889d7b03bdda67a09ac1a58fd"
   }, {
-    "url": "assets/index-w0KDluYo.js",
+    "url": "assets/index-CfoM8qRD.js",
     "revision": null
+  }, {
+    "url": "assets/vite-preload-D7HrI6pR.js",
+    "revision": null
+  }, {
+    "url": "assets/workbox-window.prod.es5-BqEJf4Xk.js",
+    "revision": null
+  }, {
+    "url": "vendor/tailwindcss.js",
+    "revision": "7a614b9a197e532c00d09a23b0996b5f"
+  }, {
+    "url": "vendor/html2canvas.min.js",
+    "revision": "d7530aa0b7587e627484c49fdf8f13f2"
   }, {
     "url": "fontawesome/css/all.min.css",
     "revision": "42676d44cf5ec5b916ec6e09ae313734"
@@ -100,22 +112,22 @@ define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
     "revision": "6ec5376d46cdaf5528db98a01e8ebf25"
   }, {
     "url": "manifest.json",
-    "revision": "03b643c5b393391a8c87be4eaf7feb31"
+    "revision": "3555a5d05a16cfc99ae22224a5f694b4"
   }, {
     "url": "sw-custom.js",
-    "revision": "58e7c5727dd2570c9de8ef55a4b1cee8"
+    "revision": "e6c5e22bf0198f3ee4460bda8cb68598"
   }, {
     "url": "logo-192.png",
-    "revision": "4dff1c5c5fde29ac5c836686f3191c22"
+    "revision": "328a84b2d7e5a658b5fad26efa347170"
   }, {
     "url": "logo-512.png",
-    "revision": "92df11c2e07a2272de82a7e1f3c14478"
+    "revision": "8bb2a52d0c1a7536cefca6972adc666b"
   }, {
     "url": "pwa-maskable-512x512.png",
-    "revision": "094c20c188c68920c73d821626db9668"
+    "revision": "da6a4d5380d801a5cf12730a9ec83452"
   }, {
     "url": "apple-touch-icon.png",
-    "revision": "d018ea9624f59fe5f96bf0df160d05f7"
+    "revision": "b5b7f9ac5e66b086f60d34e37ee7bba0"
   }, {
     "url": "banner2-mainstay.png",
     "revision": "60d58e5ad096d3ea0668532c71b0e031"
@@ -124,10 +136,13 @@ define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
     "revision": "6e8a3e738bd1d939b52fa1550939bbc1"
   }, {
     "url": "qris-mainstay.png",
-    "revision": "e28b2e4451fae0362ea662c08b2280f9"
+    "revision": "43ec8561b5b36c0c99850bcfaabc7562"
   }, {
     "url": "notif-mainstay.mp3",
-    "revision": "a3a04384a8eb479665710c4d0a68bc5b"
+    "revision": "dd17d701afeae952f37d4abe88c8e3a0"
+  }, {
+    "url": "mainstay-drink.mp3",
+    "revision": "3c5ff8b29e6e60acb9b47ceac01dca24"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {

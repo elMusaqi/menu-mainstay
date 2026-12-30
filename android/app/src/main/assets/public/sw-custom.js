@@ -13,6 +13,7 @@ function isMenuCatalogSWRRequest(request) {
   if (!request || request.method !== 'GET') return false;
   try {
     const url = new URL(request.url);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
     const isFirebaseJson =
       (url.hostname.includes('firebasedatabase.app') || url.hostname.includes('firebaseio.com')) &&
       MENU_SWR_PATH_REGEX.test(url.pathname);
@@ -29,6 +30,7 @@ function isMenuImageSWRRequest(request) {
   if (!request || request.method !== 'GET') return false;
   try {
     const url = new URL(request.url);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
     if (request.destination === 'image') return true;
     if (url.hostname.includes('firebasestorage.googleapis.com') && MENU_IMG_EXT_REGEX.test(url.pathname)) return true;
     return url.origin === self.location.origin && MENU_IMG_EXT_REGEX.test(url.pathname);

@@ -11,6 +11,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -67,6 +71,7 @@ public class PosBridge {
             info.put("sdkInt", Build.VERSION.SDK_INT);
             info.put("backgroundRunning", PosBackgroundService.isRunning);
             info.put("ignoringBatteryOptimizations", isIgnoringBatteryOptimizations());
+            info.put("online", isNetworkConnected());
         } catch (Exception ignored) {
         }
         return info.toString();
@@ -346,6 +351,31 @@ public class PosBridge {
     @JavascriptInterface
     public void minimizeToBackground() {
         activity.runOnUiThread(() -> activity.moveTaskToBack(true));
+    }
+
+    @JavascriptInterface
+    public void exitApp() {
+        activity.runOnUiThread(activity::exitAppCompletely);
+    }
+
+    @JavascriptInterface
+    public boolean isNetworkConnected() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network network = cm.getActiveNetwork();
+                if (network == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            } else {
+                @SuppressWarnings("deprecation")
+                NetworkInfo ni = cm.getActiveNetworkInfo();
+                return ni != null && ni.isConnected();
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     @JavascriptInterface

@@ -381,9 +381,19 @@ function isApkPromoPopupEnabled() {
 
 function closeApkDownloadPopup(dontShowToday = false) {
     const modal = document.getElementById('modal-apk-download-promo');
-    if (modal) {
-        modal.classList.add('opacity-0');
-        setTimeout(() => modal.remove(), 180);
+    if (modal && !modal.dataset.closing) {
+        modal.dataset.closing = '1';
+        modal.classList.remove('apk-promo-backdrop-in');
+        modal.classList.add('apk-promo-backdrop-out');
+        const card = modal.querySelector('#apk-promo-card');
+        if (card) {
+            card.classList.remove('apk-promo-card-in');
+            card.classList.add('apk-promo-card-out');
+        }
+        if (modal._escHandler) {
+            document.removeEventListener('keydown', modal._escHandler);
+        }
+        setTimeout(() => modal.remove(), 210);
     }
     try {
         sessionStorage.setItem(APK_POPUP_SESSION_KEY, '1');
@@ -407,44 +417,44 @@ function openApkDownloadPopup(force = false) {
 
     const wrap = document.createElement('div');
     wrap.id = 'modal-apk-download-promo';
-    wrap.className = 'fixed inset-0 z-[9990] bg-slate-950/55 backdrop-blur-sm flex items-center justify-center p-4 transition-opacity duration-200';
+    wrap.className = 'apk-promo-backdrop-in fixed inset-0 z-[9990] bg-slate-950/55 backdrop-blur-sm flex items-center justify-center p-4';
     wrap.setAttribute('role', 'dialog');
     wrap.setAttribute('aria-modal', 'true');
     wrap.setAttribute('aria-labelledby', 'apk-promo-title');
     wrap.innerHTML = `
-        <div class="relative w-full max-w-[360px] bg-white rounded-[28px] shadow-[0_24px_60px_rgba(15,23,42,0.28)] border border-slate-100 overflow-hidden px-6 pt-7 pb-6 text-center">
+        <div id="apk-promo-card" class="apk-promo-card-in relative w-full max-w-[360px] bg-white rounded-[28px] shadow-[0_24px_60px_rgba(15,23,42,0.28)] border border-slate-100 overflow-hidden px-6 pt-7 pb-6 text-center">
             <button type="button" id="btn-apk-promo-exit" aria-label="Tutup"
-                class="absolute top-4 right-4 w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-500 hover:text-slate-800 flex items-center justify-center transition cursor-pointer">
+                class="absolute top-4 right-4 w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 hover:rotate-90 active:scale-95 text-slate-500 hover:text-slate-800 flex items-center justify-center transition-all duration-200 cursor-pointer">
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
                     <path d="M6 6l12 12M18 6L6 18"/>
                 </svg>
             </button>
 
-            <div class="mx-auto w-20 h-20 rounded-3xl bg-white shadow-[0_10px_30px_rgba(245,158,11,0.22)] ring-4 ring-amber-50 border border-amber-100/80 flex items-center justify-center p-2.5 mb-4">
+            <div class="apk-promo-logo-float mx-auto w-20 h-20 rounded-3xl bg-white ring-4 ring-amber-50 border border-amber-100/80 flex items-center justify-center p-2.5 mb-4">
                 <img src="${storeLogo.replace(/"/g, '&quot;')}" alt="${storeName.replace(/"/g, '&quot;')}" class="w-full h-full object-contain rounded-xl" onerror="this.src='logo-192.png'" />
             </div>
 
-            <h3 id="apk-promo-title" class="text-[19px] font-black text-slate-900 tracking-tight leading-snug">
+            <h3 id="apk-promo-title" class="apk-promo-item-stagger text-[19px] font-black text-slate-900 tracking-tight leading-snug" style="animation-delay: 60ms;">
                 Download Aplikasi Android
             </h3>
-            <p class="text-[12.5px] font-medium text-slate-500 leading-relaxed mt-1.5 px-1">
+            <p class="apk-promo-item-stagger text-[12.5px] font-medium text-slate-500 leading-relaxed mt-1.5 px-1" style="animation-delay: 110ms;">
                 Pasang versi APK <strong>${storeName}</strong> agar pengalaman lebih cepat, praktis, dan stabil di HP Android Anda.
             </p>
 
             <div class="mt-4 rounded-2xl bg-slate-50/90 border border-slate-100 px-4 py-3 text-left space-y-2">
-                <div class="flex items-center gap-2.5 text-[12px] font-semibold text-slate-700">
+                <div class="apk-promo-item-stagger flex items-center gap-2.5 text-[12px] font-semibold text-slate-700" style="animation-delay: 150ms;">
                     <span class="w-5 h-5 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center shrink-0 text-[10px]">
                         <i class="fa-solid fa-bolt"></i>
                     </span>
                     <span>Akses cepat langsung dari layar utama</span>
                 </div>
-                <div class="flex items-center gap-2.5 text-[12px] font-semibold text-slate-700">
+                <div class="apk-promo-item-stagger flex items-center gap-2.5 text-[12px] font-semibold text-slate-700" style="animation-delay: 220ms;">
                     <span class="w-5 h-5 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0 text-[10px]">
                         <i class="fa-solid fa-print"></i>
                     </span>
                     <span>Dukung cetak thermal Bluetooth &amp; notifikasi</span>
                 </div>
-                <div class="flex items-center gap-2.5 text-[12px] font-semibold text-slate-700">
+                <div class="apk-promo-item-stagger flex items-center gap-2.5 text-[12px] font-semibold text-slate-700" style="animation-delay: 290ms;">
                     <span class="w-5 h-5 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center shrink-0 text-[10px]">
                         <i class="fa-solid fa-shield-halved"></i>
                     </span>
@@ -456,19 +466,19 @@ function openApkDownloadPopup(force = false) {
                 Link unduhan APK belum dipasang oleh Owner. Silakan atur link file APK di menu <strong>Setting Toko &rarr; Aplikasi Android (APK)</strong>.
             </div>
 
-            <div class="mt-5 flex items-center gap-2.5">
+            <div class="apk-promo-item-stagger mt-5 flex items-center gap-2.5" style="animation-delay: 340ms;">
                 <button type="button" id="btn-apk-promo-later"
                     class="flex-1 h-11 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 text-[13px] font-extrabold transition cursor-pointer">
                     Nanti Saja
                 </button>
                 <button type="button" id="btn-apk-promo-download"
-                    class="flex-[1.5] h-11 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-[0.98] text-white text-[13px] font-black shadow-lg shadow-amber-500/25 flex items-center justify-center gap-2 transition cursor-pointer">
+                    class="apk-promo-btn-sheen flex-[1.5] h-11 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-[0.98] text-white text-[13px] font-black shadow-lg shadow-amber-500/25 flex items-center justify-center gap-2 transition cursor-pointer">
                     <i class="fa-brands fa-android text-base"></i>
                     <span>${hasLink ? 'Download APK' : 'Unduh APK'}</span>
                 </button>
             </div>
 
-            <label class="mt-4 inline-flex items-center justify-center gap-2 text-[11px] font-semibold text-slate-400 cursor-pointer select-none">
+            <label class="apk-promo-item-stagger mt-4 inline-flex items-center justify-center gap-2 text-[11px] font-semibold text-slate-400 cursor-pointer select-none" style="animation-delay: 390ms;">
                 <input type="checkbox" id="chk-apk-promo-hide-today" class="w-3.5 h-3.5 rounded border-slate-300 text-amber-500 focus:ring-amber-400" />
                 <span>Jangan tampilkan lagi hari ini</span>
             </label>
@@ -483,6 +493,11 @@ function openApkDownloadPopup(force = false) {
     wrap.addEventListener('click', (e) => {
         if (e.target === wrap) closeApkDownloadPopup(getHideFlag());
     });
+    const escHandler = (e) => {
+        if (e.key === 'Escape') closeApkDownloadPopup(getHideFlag());
+    };
+    wrap._escHandler = escHandler;
+    document.addEventListener('keydown', escHandler);
 
     wrap.querySelector('#btn-apk-promo-download')?.addEventListener('click', () => {
         const latestUrl = getEffectiveApkDownloadUrl();
@@ -592,10 +607,124 @@ function checkApkUpdateAvailable(showUpToDateToast = false) {
     return false;
 }
 
+function openAndroidExitConfirmModal() {
+    const native = getNative();
+    if (!native) return;
+    const existing = document.getElementById('modal-android-exit-confirm');
+    if (existing) {
+        existing.remove();
+        return;
+    }
+
+    const wrap = document.createElement('div');
+    wrap.id = 'modal-android-exit-confirm';
+    wrap.className = 'confirm-modal-backdrop-in fixed inset-0 z-[9999] bg-slate-950/55 backdrop-blur-[3px] flex items-center justify-center p-4';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-labelledby', 'android-exit-title');
+    wrap.innerHTML = `
+        <div id="android-exit-card" class="confirm-modal-card-in w-full max-w-[330px] bg-white rounded-[28px] shadow-[0_24px_56px_rgba(15,23,42,0.28)] border border-slate-100 px-6 pt-6 pb-5 text-center">
+            <div class="mx-auto w-14 h-14 rounded-full bg-rose-50 text-rose-600 ring-8 ring-rose-50/70 flex items-center justify-center mb-4">
+                <i class="fa-solid fa-right-from-bracket text-xl"></i>
+            </div>
+            <h3 id="android-exit-title" class="text-[17px] font-black text-slate-900 tracking-tight leading-snug">
+                Keluar dari Aplikasi?
+            </h3>
+            <p class="mt-2 text-[12.5px] font-medium text-slate-500 leading-relaxed">
+                Pastikan semua pesanan sudah tersimpan. Aplikasi Mainstay POS akan ditutup.
+            </p>
+            <div class="mt-5 flex items-center gap-2.5">
+                <button type="button" id="btn-android-exit-cancel"
+                    class="flex-1 h-11 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 text-[13px] font-extrabold transition cursor-pointer">
+                    Batal
+                </button>
+                <button type="button" id="btn-android-exit-yes"
+                    class="flex-[1.2] h-11 rounded-2xl bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white text-[13px] font-black shadow-lg shadow-rose-600/25 flex items-center justify-center gap-1.5 transition cursor-pointer">
+                    <i class="fa-solid fa-power-off text-xs"></i>
+                    <span>Keluar</span>
+                </button>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(wrap);
+
+    const closeModal = () => {
+        if (wrap.dataset.closing) return;
+        wrap.dataset.closing = '1';
+        wrap.classList.remove('confirm-modal-backdrop-in');
+        wrap.classList.add('confirm-modal-backdrop-out');
+        const card = wrap.querySelector('#android-exit-card');
+        if (card) {
+            card.classList.remove('confirm-modal-card-in');
+            card.classList.add('confirm-modal-card-out');
+        }
+        setTimeout(() => wrap.remove(), 170);
+    };
+
+    wrap.querySelector('#btn-android-exit-cancel')?.addEventListener('click', closeModal);
+    wrap.querySelector('#btn-android-exit-yes')?.addEventListener('click', () => {
+        wrap.remove();
+        if (typeof native.exitApp === 'function') {
+            native.exitApp();
+        } else {
+            native.minimizeToBackground?.();
+        }
+    });
+    wrap.addEventListener('click', (e) => {
+        if (e.target === wrap) closeModal();
+    });
+}
+
+function handleAndroidBackPress() {
+    // Tutup modal dialog paling atas terlebih dahulu bila ada yang sedang terbuka
+    const dismissOrder = [
+        'modal-confirm-order-selesai',
+        'modal-apk-update-available',
+        'modal-android-apk-settings',
+        'modal-android-bt-picker'
+    ];
+    for (const id of dismissOrder) {
+        const el = document.getElementById(id);
+        if (el) {
+            el.remove();
+            return true;
+        }
+    }
+    const existingExit = document.getElementById('modal-android-exit-confirm');
+    if (existingExit) {
+        existingExit.remove();
+        return true;
+    }
+    if (typeof window.dismissTopOpenModal === 'function' && window.dismissTopOpenModal()) {
+        return true;
+    }
+    openAndroidExitConfirmModal();
+    return true;
+}
+
+function handleAndroidNetworkChange(online) {
+    const isOnline = Boolean(online);
+    window._lastDeviceOnlineStatus = isOnline;
+    if (typeof window.perbaruiIndikatorKoneksi === 'function') {
+        window.perbaruiIndikatorKoneksi(isOnline);
+    }
+    if (isOnline) {
+        if (typeof window.pwaTriggerSync === 'function') {
+            window.pwaTriggerSync('android-network-callback');
+        }
+    } else if (window.posSyncEngine && typeof window.posSyncEngine.showProactiveBanner === 'function') {
+        window.posSyncEngine.updateSyncUI?.();
+        window.posSyncEngine.showProactiveBanner('⚠️ Mode Offline Aktif', 'Koneksi terputus. Seluruh fitur POS kasir tetap beroperasi secara offline.', 'warning');
+    }
+}
+
 export function initAndroidApkBridge() {
     window.openApkDownloadPopup = openApkDownloadPopup;
     window.openAndroidApkSettingsModal = openAndroidApkSettingsModal;
     window.checkApkUpdateAvailable = checkApkUpdateAvailable;
+    window.__handleAndroidBackPress = handleAndroidBackPress;
+    window.__onAndroidNetworkChange = handleAndroidNetworkChange;
 
     // Pastikan tombol mengambang lama di halaman self-order selalu dibersihkan
     const staleBadge = document.getElementById('btn-android-apk-settings');
@@ -612,6 +741,17 @@ export function initAndroidApkBridge() {
     // Mode Native Android APK (Capacitor)
     document.documentElement.classList.add('is-android-apk');
     window.isAndroidApk = () => true;
+
+    // Sinkronkan status jaringan awal langsung dari ConnectivityManager Android
+    if (typeof native.isNetworkConnected === 'function') {
+        try {
+            const onlineNow = Boolean(native.isNetworkConnected());
+            window._lastDeviceOnlineStatus = onlineNow;
+            if (typeof window.perbaruiIndikatorKoneksi === 'function') {
+                window.perbaruiIndikatorKoneksi(onlineNow);
+            }
+        } catch (_) {}
+    }
 
     const applyPatches = () => {
         patchBluetoothPrinterForAndroid(native);

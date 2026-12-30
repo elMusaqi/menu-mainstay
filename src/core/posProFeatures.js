@@ -186,6 +186,9 @@ function recallHeldBill(billId) {
     if (document.getElementById('pos-nama')) document.getElementById('pos-nama').value = target.nama || '';
     if (document.getElementById('pos-wa')) document.getElementById('pos-wa').value = target.wa || '';
     if (document.getElementById('pos-meja-input')) document.getElementById('pos-meja-input').value = target.meja || '';
+    if (typeof window.setPosActiveTable === 'function') {
+        window.setPosActiveTable(target.meja || '', true);
+    }
     if (document.getElementById('pos-tipe-pesanan') && target.tipe) {
         document.getElementById('pos-tipe-pesanan').value = target.tipe;
     }

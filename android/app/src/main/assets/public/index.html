@@ -19,7 +19,6 @@
     <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin>
     <script>
     window.onerror = function(pesan, sumber, baris) {
         console.error("Global JS notice di baris: " + baris + " | Pesan: " + pesan);
@@ -49,7 +48,7 @@
 
     // SERVICE WORKER & OFFLINE PWA CONTROLLER (Didaftarkan oleh virtual:pwa-register)
     window.isAppOnline = navigator.onLine;
-    if ('serviceWorker' in navigator) {
+    if ('serviceWorker' in navigator && !window.AndroidPOS) {
         window.addEventListener('load', function() {
             navigator.serviceWorker.ready
                 .then(function(registration) {
@@ -81,7 +80,25 @@
         window.isAppOnline = Boolean(online);
         var globalBanner = document.getElementById('global-offline-banner');
         if (globalBanner) {
-            globalBanner.classList.toggle('hidden', Boolean(online));
+            if (online) {
+                if (!globalBanner.classList.contains('hidden') && !globalBanner.dataset.hiding) {
+                    globalBanner.dataset.hiding = '1';
+                    globalBanner.classList.remove('banner-slide-down-in');
+                    globalBanner.classList.add('banner-slide-up-out');
+                    setTimeout(function() {
+                        if (window.isAppOnline) {
+                            globalBanner.classList.add('hidden');
+                        }
+                        globalBanner.classList.remove('banner-slide-up-out');
+                        delete globalBanner.dataset.hiding;
+                    }, 220);
+                }
+            } else {
+                delete globalBanner.dataset.hiding;
+                globalBanner.classList.remove('hidden', 'banner-slide-up-out');
+                void globalBanner.offsetWidth;
+                globalBanner.classList.add('banner-slide-down-in');
+            }
         }
         var custBanner = document.getElementById('customer-offline-notice');
         if (custBanner) {
@@ -113,6 +130,14 @@
     window.addEventListener('offline', function() {
         console.warn('[PWA] Koneksi terputus. Beralih ke Mode Offline POS.');
         window.perbaruiIndikatorKoneksi(false);
+    });
+
+    document.addEventListener('DOMContentLoaded', function() {
+        var onlineNow = navigator.onLine;
+        if (window.AndroidPOS && typeof window.AndroidPOS.isNetworkConnected === 'function') {
+            try { onlineNow = Boolean(window.AndroidPOS.isNetworkConnected()); } catch (e) {}
+        }
+        window.perbaruiIndikatorKoneksi(onlineNow);
     });
 
     // EARLY SYNCHRONOUS BOOTSTRAP UNTUK INTERAKSI MODAL & REWARDS KATALOG
@@ -1355,7 +1380,7 @@
     <link rel="stylesheet" href="./fontawesome/css/all.min.css">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700;900&display=swap" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700;900&display=swap"></noscript>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="./vendor/tailwindcss.js"></script>
     <script>
         // Early definition of global functions to prevent ReferenceError on early clicks
         window.activeKasirTab = 'pending';
@@ -1406,27 +1431,79 @@
         body { font-family: 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; -webkit-tap-highlight-color: transparent; }
         .hide-scrollbar::-webkit-scrollbar { display: none; }
         .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-        .fade-in { animation: fadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both; }
-        .fade-out { animation: fadeOut 0.15s ease-in forwards; pointer-events: none; }
-        .scale-in { animation: scaleIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both; transform-origin: center center; }
-        .scale-out { animation: scaleOut 0.14s ease-in forwards; pointer-events: none; }
-        .panel-enter { animation: panelEnter 0.2s cubic-bezier(0.22, 1, 0.36, 1) both; }
+        .fade-in { animation: fadeIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both; }
+        .fade-out { animation: fadeOut 0.18s cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
+        .scale-in { animation: scaleIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both; transform-origin: center center; }
+        .scale-out { animation: scaleOut 0.16s cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
+        .panel-enter { animation: panelEnter 0.24s cubic-bezier(0.16, 1, 0.3, 1) both; }
         .panel-slide-up { animation: slideUp 0.36s cubic-bezier(0.16, 1, 0.3, 1); }
+        .banner-slide-down-in { animation: bannerSlideDownIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both; will-change: transform, opacity; }
+        .banner-slide-up-out { animation: bannerSlideUpOut 0.22s cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; will-change: transform, opacity; }
+        .toast-slide-down-in { animation: toastSlideDownIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) both; will-change: transform, opacity; }
+        .toast-slide-up-out { animation: toastSlideUpOut 0.22s cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; will-change: transform, opacity; }
+        .modal-popup-slide-down { animation: modalPopSlideDown 0.28s cubic-bezier(0.16, 1, 0.3, 1) both; will-change: transform, opacity; }
         .tab-transition { animation: tabFadeSlide 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         .tab-transition-fade { animation: tabFadeSlide 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         .tab-transition-slide-next { animation: tabSlideNext 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         .tab-transition-slide-prev { animation: tabSlidePrev 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
         @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
-        @keyframes scaleIn { from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.94); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
-        @keyframes scaleOut { from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } to { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.95); } }
-        @keyframes panelEnter { from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+        @keyframes scaleIn { from { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+        @keyframes scaleOut { from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } to { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.96); } }
+        @keyframes panelEnter { from { opacity: 0; transform: translate3d(0, -12px, 0) scale(0.985); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
         @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+        @keyframes bannerSlideDownIn {
+            0% { opacity: 0; transform: translate3d(0, -14px, 0); }
+            100% { opacity: 1; transform: translate3d(0, 0, 0); }
+        }
+        @keyframes bannerSlideUpOut {
+            0% { opacity: 1; transform: translate3d(0, 0, 0); }
+            100% { opacity: 0; transform: translate3d(0, -14px, 0); }
+        }
+        @keyframes toastSlideDownIn {
+            0% { opacity: 0; transform: translate3d(0, -18px, 0) scale(0.95); }
+            68% { opacity: 1; transform: translate3d(0, 2px, 0) scale(1.01); }
+            100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+        }
+        @keyframes toastSlideUpOut {
+            0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+            100% { opacity: 0; transform: translate3d(0, -14px, 0) scale(0.95); }
+        }
+        @keyframes modalPopSlideDown {
+            0% { opacity: 0; transform: translate3d(0, -16px, 0) scale(0.96); }
+            100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+        }
         @keyframes tabFadeSlide { 0% { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.99); } 100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
         @keyframes tabSlideNext { 0% { opacity: 0; transform: translate3d(28px, 0, 0) scale(0.985); } 100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
         @keyframes tabSlidePrev { 0% { opacity: 0; transform: translate3d(-28px, 0, 0) scale(0.985); } 100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+        @keyframes incomingEdgeFlash {
+            0% { opacity: 0; box-shadow: inset 0 0 0 0 rgba(245, 158, 11, 0); }
+            20% { opacity: 1; box-shadow: inset 0 0 0 6px rgba(245, 158, 11, 0.9), inset 0 0 42px rgba(245, 158, 11, 0.35); }
+            55% { opacity: 0.75; box-shadow: inset 0 0 0 3px rgba(16, 185, 129, 0.75), inset 0 0 28px rgba(16, 185, 129, 0.25); }
+            100% { opacity: 0; box-shadow: inset 0 0 0 0 rgba(245, 158, 11, 0); }
+        }
+        .incoming-edge-flash {
+            animation: incomingEdgeFlash 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes liveTrackerStepPulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.45); transform: scale(1); }
+            50% { box-shadow: 0 0 0 6px rgba(79, 70, 229, 0); transform: scale(1.06); }
+        }
+        .live-tracker-step-pulse { animation: liveTrackerStepPulse 1.6s ease-in-out infinite; }
+        @keyframes liveTrackerShimmer {
+            0% { background-position: -160% 0; }
+            100% { background-position: 160% 0; }
+        }
+        .live-tracker-shimmer {
+            background-image: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.45) 50%, rgba(255,255,255,0) 100%);
+            background-size: 60% 100%;
+            animation: liveTrackerShimmer 1.8s linear infinite;
+        }
         @media (prefers-reduced-motion: reduce) {
-            .fade-in, .fade-out, .scale-in, .scale-out, .panel-enter, .panel-slide-up, .tab-transition, .tab-transition-fade, .tab-transition-slide-next, .tab-transition-slide-prev {
+            .fade-in, .fade-out, .scale-in, .scale-out, .panel-enter, .panel-slide-up,
+            .banner-slide-down-in, .banner-slide-up-out, .toast-slide-down-in, .toast-slide-up-out,
+            .modal-popup-slide-down, .incoming-edge-flash, .live-tracker-step-pulse, .live-tracker-shimmer,
+            .tab-transition, .tab-transition-fade, .tab-transition-slide-next, .tab-transition-slide-prev {
                 animation: none !important;
                 transition: none !important;
             }
@@ -1445,16 +1522,88 @@
         }
         @keyframes orderCardSlideOutLeft {
             0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-            100% { opacity: 0; transform: translate3d(-44px, 0, 0) scale(0.95); }
+            30% { opacity: 0.92; transform: translate3d(10px, 0, 0) scale(0.99); }
+            100% { opacity: 0; transform: translate3d(-56px, 0, 0) scale(0.92); }
         }
         @keyframes orderCardSlideOutRight {
             0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-            100% { opacity: 0; transform: translate3d(44px, 0, 0) scale(0.95); }
+            30% { opacity: 0.92; transform: translate3d(-10px, 0, 0) scale(0.99); }
+            100% { opacity: 0; transform: translate3d(56px, 0, 0) scale(0.92); }
         }
         @keyframes orderCardHighlightFlash {
             0% { box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.45), 0 10px 24px -6px rgba(16, 185, 129, 0.28); }
             65% { box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.22), 0 6px 16px -4px rgba(16, 185, 129, 0.14); }
             100% { box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05); }
+        }
+        @keyframes orderCardDapurPulse {
+            0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.48), 0 8px 20px -6px rgba(37, 99, 235, 0.28); border-color: rgba(59, 130, 246, 0.78); }
+            35% { box-shadow: 0 0 0 7px rgba(59, 130, 246, 0.18), 0 10px 24px -6px rgba(37, 99, 235, 0.22); border-color: rgba(37, 99, 235, 0.85); }
+            70% { box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.28), 0 6px 14px -4px rgba(37, 99, 235, 0.16); border-color: rgba(59, 130, 246, 0.55); }
+            100% { box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05); }
+        }
+        @keyframes tabDapurHeartbeat {
+            0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.52); }
+            14% { transform: scale(1.055); box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.22); }
+            28% { transform: scale(0.99); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12); }
+            42% { transform: scale(1.045); box-shadow: 0 0 0 9px rgba(37, 99, 235, 0); }
+            70%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+        }
+        @keyframes badgeDapurHeartbeat {
+            0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.65); }
+            20% { transform: scale(1.28); box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.25); }
+            40% { transform: scale(0.96); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18); }
+            60% { transform: scale(1.18); box-shadow: 0 0 0 8px rgba(37, 99, 235, 0); }
+            100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+        }
+        @keyframes confirmModalBackdropIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        @keyframes confirmModalBackdropOut {
+            from { opacity: 1; }
+            to { opacity: 0; }
+        }
+        @keyframes confirmModalCardIn {
+            0% { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.92); }
+            70% { opacity: 1; transform: translate3d(0, -3px, 0) scale(1.015); }
+            100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+        }
+        @keyframes confirmModalCardOut {
+            0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+            100% { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.94); }
+        }
+        @keyframes apkPromoBackdropIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        @keyframes apkPromoBackdropOut {
+            from { opacity: 1; }
+            to { opacity: 0; }
+        }
+        @keyframes apkPromoCardIn {
+            0% { opacity: 0; transform: translate3d(0, 32px, 0) scale(0.88); }
+            62% { opacity: 1; transform: translate3d(0, -5px, 0) scale(1.022); }
+            100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+        }
+        @keyframes apkPromoCardOut {
+            0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+            100% { opacity: 0; transform: translate3d(0, 20px, 0) scale(0.91); }
+        }
+        @keyframes apkPromoLogoFloat {
+            0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+            50% { transform: translate3d(0, -4px, 0) scale(1.03); }
+        }
+        @keyframes apkPromoHaloPulse {
+            0%, 100% { box-shadow: 0 10px 30px rgba(245, 158, 11, 0.22), 0 0 0 0 rgba(245, 158, 11, 0.26); }
+            50% { box-shadow: 0 14px 34px rgba(245, 158, 11, 0.30), 0 0 0 9px rgba(245, 158, 11, 0); }
+        }
+        @keyframes apkPromoItemFadeUp {
+            0% { opacity: 0; transform: translate3d(0, 10px, 0); }
+            100% { opacity: 1; transform: translate3d(0, 0, 0); }
+        }
+        @keyframes apkPromoBtnSheen {
+            0% { transform: translateX(-140%) skewX(-18deg); }
+            38%, 100% { transform: translateX(240%) skewX(-18deg); }
         }
         .order-card-anim {
             animation: orderCardScaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -1464,21 +1613,83 @@
             transform: translateY(-2px);
         }
         .order-card-slide-in-next {
-            animation: orderCardSlideInNext 0.32s cubic-bezier(0.16, 1, 0.3, 1) both, orderCardHighlightFlash 1.4s ease-out both !important;
+            animation: orderCardSlideInNext 0.34s cubic-bezier(0.16, 1, 0.3, 1) both, orderCardHighlightFlash 1.5s ease-out both !important;
         }
         .order-card-slide-in-prev {
-            animation: orderCardSlideInPrev 0.32s cubic-bezier(0.16, 1, 0.3, 1) both, orderCardHighlightFlash 1.4s ease-out both !important;
+            animation: orderCardSlideInPrev 0.34s cubic-bezier(0.16, 1, 0.3, 1) both, orderCardHighlightFlash 1.5s ease-out both !important;
+        }
+        .order-card-arrived-pulse {
+            animation: orderCardSlideInNext 0.36s cubic-bezier(0.16, 1, 0.3, 1) both, orderCardDapurPulse 1.15s ease-out 0.18s 2 both !important;
         }
         .order-card-moving-out {
-            animation: orderCardSlideOutRight 0.22s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+            animation: orderCardSlideOutRight 0.24s cubic-bezier(0.4, 0, 0.2, 1) forwards !important;
             pointer-events: none;
+            will-change: transform, opacity;
         }
         .order-card-slide-out-left {
-            animation: orderCardSlideOutLeft 0.22s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+            animation: orderCardSlideOutLeft 0.24s cubic-bezier(0.4, 0, 0.2, 1) forwards !important;
             pointer-events: none;
+            will-change: transform, opacity;
         }
         .order-card-slide-out-right {
-            animation: orderCardSlideOutRight 0.22s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+            animation: orderCardSlideOutRight 0.24s cubic-bezier(0.4, 0, 0.2, 1) forwards !important;
+            pointer-events: none;
+            will-change: transform, opacity;
+        }
+        .tab-dapur-heartbeat {
+            animation: tabDapurHeartbeat 0.95s cubic-bezier(0.22, 1, 0.36, 1) 2;
+        }
+        .badge-dapur-heartbeat {
+            animation: badgeDapurHeartbeat 0.85s cubic-bezier(0.22, 1, 0.36, 1) 3;
+        }
+        .confirm-modal-backdrop-in {
+            animation: confirmModalBackdropIn 0.2s ease-out both;
+        }
+        .confirm-modal-backdrop-out {
+            animation: confirmModalBackdropOut 0.16s ease-in forwards;
+        }
+        .confirm-modal-card-in {
+            animation: confirmModalCardIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+            will-change: transform, opacity;
+        }
+        .confirm-modal-card-out {
+            animation: confirmModalCardOut 0.15s ease-in forwards;
+            will-change: transform, opacity;
+        }
+        .apk-promo-backdrop-in {
+            animation: apkPromoBackdropIn 0.26s ease-out both;
+        }
+        .apk-promo-backdrop-out {
+            animation: apkPromoBackdropOut 0.2s ease-in forwards;
+        }
+        .apk-promo-card-in {
+            animation: apkPromoCardIn 0.44s cubic-bezier(0.16, 1, 0.3, 1) both;
+            will-change: transform, opacity;
+        }
+        .apk-promo-card-out {
+            animation: apkPromoCardOut 0.2s ease-in forwards;
+            will-change: transform, opacity;
+        }
+        .apk-promo-logo-float {
+            animation: apkPromoLogoFloat 3.4s ease-in-out 0.35s infinite, apkPromoHaloPulse 2.6s ease-in-out 0.35s infinite;
+            will-change: transform, box-shadow;
+        }
+        .apk-promo-item-stagger {
+            opacity: 0;
+            animation: apkPromoItemFadeUp 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        .apk-promo-btn-sheen {
+            position: relative;
+            overflow: hidden;
+        }
+        .apk-promo-btn-sheen::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            width: 45%;
+            background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.38) 50%, transparent 100%);
+            transform: translateX(-140%) skewX(-18deg);
+            animation: apkPromoBtnSheen 3.2s ease-in-out 0.7s infinite;
             pointer-events: none;
         }
         .kasir-action-btn {
@@ -1607,7 +1818,13 @@
         }
         @media (prefers-reduced-motion: reduce) {
             .order-card-anim, .order-card-slide-in-next, .order-card-slide-in-prev,
+            .order-card-arrived-pulse, .tab-dapur-heartbeat, .badge-dapur-heartbeat,
             .order-card-moving-out, .order-card-slide-out-left, .order-card-slide-out-right,
+            .confirm-modal-backdrop-in, .confirm-modal-backdrop-out,
+            .confirm-modal-card-in, .confirm-modal-card-out,
+            .apk-promo-backdrop-in, .apk-promo-backdrop-out,
+            .apk-promo-card-in, .apk-promo-card-out,
+            .apk-promo-logo-float, .apk-promo-item-stagger,
             .tab-transition, .tab-transition-slide-next, .tab-transition-slide-prev,
             .pos-panel-anim-enter, .pos-panel-anim-exit,
             .ruang-kerja-anim-enter, .ruang-kerja-anim-exit, .ruang-kerja-tab-in,
@@ -1615,8 +1832,15 @@
             .preorder-item-card, .preorder-item-enter, .preorder-item-exit,
             .cart-badge-transition, .cart-badge-pulse-shake, .cart-badge-pulse,
             .catalog-category-enter, .cart-fab-bounce-idle, .cart-fab-bounce-pop {
-                animation-duration: 0.01ms !important;
+                animation: none !important;
                 transition-duration: 0.01ms !important;
+            }
+            .apk-promo-item-stagger {
+                opacity: 1 !important;
+            }
+            .apk-promo-btn-sheen::after {
+                animation: none !important;
+                display: none !important;
             }
         }
         @keyframes preOrderBreathe {
@@ -2919,7 +3143,7 @@
             }
         };
     </script>
-  <script type="module" crossorigin src="/assets/index-w0KDluYo.js"></script>
+  <script type="module" crossorigin src="/assets/index-CfoM8qRD.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/vite-preload-D7HrI6pR.js">
   <link rel="modulepreload" crossorigin href="/assets/core-pdf-export-BRpKqodS.js">
   <link rel="modulepreload" crossorigin href="/assets/core-workspace-BBYeXdZd.js">
@@ -3615,7 +3839,7 @@
         <!-- ========================================== -->
         
         <!-- 1. Modal Detail Menu (Kustomisasi Minuman) -->
-        <div id="modal-detail" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] hidden items-end sm:items-center justify-center fade-in pb-safe">
+        <div id="modal-detail" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[120] hidden items-end sm:items-center justify-center fade-in pb-safe">
             <div class="bg-white w-full sm:w-[26rem] h-[85vh] sm:h-auto sm:max-h-[90vh] rounded-t-3xl sm:rounded-3xl flex flex-col relative overflow-hidden shadow-2xl panel-slide-up sm:animate-none">
                 <!-- Tombol Close -->
                 <button onclick="closeModalDetail()" class="absolute top-4 right-4 w-10 h-10 bg-black/50 text-white rounded-full flex items-center justify-center hover:bg-black transition z-10 backdrop-blur-md border border-white/20">
@@ -5996,8 +6220,11 @@
                     <i class="fa-solid fa-basket-shopping"></i>
                     <span id="pos-header-cart-badge" class="cart-badge-transition hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black border-2 border-slate-900 shadow-sm items-center justify-center tabular-nums">0</span>
                 </button>
-                <button onclick="window.bukaModalScannerPOS()" type="button" title="Scan QR Member / Voucher" class="w-9 h-9 sm:w-10 sm:h-10 bg-slate-800 hover:bg-slate-700 active:scale-95 text-white rounded-xl flex items-center justify-center text-xs sm:text-sm shadow-sm transition border border-slate-700 shrink-0 cursor-pointer">
+                <button onclick="window.bukaModalScannerPOS()" type="button" title="Scan QR Member / Voucher (F9)" class="w-9 h-9 sm:w-10 sm:h-10 bg-slate-800 hover:bg-slate-700 active:scale-95 text-white rounded-xl flex items-center justify-center text-xs sm:text-sm shadow-sm transition border border-slate-700 shrink-0 cursor-pointer">
                     <i class="fa-solid fa-qrcode"></i>
+                </button>
+                <button id="btn-pos-shortcuts" onclick="window.bukaModalShortcutsPOS && window.bukaModalShortcutsPOS()" type="button" title="Pintasan Keyboard Kasir Desktop" class="hidden md:flex w-9 h-9 sm:w-10 sm:h-10 bg-slate-800 hover:bg-slate-700 active:scale-95 text-amber-300 rounded-xl items-center justify-center text-xs sm:text-sm shadow-sm transition border border-slate-700 shrink-0 cursor-pointer">
+                    <i class="fa-solid fa-keyboard"></i>
                 </button>
             </div>
         </div>
@@ -6051,6 +6278,28 @@
                             <span class="text-[10px] font-bold text-slate-400">Ketuk kartu untuk tambah</span>
                         </div>
                         
+                        <!-- Pencarian Cepat Menu POS (Shortcut: F2 atau /) -->
+                        <div class="space-y-2 mb-2.5">
+                            <div class="relative">
+                                <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
+                                <input type="text" id="pos-menu-search" oninput="window.renderKatalogPOS && window.renderKatalogPOS()" placeholder="Cari menu cepat... (F2 / /)" class="w-full min-h-[38px] pl-8 pr-9 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-indigo-500 transition">
+                                <button type="button" id="btn-clear-pos-search" onclick="const i=document.getElementById('pos-menu-search');if(i){i.value='';i.focus();}window.renderKatalogPOS&&window.renderKatalogPOS();" class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 items-center justify-center text-[10px] cursor-pointer" title="Hapus pencarian">
+                                    <i class="fa-solid fa-xmark"></i>
+                                </button>
+                            </div>
+                            <!-- Filter Cepat Stok & Rentang Harga -->
+                            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                                <button type="button" data-pos-stock-filter="all" onclick="window.setPosStockFilter && window.setPosStockFilter('all')" class="pos-stock-chip px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-black shrink-0 transition cursor-pointer">Stok: Semua</button>
+                                <button type="button" data-pos-stock-filter="available" onclick="window.setPosStockFilter && window.setPosStockFilter('available')" class="pos-stock-chip px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-[10px] font-bold shrink-0 transition cursor-pointer">Tersedia</button>
+                                <button type="button" data-pos-stock-filter="soldout" onclick="window.setPosStockFilter && window.setPosStockFilter('soldout')" class="pos-stock-chip px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 text-[10px] font-bold shrink-0 transition cursor-pointer">Habis</button>
+                                <span class="w-px h-4 bg-slate-200 shrink-0 mx-0.5" aria-hidden="true"></span>
+                                <button type="button" data-pos-price-filter="all" onclick="window.setPosPriceFilter && window.setPosPriceFilter('all')" class="pos-price-chip px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black shrink-0 transition cursor-pointer">Semua Harga</button>
+                                <button type="button" data-pos-price-filter="under10k" onclick="window.setPosPriceFilter && window.setPosPriceFilter('under10k')" class="pos-price-chip px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 hover:bg-indigo-50 text-[10px] font-bold shrink-0 transition cursor-pointer">&lt; 10rb</button>
+                                <button type="button" data-pos-price-filter="10k-20k" onclick="window.setPosPriceFilter && window.setPosPriceFilter('10k-20k')" class="pos-price-chip px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 hover:bg-indigo-50 text-[10px] font-bold shrink-0 transition cursor-pointer">10–20rb</button>
+                                <button type="button" data-pos-price-filter="over20k" onclick="window.setPosPriceFilter && window.setPosPriceFilter('over20k')" class="pos-price-chip px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 hover:bg-indigo-50 text-[10px] font-bold shrink-0 transition cursor-pointer">&gt; 20rb</button>
+                            </div>
+                        </div>
+
                         <!-- Filter Kategori Menu POS -->
                         <div id="pos-kategori-container" class="flex gap-1.5 overflow-x-auto pb-2 mb-3 no-scrollbar">
                         </div>
@@ -6452,11 +6701,35 @@
         <!-- Tombol Proses Pesanan (Pinned di bawah dengan padding aman) -->
         <div class="bg-white px-4 py-3 sm:py-3.5 border-t border-slate-200 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] shrink-0 z-10">
             <div class="max-w-7xl mx-auto w-full">
-                <button onclick="prosesOrderanPOS()" class="w-full min-h-[48px] bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-black py-3.5 px-4 rounded-xl shadow-lg shadow-blue-500/25 transition-all active:scale-95 flex items-center justify-center gap-2 text-sm">
+                <button id="btn-pos-submit-order" onclick="prosesOrderanPOS()" class="w-full min-h-[48px] bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-black py-3.5 px-4 rounded-xl shadow-lg shadow-blue-500/25 transition-all active:scale-95 flex items-center justify-center gap-2 text-sm">
                     <i class="fa-solid fa-circle-check"></i>
                     <span id="pos-submit-btn-text">Proses Orderan Sekarang</span>
+                    <span class="hidden md:inline-flex items-center px-1.5 py-0.5 rounded bg-white/20 text-[9px] font-black ml-1 tracking-wide">F8</span>
                 </button>
             </div>
+        </div>
+    </div>
+
+    <!-- MODAL PINTASAN KEYBOARD KASIR DESKTOP -->
+    <div id="modal-pos-shortcuts" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[1200] hidden items-center justify-center p-4">
+        <div class="modal-popup-slide-down bg-white rounded-2xl w-full max-w-sm p-5 shadow-2xl border border-slate-100 space-y-3">
+            <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                <div class="flex items-center gap-2">
+                    <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm"><i class="fa-solid fa-keyboard"></i></span>
+                    <h3 class="font-black text-slate-900 text-sm">Pintasan Keyboard Kasir</h3>
+                </div>
+                <button type="button" onclick="window.tutupModalShortcutsPOS && window.tutupModalShortcutsPOS()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer"><i class="fa-solid fa-xmark text-xs"></i></button>
+            </div>
+            <div class="space-y-1.5 text-xs">
+                <div class="flex items-center justify-between py-1.5 border-b border-slate-100"><span class="font-semibold text-slate-700">Cari menu cepat</span><kbd class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-black text-[10px] text-slate-800">F2 / /</kbd></div>
+                <div class="flex items-center justify-between py-1.5 border-b border-slate-100"><span class="font-semibold text-slate-700">Tahan pesanan (Hold)</span><kbd class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-black text-[10px] text-slate-800">F4</kbd></div>
+                <div class="flex items-center justify-between py-1.5 border-b border-slate-100"><span class="font-semibold text-slate-700">Buka pesanan tertahan</span><kbd class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-black text-[10px] text-slate-800">F6</kbd></div>
+                <div class="flex items-center justify-between py-1.5 border-b border-slate-100"><span class="font-semibold text-slate-700">Proses / Bayar orderan</span><kbd class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-black text-[10px] text-slate-800">F8 / Ctrl+Enter</kbd></div>
+                <div class="flex items-center justify-between py-1.5 border-b border-slate-100"><span class="font-semibold text-slate-700">Scan QR Member / Voucher</span><kbd class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-black text-[10px] text-slate-800">F9</kbd></div>
+                <div class="flex items-center justify-between py-1.5 border-b border-slate-100"><span class="font-semibold text-slate-700">Tab Masuk / Dapur / Selesai</span><kbd class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-black text-[10px] text-slate-800">Alt+1..3</kbd></div>
+                <div class="flex items-center justify-between py-1.5"><span class="font-semibold text-slate-700">Tutup pop-up aktif</span><kbd class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-black text-[10px] text-slate-800">Esc</kbd></div>
+            </div>
+            <button type="button" onclick="window.tutupModalShortcutsPOS && window.tutupModalShortcutsPOS()" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer">Mengerti</button>
         </div>
     </div>
 
@@ -7721,7 +7994,7 @@
     <!-- MODAL PRATINJAU & CETAK UNIVERSAL MOBILE (58MM/80MM & BT)      -->
     <!-- ============================================================== -->
     <div id="modal-cetak-universal" class="hidden fixed inset-0 z-[5000] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5 print:hidden fade-in">
-        <div id="modal-cetak-universal-dialog" class="bg-white rounded-3xl w-full max-w-md max-h-[92dvh] overflow-hidden shadow-2xl border border-slate-200 flex flex-col transition-all">
+        <div id="modal-cetak-universal-dialog" class="modal-popup-slide-down bg-white rounded-3xl w-full max-w-md max-h-[92dvh] overflow-hidden shadow-2xl border border-slate-200 flex flex-col transition-all">
             <div class="bg-slate-900 text-white px-4 py-3.5 flex items-center justify-between gap-2 shrink-0">
                 <div class="flex items-center gap-2.5 min-w-0">
                     <span class="w-8 h-8 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center text-sm shrink-0">
@@ -7737,7 +8010,7 @@
                 </button>
             </div>
 
-            <!-- Bar Pengaturan Ukuran Kertas Thermal & Auto-Detect Bluetooth -->
+            <!-- Bar Pengaturan Ukuran Kertas Thermal, Margin Presisi & Auto-Detect Bluetooth -->
             <div id="universal-thermal-toolbar" class="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 space-y-2 shrink-0">
                 <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-1.5 min-w-0">
@@ -7755,7 +8028,45 @@
                     </div>
                 </div>
 
-                <div class="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-blue-200/80">
+                <!-- Pengaturan Margin Cetak Thermal Presisi (Struk Kasir & Dapur) -->
+                <div class="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
+                    <button type="button" id="btn-toggle-thermal-margin" onclick="window.toggleUniversalThermalMarginPanel()" class="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 transition cursor-pointer">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            <i class="fa-solid fa-crop-simple text-amber-600 text-[10px] shrink-0"></i>
+                            <span class="text-[10px] font-black text-slate-700 truncate">Margin Thermal</span>
+                            <span id="univ-margin-summary-badge" class="text-[9px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 tabular-nums truncate">A:2 B:4 K:2 Kn:2 mm</span>
+                        </div>
+                        <i id="univ-margin-chevron" class="fa-solid fa-chevron-down text-[9px] text-slate-400 transition-transform duration-200 shrink-0"></i>
+                    </button>
+                    <div id="univ-thermal-margin-panel" class="hidden px-2.5 pb-2.5 pt-1 border-t border-slate-100 space-y-2">
+                        <div class="grid grid-cols-4 gap-1.5">
+                            <label class="block">
+                                <span class="block text-[9px] font-bold text-slate-500 mb-0.5">Atas (mm)</span>
+                                <input id="univ-margin-top" type="number" min="0" max="25" step="0.5" value="2" oninput="window.applyUniversalThermalMarginsFromInputs()" class="w-full px-2 py-1 text-[11px] font-black text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400 tabular-nums">
+                            </label>
+                            <label class="block">
+                                <span class="block text-[9px] font-bold text-slate-500 mb-0.5">Bawah</span>
+                                <input id="univ-margin-bottom" type="number" min="0" max="30" step="0.5" value="4" oninput="window.applyUniversalThermalMarginsFromInputs()" class="w-full px-2 py-1 text-[11px] font-black text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400 tabular-nums">
+                            </label>
+                            <label class="block">
+                                <span class="block text-[9px] font-bold text-slate-500 mb-0.5">Kiri</span>
+                                <input id="univ-margin-left" type="number" min="0" max="15" step="0.5" value="2" oninput="window.applyUniversalThermalMarginsFromInputs()" class="w-full px-2 py-1 text-[11px] font-black text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400 tabular-nums">
+                            </label>
+                            <label class="block">
+                                <span class="block text-[9px] font-bold text-slate-500 mb-0.5">Kanan</span>
+                                <input id="univ-margin-right" type="number" min="0" max="15" step="0.5" value="2" oninput="window.applyUniversalThermalMarginsFromInputs()" class="w-full px-2 py-1 text-[11px] font-black text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400 tabular-nums">
+                            </label>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-[9px] font-bold text-slate-400 shrink-0">Preset:</span>
+                            <button type="button" onclick="window.applyUniversalThermalMargins(1,1,3,1)" class="flex-1 py-1 px-2 rounded-lg bg-slate-100 hover:bg-amber-50 hover:text-amber-800 border border-slate-200 text-[9.5px] font-black text-slate-700 transition cursor-pointer">Rapat</button>
+                            <button type="button" onclick="window.applyUniversalThermalMargins(2,2,4,2)" class="flex-1 py-1 px-2 rounded-lg bg-slate-100 hover:bg-amber-50 hover:text-amber-800 border border-slate-200 text-[9.5px] font-black text-slate-700 transition cursor-pointer">Standar</button>
+                            <button type="button" onclick="window.applyUniversalThermalMargins(3,3,6,3)" class="flex-1 py-1 px-2 rounded-lg bg-slate-100 hover:bg-amber-50 hover:text-amber-800 border border-slate-200 text-[9.5px] font-black text-slate-700 transition cursor-pointer">Lebar</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-blue-200/80 flex-wrap sm:flex-nowrap">
                     <div class="flex items-center gap-2 min-w-0">
                         <span id="bt-printer-icon-wrap" class="w-6 h-6 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center shrink-0 text-xs">
                             <i class="fa-brands fa-bluetooth-b"></i>
@@ -7765,12 +8076,15 @@
                             <p class="text-[9px] font-semibold text-slate-500 truncate leading-tight" id="bt-printer-status-label">Pindai bluetooth untuk cetak thermal langsung</p>
                         </div>
                     </div>
-                    <div class="flex items-center gap-1 shrink-0">
+                    <div class="flex items-center gap-1 shrink-0 ml-auto">
                         <button type="button" id="btn-bt-test-print" onclick="window.btThermalPrinter && window.btThermalPrinter.testPrint()" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 rounded-lg text-[10px] font-black transition cursor-pointer flex items-center gap-1" title="Uji cetak teks & QR ke printer thermal Bluetooth">
                             <i class="fa-solid fa-vial text-[9px]"></i> Tes
                         </button>
                         <button type="button" id="btn-bt-scan-connect" onclick="window.btThermalPrinter && window.btThermalPrinter.scanAndConnect(true)" class="px-2 py-1 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-lg text-[10px] font-black transition cursor-pointer flex items-center gap-1">
                             <i class="fa-solid fa-magnifying-glass text-[9px]"></i> Pindai
+                        </button>
+                        <button type="button" id="btn-bt-print-raw" onclick="window.eksekusiCetakTeksMentahBluetooth()" class="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-lg text-[10px] font-black transition cursor-pointer flex items-center gap-1" title="Kirim format teks mentah (ESC/POS murni) ke printer thermal">
+                            <i class="fa-solid fa-align-left text-[9px]"></i> Teks
                         </button>
                         <button type="button" id="btn-bt-print-now" onclick="window.eksekusiCetakBluetoothDirect()" class="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-lg text-[10px] font-black transition cursor-pointer flex items-center gap-1" title="Cetak langsung ke Printer Thermal Bluetooth">
                             <i class="fa-brands fa-bluetooth-b text-[10px]"></i> Print BT
@@ -8225,8 +8539,8 @@
         })();
     </script>
 
-    <!-- Lib html2canvas (Deferred agar tidak menghambat muat awal halaman) -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
+    <!-- Lib html2canvas lokal (offline-ready Web/PWA/APK) -->
+    <script src="./vendor/html2canvas.min.js" defer></script>
 
     <!-- MODULE PEMANGGIL JAVASCRIPT -->
 </body>
