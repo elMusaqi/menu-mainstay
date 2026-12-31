@@ -16,7 +16,7 @@
         <item name="android:navigationBarColor">@color/colorPrimary</item>
     </style>
 
-    <!-- Android 12+ & Legacy SplashScreen: full pure white background seamlessly matching Mainstay logo -->
+    <!-- Legacy SplashScreen (API < 31): crisp high-res full white Mainstay splash -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splash_background</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>

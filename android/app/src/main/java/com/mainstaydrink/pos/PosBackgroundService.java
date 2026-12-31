@@ -20,6 +20,7 @@ import androidx.core.app.ServiceCompat;
 public class PosBackgroundService extends Service {
     public static final String CHANNEL_ID = "mainstay_pos_bg_channel";
     public static final String ACTION_START = "com.mainstaydrink.pos.START_BG";
+    public static final String ACTION_UPDATE = "com.mainstaydrink.pos.UPDATE_BG";
     public static final String ACTION_STOP = "com.mainstaydrink.pos.STOP_BG";
     public static final String EXTRA_TITLE = "extra_title";
     public static final String EXTRA_BODY = "extra_body";
@@ -52,6 +53,17 @@ public class PosBackgroundService extends Service {
                 : "Memantau pesanan & sinkronisasi kasir di belakang layar";
 
         Notification notification = buildNotification(title, body);
+        if (intent != null && ACTION_UPDATE.equals(intent.getAction()) && isRunning) {
+            try {
+                NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (manager != null) {
+                    manager.notify(NOTIFICATION_ID, notification);
+                }
+            } catch (Exception ignored) {
+            }
+            return START_STICKY;
+        }
+
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(
@@ -133,7 +145,9 @@ public class PosBackgroundService extends Service {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setSmallIcon(R.drawable.ic_stat_mainstay)
+                .setColor(0xFFF59E0B)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setContentIntent(openPendingIntent)

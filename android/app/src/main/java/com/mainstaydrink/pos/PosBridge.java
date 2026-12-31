@@ -2,6 +2,10 @@ package com.mainstaydrink.pos;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
@@ -11,6 +15,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -19,12 +24,17 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.PowerManager;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.View;
+import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
@@ -33,6 +43,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
@@ -72,6 +83,8 @@ public class PosBridge {
             info.put("backgroundRunning", PosBackgroundService.isRunning);
             info.put("ignoringBatteryOptimizations", isIgnoringBatteryOptimizations());
             info.put("online", isNetworkConnected());
+            info.put("bluetoothEnabled", isBluetoothEnabled());
+            info.put("keepScreenOn", isKeepScreenOn());
         } catch (Exception ignored) {
         }
         return info.toString();
@@ -340,10 +353,205 @@ public class PosBridge {
     @JavascriptInterface
     public void setKeepScreenOn(boolean enabled) {
         activity.runOnUiThread(() -> {
+            activity.setKeepScreenOnPreference(enabled);
             if (enabled) {
                 activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             } else {
                 activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public boolean isKeepScreenOn() {
+        return activity.isKeepScreenOnPreferenceEnabled();
+    }
+
+    @JavascriptInterface
+    public boolean isBluetoothEnabled() {
+        try {
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            return adapter != null && adapter.isEnabled();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public void openBluetoothSettings() {
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                toast("Gagal membuka Pengaturan Bluetooth.");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void openAppDetailsSettings() {
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.parse("package:" + activity.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                toast("Gagal membuka Pengaturan Aplikasi.");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void updateBackgroundNotification(String title, String body) {
+        if (!PosBackgroundService.isRunning) return;
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(activity, PosBackgroundService.class);
+                intent.setAction(PosBackgroundService.ACTION_UPDATE);
+                if (title != null && !title.trim().isEmpty()) intent.putExtra(PosBackgroundService.EXTRA_TITLE, title.trim());
+                if (body != null && !body.trim().isEmpty()) intent.putExtra(PosBackgroundService.EXTRA_BODY, body.trim());
+                activity.startService(intent);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void showNativeOrderNotification(String title, String body, int notificationId) {
+        activity.runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                        && ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    return;
+                }
+                final String chId = "mainstay_pos_orders_channel";
+                NotificationManager manager = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (manager == null) return;
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel ch = new NotificationChannel(
+                            chId,
+                            "Notifikasi Pesanan Masuk",
+                            NotificationManager.IMPORTANCE_HIGH
+                    );
+                    ch.setDescription("Memberitahu kasir secara instan saat ada pesanan baru atau status pesanan berubah.");
+                    ch.enableVibration(true);
+                    ch.setVibrationPattern(new long[]{0, 180, 100, 180});
+                    ch.setShowBadge(true);
+                    ch.enableLights(true);
+                    ch.setLightColor(0xFFF59E0B);
+                    manager.createNotificationChannel(ch);
+                }
+
+                Intent openIntent = new Intent(activity, MainActivity.class);
+                openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    piFlags |= PendingIntent.FLAG_IMMUTABLE;
+                }
+                PendingIntent openPending = PendingIntent.getActivity(activity, 100, openIntent, piFlags);
+
+                String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Mainstay POS";
+                String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Ada pembaruan pesanan.";
+                int nid = notificationId > 0 ? notificationId : (int) (System.currentTimeMillis() & 0x7FFFFFFF);
+
+                Notification notification = new NotificationCompat.Builder(activity, chId)
+                        .setSmallIcon(R.drawable.ic_stat_mainstay)
+                        .setColor(0xFFF59E0B)
+                        .setContentTitle(safeTitle)
+                        .setContentText(safeBody)
+                        .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                        .setDefaults(NotificationCompat.DEFAULT_ALL)
+                        .setAutoCancel(true)
+                        .setContentIntent(openPending)
+                        .build();
+
+                manager.notify(nid, notification);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    @SuppressLint("MissingPermission")
+    @JavascriptInterface
+    public void hapticFeedback(String style) {
+        try {
+            Vibrator vibrator = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = (VibratorManager) activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) vibrator = vm.getDefaultVibrator();
+            } else {
+                vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) return;
+
+            String s = (style != null ? style.trim().toLowerCase() : "light");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                switch (s) {
+                    case "success":
+                        vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0, 28, 45, 42}, new int[]{0, 140, 0, 210}, -1));
+                        break;
+                    case "warning":
+                        vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0, 55, 60, 55}, new int[]{0, 180, 0, 180}, -1));
+                        break;
+                    case "error":
+                        vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0, 70, 55, 70, 55, 90}, new int[]{0, 220, 0, 220, 0, 255}, -1));
+                        break;
+                    case "heavy":
+                        vibrator.vibrate(VibrationEffect.createOneShot(55, 220));
+                        break;
+                    case "medium":
+                        vibrator.vibrate(VibrationEffect.createOneShot(32, 160));
+                        break;
+                    default:
+                        vibrator.vibrate(VibrationEffect.createOneShot(18, 95));
+                        break;
+                }
+            } else {
+                long ms = "heavy".equals(s) ? 55 : ("medium".equals(s) ? 32 : 18);
+                vibrator.vibrate(ms);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public void setStatusBarStyle(String colorHex, boolean lightIcons) {
+        activity.runOnUiThread(() -> {
+            try {
+                Window window = activity.getWindow();
+                if (window == null) return;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                    if (colorHex != null && !colorHex.trim().isEmpty()) {
+                        int parsed = Color.parseColor(colorHex.trim());
+                        window.setStatusBarColor(parsed);
+                        window.setNavigationBarColor(parsed);
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    View decor = window.getDecorView();
+                    int flags = decor.getSystemUiVisibility();
+                    if (lightIcons) {
+                        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    } else {
+                        flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        if (lightIcons) {
+                            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                        } else {
+                            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                        }
+                    }
+                    decor.setSystemUiVisibility(flags);
+                }
+            } catch (Exception ignored) {
             }
         });
     }

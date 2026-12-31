@@ -13,6 +13,7 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.view.WindowManager;
 import android.webkit.DownloadListener;
 import android.webkit.WebSettings;
@@ -21,6 +22,7 @@ import android.webkit.WebView;
 import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.splashscreen.SplashScreen;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -30,6 +32,7 @@ import java.util.List;
 public class MainActivity extends BridgeActivity {
     private static final String PREFS_NAME = "mainstay_pos_prefs";
     private static final String KEY_BG_ENABLED = "pos_bg_enabled";
+    private static final String KEY_KEEP_SCREEN_ON = "pos_keep_screen_on";
     private static final int REQ_POS_PERMISSIONS = 4201;
 
     private PosBridge posBridge;
@@ -40,8 +43,11 @@ public class MainActivity extends BridgeActivity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (isKeepScreenOnPreferenceEnabled()) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
         attachPosBridgeIfReady();
         requestNotificationPermissionIfNeeded();
         if (isBackgroundPreferenceEnabled()) {
@@ -57,6 +63,24 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        attachPosBridgeIfReady();
+        notifyWebNetworkState(isCurrentlyOnline());
+        runOnUiThread(() -> {
+            try {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    this.bridge.getWebView().evaluateJavascript(
+                            "if (typeof window.__onAndroidResume === 'function') window.__onAndroidResume();",
+                            null
+                    );
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    @Override
     public void onDestroy() {
         unregisterNetworkMonitor();
         super.onDestroy();
@@ -65,16 +89,16 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onBackPressed() {
         WebView webView = (this.bridge != null) ? this.bridge.getWebView() : null;
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-            return;
-        }
         if (webView != null) {
             webView.evaluateJavascript(
                     "(function(){ if (typeof window.__handleAndroidBackPress === 'function') { window.__handleAndroidBackPress(); return true; } return false; })()",
                     value -> {
                         if (!"true".equals(value)) {
-                            showNativeExitDialog();
+                            if (webView.canGoBack()) {
+                                webView.goBack();
+                            } else {
+                                showNativeExitDialog();
+                            }
                         }
                     }
             );
@@ -201,6 +225,18 @@ public class MainActivity extends BridgeActivity {
                 .apply();
     }
 
+    public boolean isKeepScreenOnPreferenceEnabled() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        return prefs.getBoolean(KEY_KEEP_SCREEN_ON, true);
+    }
+
+    public void setKeepScreenOnPreference(boolean enabled) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_KEEP_SCREEN_ON, enabled)
+                .apply();
+    }
+
     public void requestAllPosPermissions() {
         List<String> needed = new ArrayList<>();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -255,7 +291,13 @@ public class MainActivity extends BridgeActivity {
         settings.setDatabaseEnabled(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setTextZoom(100);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
         settings.setCacheMode(isCurrentlyOnline() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
 
         posBridge = new PosBridge(this, webView);
         webView.addJavascriptInterface(posBridge, "AndroidPOS");

@@ -79,9 +79,9 @@ define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "607e39e889d7b03bdda67a09ac1a58fd"
+    "revision": "fb9efa895b7b2548d64da0c977db10aa"
   }, {
-    "url": "assets/index-CfoM8qRD.js",
+    "url": "assets/index-Bnx0Kp5_.js",
     "revision": null
   }, {
     "url": "assets/vite-preload-D7HrI6pR.js",
@@ -118,16 +118,16 @@ define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
     "revision": "e6c5e22bf0198f3ee4460bda8cb68598"
   }, {
     "url": "logo-192.png",
-    "revision": "328a84b2d7e5a658b5fad26efa347170"
+    "revision": "eea69decefe38aa109c85fe61e84f754"
   }, {
     "url": "logo-512.png",
-    "revision": "8bb2a52d0c1a7536cefca6972adc666b"
+    "revision": "ab1583960b693f72020ecfb529d83fe9"
   }, {
     "url": "pwa-maskable-512x512.png",
-    "revision": "da6a4d5380d801a5cf12730a9ec83452"
+    "revision": "35ed88bd7e456d81411f0bc854a6c8f5"
   }, {
     "url": "apple-touch-icon.png",
-    "revision": "b5b7f9ac5e66b086f60d34e37ee7bba0"
+    "revision": "f7085a23e4b43de8c7703103a7b9369b"
   }, {
     "url": "banner2-mainstay.png",
     "revision": "60d58e5ad096d3ea0668532c71b0e031"
