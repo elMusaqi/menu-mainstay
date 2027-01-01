@@ -789,7 +789,10 @@ function openApkUpdateModal(latestInfo) {
                 <div class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
                     <div id="apk-upd-progress-bar" class="h-full bg-amber-500 rounded-full transition-all duration-150" style="width:0%"></div>
                 </div>
-                <p id="apk-upd-progress-text" class="text-[11px] font-semibold text-slate-600 mt-1.5 text-center">Menyiapkan unduhan...</p>
+                <p id="apk-upd-progress-text" class="text-[11px] font-semibold text-slate-600 mt-1.5 text-center leading-snug">Menyiapkan unduhan...</p>
+                <button type="button" id="btn-apk-upd-browser" class="hidden mt-2 w-full h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold cursor-pointer">
+                    <i class="fa-solid fa-up-right-from-square mr-1"></i> Unduh via Browser
+                </button>
             </div>
             <div id="apk-upd-actions" class="mt-4 flex items-center gap-2">
                 <button type="button" id="btn-apk-upd-later" class="flex-1 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold cursor-pointer">
@@ -811,30 +814,55 @@ function openApkUpdateModal(latestInfo) {
     const progressWrap = wrap.querySelector('#apk-upd-progress-wrap');
     const progressBar = wrap.querySelector('#apk-upd-progress-bar');
     const progressText = wrap.querySelector('#apk-upd-progress-text');
+    const btnBrowser = wrap.querySelector('#btn-apk-upd-browser');
     const btnNow = wrap.querySelector('#btn-apk-upd-now');
     const btnLater = wrap.querySelector('#btn-apk-upd-later');
+
+    const openViaBrowser = () => {
+        const native = getNative();
+        if (native && typeof native.openExternalUrl === 'function') {
+            native.openExternalUrl(latestInfo.url);
+        } else {
+            window.open(latestInfo.url, '_blank', 'noopener,noreferrer');
+        }
+        close();
+    };
+
+    const setBarColor = (cls) => {
+        if (!progressBar) return;
+        progressBar.classList.remove('bg-amber-500', 'bg-emerald-500', 'bg-rose-500');
+        progressBar.classList.add(cls);
+    };
 
     const handleProgress = (pct, status, message) => {
         if (!wrap.isConnected) return;
         const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
         if (progressWrap) progressWrap.classList.remove('hidden');
-        if (progressBar) progressBar.style.width = `${clamped}%`;
+        if (progressBar) progressBar.style.width = `${status === 'error' ? 100 : clamped}%`;
         if (progressText) progressText.textContent = String(message || (status === 'ready' ? 'Selesai! Membuka installer...' : `Mengunduh ${clamped}%...`));
         if (status === 'ready') {
+            setBarColor('bg-emerald-500');
+            if (btnBrowser) btnBrowser.classList.add('hidden');
             if (btnNow) {
                 btnNow.disabled = false;
                 btnNow.textContent = 'Pasang Lagi';
             }
             if (btnLater) btnLater.textContent = 'Tutup';
         } else if (status === 'error' || status === 'need_permission') {
+            setBarColor(status === 'error' ? 'bg-rose-500' : 'bg-amber-500');
+            if (btnBrowser && status === 'error') btnBrowser.classList.remove('hidden');
             if (btnNow) {
                 btnNow.disabled = false;
                 btnNow.textContent = 'Coba Lagi';
             }
             if (btnLater) btnLater.textContent = 'Tutup';
+        } else {
+            setBarColor('bg-amber-500');
+            if (btnBrowser) btnBrowser.classList.add('hidden');
         }
     };
 
+    btnBrowser?.addEventListener('click', openViaBrowser);
     wrap.querySelector('#btn-apk-upd-later')?.addEventListener('click', close);
     wrap.addEventListener('click', (e) => { if (e.target === wrap && (!btnNow || !btnNow.disabled)) close(); });
     wrap.querySelector('#btn-apk-upd-now')?.addEventListener('click', () => {
@@ -842,6 +870,8 @@ function openApkUpdateModal(latestInfo) {
         const isGithubHttps = /^https:\/\/([a-z0-9-]+\.)*(github\.com|githubusercontent\.com)\//i.test(String(latestInfo.url || ''));
         if (native && isGithubHttps && typeof native.downloadAndInstallApk === 'function') {
             window.__onAndroidApkDownloadProgress = handleProgress;
+            setBarColor('bg-amber-500');
+            if (btnBrowser) btnBrowser.classList.add('hidden');
             if (progressWrap) progressWrap.classList.remove('hidden');
             if (progressBar) progressBar.style.width = '4%';
             if (progressText) progressText.textContent = 'Memulai unduhan dari GitHub...';
@@ -852,12 +882,7 @@ function openApkUpdateModal(latestInfo) {
             native.downloadAndInstallApk(latestInfo.url, String(latestInfo.remoteName || latestInfo.remoteCode || ''));
             return;
         }
-        if (native && typeof native.openExternalUrl === 'function') {
-            native.openExternalUrl(latestInfo.url);
-        } else {
-            window.open(latestInfo.url, '_blank', 'noopener,noreferrer');
-        }
-        close();
+        openViaBrowser();
     });
 }
 
@@ -867,26 +892,57 @@ async function fetchGithubLatestApkRelease(forceRefresh = false) {
         try {
             const cached = JSON.parse(localStorage.getItem(GITHUB_UPDATE_CACHE_KEY) || 'null');
             if (cached && cached.repo === repo && (Date.now() - Number(cached.ts || 0)) < GITHUB_UPDATE_COOLDOWN_MS) {
-                return cached.release || null;
+                if (cached.release) {
+                    return { ok: true, release: cached.release, repo, cached: true };
+                }
+                if (cached.errorResult) {
+                    return { ...cached.errorResult, repo, cached: true };
+                }
             }
         } catch (_) {}
     }
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
     try {
         const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
             headers: { 'Accept': 'application/vnd.github+json' },
-            cache: 'no-store'
+            cache: 'no-store',
+            signal: controller ? controller.signal : undefined
         });
         if (!res.ok) {
+            let reason = 'http_error';
+            let message = `Gagal cek update dari GitHub (kode HTTP ${res.status}).`;
             if (res.status === 404) {
-                try { localStorage.setItem(GITHUB_UPDATE_CACHE_KEY, JSON.stringify({ repo, ts: Date.now(), release: null })); } catch (_) {}
+                reason = 'not_found';
+                message = `Belum ada GitHub Release publik di ${repo} (atau repo masih privat).`;
+            } else if (res.status === 403 || res.status === 429) {
+                reason = 'rate_limit';
+                message = 'Batas akses GitHub API tercapai (rate limit). Coba lagi beberapa saat.';
+            } else if (res.status >= 500) {
+                reason = 'server_error';
+                message = `Server GitHub sedang bermasalah (kode ${res.status}).`;
             }
-            return null;
+            const errResult = { ok: false, reason, status: res.status, message, repo };
+            if (res.status === 404) {
+                try { localStorage.setItem(GITHUB_UPDATE_CACHE_KEY, JSON.stringify({ repo, ts: Date.now(), release: null, errorResult: errResult })); } catch (_) {}
+            }
+            return errResult;
         }
         const data = await res.json();
         const asset = pickApkAssetFromRelease(data);
-        if (!asset || !asset.browser_download_url) return null;
+        if (!asset || !asset.browser_download_url) {
+            return {
+                ok: false,
+                reason: 'no_apk_asset',
+                status: 200,
+                message: `Release ${String(data.tag_name || 'terbaru')} ditemukan di GitHub, tetapi file .apk belum terlampir.`,
+                repo
+            };
+        }
+        const remoteCode = parseVersionCodeFromRelease(data);
         const parsed = {
-            remoteCode: parseVersionCodeFromRelease(data),
+            remoteCode,
             remoteName: String(data.tag_name || '').replace(/^v/i, '').trim(),
             url: asset.browser_download_url,
             assetSize: Number(asset.size || 0) || 0,
@@ -894,9 +950,20 @@ async function fetchGithubLatestApkRelease(forceRefresh = false) {
             repo
         };
         try { localStorage.setItem(GITHUB_UPDATE_CACHE_KEY, JSON.stringify({ repo, ts: Date.now(), release: parsed })); } catch (_) {}
-        return parsed;
-    } catch (_) {
-        return null;
+        return { ok: true, release: parsed, repo };
+    } catch (err) {
+        const isTimeout = err && err.name === 'AbortError';
+        return {
+            ok: false,
+            reason: isTimeout ? 'timeout' : 'network_error',
+            status: 0,
+            message: isTimeout
+                ? 'Waktu koneksi ke GitHub habis. Periksa jaringan internet Anda.'
+                : 'Gagal terhubung ke GitHub. Periksa koneksi internet Anda.',
+            repo
+        };
+    } finally {
+        if (timer) clearTimeout(timer);
     }
 }
 
@@ -912,7 +979,8 @@ async function checkApkUpdateAvailable(showUpToDateToast = false) {
     }
 
     // 1. Prioritas utama: cek otomatis langsung dari GitHub Releases (tanpa perlu input manual di Setting Toko)
-    const ghRelease = await fetchGithubLatestApkRelease(Boolean(showUpToDateToast));
+    const ghResult = await fetchGithubLatestApkRelease(Boolean(showUpToDateToast));
+    const ghRelease = ghResult && ghResult.ok ? ghResult.release : null;
     if (ghRelease && ghRelease.url && ghRelease.remoteCode > installedCode) {
         openApkUpdateModal({
             ...ghRelease,
@@ -940,7 +1008,13 @@ async function checkApkUpdateAvailable(showUpToDateToast = false) {
     }
 
     if (showUpToDateToast) {
-        notify(`APK sudah versi terbaru (v${installedName}, build ${installedCode}).`, 'success');
+        if (ghResult && !ghResult.ok) {
+            notify(ghResult.message || 'Gagal memeriksa pembaruan dari GitHub.', ghResult.reason === 'network_error' || ghResult.reason === 'timeout' ? 'error' : 'warning');
+        } else if (ghRelease && ghRelease.remoteCode === 0) {
+            notify(`Release GitHub v${ghRelease.remoteName || '?'} tidak memiliki nomor versionCode yang valid.`, 'warning');
+        } else {
+            notify(`APK sudah versi terbaru (v${installedName}, build ${installedCode}).`, 'success');
+        }
     }
     return false;
 }

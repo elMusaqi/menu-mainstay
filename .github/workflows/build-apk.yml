@@ -95,7 +95,7 @@ jobs:
             echo "### Mainstay POS APK Build" >> "$GITHUB_STEP_SUMMARY"
             echo "- **Version Name:** \`${VNAME}\`" >> "$GITHUB_STEP_SUMMARY"
             echo "- **Version Code:** \`${VCODE}\`" >> "$GITHUB_STEP_SUMMARY"
-            echo "Masukkan nilai ini di **Setting Toko → Aplikasi Android (APK)** agar APK lama otomatis mendeteksi update baru." >> "$GITHUB_STEP_SUMMARY"
+            echo "Release GitHub akan dipublikasikan otomatis sehingga APK lama mendeteksi update tanpa input manual di Setting Toko." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Build Debug APK

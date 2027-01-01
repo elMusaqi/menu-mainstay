@@ -51,21 +51,25 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class PosBridge {
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private final MainActivity activity;
     private final WebView mainWebView;
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean apkDownloadInProgress = new AtomicBoolean(false);
     private WebView offscreenPrintWebView;
 
     public PosBridge(MainActivity activity, WebView mainWebView) {
@@ -713,8 +717,8 @@ public class PosBridge {
         final String jsMsg = JSONObject.quote(message != null ? message : "");
         activity.runOnUiThread(() -> {
             try {
-                if (this.bridge.getWebView() != null) {
-                    this.bridge.getWebView().evaluateJavascript(
+                if (mainWebView != null) {
+                    mainWebView.evaluateJavascript(
                             "if (typeof window.__onAndroidApkDownloadProgress === 'function') { window.__onAndroidApkDownloadProgress(" + pct + "," + jsStatus + "," + jsMsg + "); }",
                             null
                     );
@@ -724,9 +728,42 @@ public class PosBridge {
         });
     }
 
+    private boolean isValidApkZipFile(File file) {
+        if (file == null || !file.exists() || file.length() < 100 * 1024) {
+            return false;
+        }
+        try (FileInputStream fis = new FileInputStream(file)) {
+            byte[] header = new byte[4];
+            int n = fis.read(header);
+            return n >= 2 && header[0] == 0x50 && header[1] == 0x4B; // 'P', 'K' (ZIP/APK signature)
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private String formatGithubHttpError(int code) {
+        if (code == 401 || code == 403) {
+            return "Akses GitHub ditolak (kode " + code + "). Pastikan repo bersifat publik atau batas akses belum tercapai.";
+        }
+        if (code == 404) {
+            return "File APK pada GitHub Release tidak ditemukan (404).";
+        }
+        if (code == 429) {
+            return "Terlalu banyak permintaan ke GitHub (429). Coba lagi beberapa saat.";
+        }
+        if (code >= 500) {
+            return "Server GitHub sedang bermasalah (kode " + code + "). Coba lagi nanti.";
+        }
+        return "Server GitHub mengembalikan kode HTTP " + code + ".";
+    }
+
     private void launchApkInstaller(File apkFile) {
         activity.runOnUiThread(() -> {
             try {
+                if (apkFile == null || !apkFile.exists()) {
+                    emitApkDownloadProgress(0, "error", "File APK hasil unduhan tidak ditemukan.");
+                    return;
+                }
                 Uri contentUri = FileProvider.getUriForFile(
                         activity,
                         activity.getPackageName() + ".fileprovider",
@@ -736,6 +773,9 @@ public class PosBridge {
                 installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
                 installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
                 activity.startActivity(installIntent);
+            } catch (android.content.ActivityNotFoundException e) {
+                emitApkDownloadProgress(0, "error", "Tidak ditemukan aplikasi installer paket Android di perangkat ini.");
+                toast("Installer APK tidak ditemukan.");
             } catch (Exception e) {
                 emitApkDownloadProgress(0, "error", "Gagal membuka installer: " + e.getMessage());
                 toast("Gagal membuka installer APK.");
@@ -751,8 +791,12 @@ public class PosBridge {
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !canInstallUnknownPackages()) {
-            emitApkDownloadProgress(0, "need_permission", "Izinkan pemasangan aplikasi dari sumber ini terlebih dahulu.");
+            emitApkDownloadProgress(0, "need_permission", "Aktifkan 'Izinkan dari sumber ini' di Pengaturan, lalu kembali dan ketuk Coba Lagi.");
             openInstallUnknownAppsSettings();
+            return;
+        }
+        if (!apkDownloadInProgress.compareAndSet(false, true)) {
+            emitApkDownloadProgress(5, "downloading", "Unduhan APK sedang berjalan...");
             return;
         }
 
@@ -760,10 +804,12 @@ public class PosBridge {
             HttpURLConnection conn = null;
             InputStream in = null;
             FileOutputStream fos = null;
+            File tmpFile = null;
             try {
                 emitApkDownloadProgress(2, "downloading", "Menghubungkan ke GitHub...");
                 String currentUrl = cleanUrl;
                 int redirects = 0;
+                boolean connected = false;
                 while (redirects < 6) {
                     URL url = new URL(currentUrl);
                     if (!"https".equalsIgnoreCase(url.getProtocol())) {
@@ -773,7 +819,10 @@ public class PosBridge {
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(30000);
+                    conn.setUseCaches(false);
                     conn.setRequestProperty("User-Agent", "MainstayPOS-Android-Updater");
+                    conn.setRequestProperty("Accept", "application/octet-stream, */*");
+                    conn.setRequestProperty("Cache-Control", "no-cache");
                     int code = conn.getResponseCode();
                     if (code == HttpURLConnection.HTTP_MOVED_PERM
                             || code == HttpURLConnection.HTTP_MOVED_TEMP
@@ -781,19 +830,31 @@ public class PosBridge {
                             || code == 307 || code == 308) {
                         String next = conn.getHeaderField("Location");
                         conn.disconnect();
+                        conn = null;
                         if (next == null || next.trim().isEmpty()) {
-                            throw new Exception("Redirect tanpa tujuan.");
+                            throw new Exception("Redirect GitHub tanpa alamat tujuan.");
                         }
                         currentUrl = new URL(url, next.trim()).toString();
                         redirects++;
                         continue;
                     }
                     if (code < 200 || code >= 300) {
-                        throw new Exception("Server GitHub mengembalikan kode " + code);
+                        throw new Exception(formatGithubHttpError(code));
                     }
+                    connected = true;
                     break;
                 }
-                if (conn == null) throw new Exception("Koneksi gagal.");
+                if (!connected || conn == null) {
+                    throw new Exception("Terlalu banyak pengalihan (redirect) dari server GitHub.");
+                }
+
+                String contentType = conn.getContentType();
+                if (contentType != null) {
+                    String lowerType = contentType.toLowerCase(Locale.US);
+                    if (lowerType.contains("text/html") || lowerType.contains("application/json")) {
+                        throw new Exception("Server GitHub mengembalikan halaman/respons non-APK (" + contentType + ").");
+                    }
+                }
 
                 long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
                         ? conn.getContentLengthLong()
@@ -802,12 +863,14 @@ public class PosBridge {
                 File updateDir = new File(activity.getCacheDir(), "updates");
                 if (!updateDir.exists()) updateDir.mkdirs();
                 File apkFile = new File(updateDir, "mainstay-pos-update.apk");
-                if (apkFile.exists()) apkFile.delete();
+                tmpFile = new File(updateDir, "mainstay-pos-update.tmp");
+                if (tmpFile.exists()) tmpFile.delete();
 
                 in = conn.getInputStream();
-                fos = new FileOutputStream(apkFile);
+                fos = new FileOutputStream(tmpFile);
                 byte[] buffer = new byte[16384];
                 long downloaded = 0;
+                long lastUnknownReportBytes = 0;
                 int read;
                 int lastPct = 2;
                 while ((read = in.read(buffer)) != -1) {
@@ -817,29 +880,48 @@ public class PosBridge {
                         int pct = (int) Math.min(99, (downloaded * 100L) / totalBytes);
                         if (pct >= lastPct + 2 || pct == 99) {
                             lastPct = pct;
-                            String mbDone = String.format("%.1f", downloaded / (1024.0 * 1024.0));
-                            String mbAll = String.format("%.1f", totalBytes / (1024.0 * 1024.0));
+                            String mbDone = String.format(Locale.US, "%.1f", downloaded / (1024.0 * 1024.0));
+                            String mbAll = String.format(Locale.US, "%.1f", totalBytes / (1024.0 * 1024.0));
                             emitApkDownloadProgress(pct, "downloading", "Mengunduh " + mbDone + " / " + mbAll + " MB");
                         }
-                    } else if (downloaded % (256 * 1024) < 16384) {
-                        String mbDone = String.format("%.1f", downloaded / (1024.0 * 1024.0));
+                    } else if (downloaded - lastUnknownReportBytes >= 256 * 1024) {
+                        lastUnknownReportBytes = downloaded;
+                        String mbDone = String.format(Locale.US, "%.1f", downloaded / (1024.0 * 1024.0));
                         emitApkDownloadProgress(50, "downloading", "Mengunduh " + mbDone + " MB...");
                     }
                 }
                 fos.flush();
+                fos.close();
+                fos = null;
 
-                if (apkFile.length() < 100 * 1024) {
-                    throw new Exception("File APK tidak valid atau terlalu kecil.");
+                if (totalBytes > 0 && downloaded < totalBytes) {
+                    throw new Exception("Unduhan terputus sebelum selesai (" + downloaded + "/" + totalBytes + " byte).");
                 }
+                if (!isValidApkZipFile(tmpFile)) {
+                    throw new Exception("File unduhan bukan APK yang valid atau terlalu kecil.");
+                }
+                if (apkFile.exists()) apkFile.delete();
+                if (!tmpFile.renameTo(apkFile)) {
+                    throw new Exception("Gagal menyiapkan file APK di penyimpanan sementara.");
+                }
+                tmpFile = null;
+
                 String label = (versionLabel != null && !versionLabel.trim().isEmpty()) ? versionLabel.trim() : "baru";
                 emitApkDownloadProgress(100, "ready", "Unduhan v" + label + " selesai. Membuka installer...");
                 launchApkInstaller(apkFile);
             } catch (Exception e) {
-                emitApkDownloadProgress(0, "error", "Gagal mengunduh APK: " + e.getMessage());
+                if (tmpFile != null && tmpFile.exists()) {
+                    tmpFile.delete();
+                }
+                String detail = (e.getMessage() != null && !e.getMessage().trim().isEmpty())
+                        ? e.getMessage().trim()
+                        : e.getClass().getSimpleName();
+                emitApkDownloadProgress(0, "error", "Gagal mengunduh APK: " + detail);
             } finally {
                 try { if (fos != null) fos.close(); } catch (Exception ignored) {}
                 try { if (in != null) in.close(); } catch (Exception ignored) {}
                 if (conn != null) conn.disconnect();
+                apkDownloadInProgress.set(false);
             }
         });
     }
