@@ -554,8 +554,11 @@ function patchDataDownloadsForAndroid(native) {
     }, true);
 }
 
-const APK_POPUP_DISMISS_DATE_KEY = 'mainstay_apk_popup_dismiss_date';
-const APK_POPUP_SESSION_KEY = 'mainstay_apk_popup_shown_session';
+const APK_POPUP_DISMISS_DATE_KEY = 'mainstay_apk_popup_dismiss_date_v2';
+const APK_POPUP_SESSION_KEY = 'mainstay_apk_popup_shown_session_v2';
+const ANDROID_APK_PACKAGE_NAME = 'com.mainstaydrink.pos';
+const ANDROID_APK_DEEP_LINK_SCHEME = 'mainstaypos';
+const ANDROID_APK_DEEP_LINK_HOST = 'open';
 
 function getTodayDateKey() {
     const d = new Date();
@@ -597,6 +600,43 @@ function isApkPromoPopupEnabled() {
     return rawSettings.apk_promo_popup_enabled !== false;
 }
 
+function isAndroidBrowser() {
+    try {
+        return /\bAndroid\b/i.test(String(navigator.userAgent || ''));
+    } catch (_) {
+        return false;
+    }
+}
+
+function buildAndroidIntentOpenOrInstallUrl(fallbackDownloadUrl) {
+    const encodedFallback = encodeURIComponent(String(fallbackDownloadUrl || '').trim());
+    return `intent://${ANDROID_APK_DEEP_LINK_HOST}#Intent;scheme=${ANDROID_APK_DEEP_LINK_SCHEME};package=${ANDROID_APK_PACKAGE_NAME};S.browser_fallback_url=${encodedFallback};end`;
+}
+
+function openOrInstallAndroidApk(targetUrl) {
+    const safeUrl = /^https?:\/\//i.test(String(targetUrl || ''))
+        ? String(targetUrl).trim()
+        : getGithubDirectLatestApkUrl();
+
+    if (isAndroidBrowser()) {
+        // Di Android: coba buka APK yang sudah terpasang lewat intent://.
+        // Jika APK belum terpasang, Android otomatis mengalihkan ke fallback URL GitHub Releases untuk langsung download/install.
+        const intentUrl = buildAndroidIntentOpenOrInstallUrl(safeUrl);
+        notify('Membuka Mainstay POS APK (otomatis install jika belum terpasang)...', 'info');
+        window.location.href = intentUrl;
+        return;
+    }
+
+    const a = document.createElement('a');
+    a.href = safeUrl;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    notify('Mengunduh APK terbaru dari GitHub Releases untuk di-install...', 'success');
+}
+
 function closeApkDownloadPopup(dontShowToday = false) {
     const modal = document.getElementById('modal-apk-download-promo');
     if (modal && !modal.dataset.closing) {
@@ -622,7 +662,7 @@ function closeApkDownloadPopup(dontShowToday = false) {
 }
 
 function openApkDownloadPopup(force = false) {
-    // Jangan pernah tampilkan pop-up download APK saat sudah di dalam APK Android
+    // Jangan pernah tampilkan pop-up install APK saat sudah di dalam APK Android
     if (getNative()) return;
     if (!force && !isApkPromoPopupEnabled()) return;
     if (document.getElementById('modal-apk-download-promo')) return;
@@ -664,10 +704,10 @@ function openApkDownloadPopup(force = false) {
             </div>
 
             <h3 id="apk-promo-title" class="apk-promo-item-stagger text-[19px] font-black text-slate-900 tracking-tight leading-snug" style="animation-delay: 60ms;">
-                Download Aplikasi Android
+                Install Aplikasi Android
             </h3>
             <p class="apk-promo-item-stagger text-[12.5px] font-medium text-slate-500 leading-relaxed mt-1.5 px-1" style="animation-delay: 110ms;">
-                Pasang versi APK <strong>${storeName}</strong> agar pengalaman lebih cepat, praktis, dan selalu terbarui dari GitHub resmi.
+                Pasang atau buka aplikasi <strong>${storeName}</strong>. Jika sudah terpasang otomatis diarahkan ke aplikasi, jika belum akan otomatis install dari GitHub resmi.
             </p>
 
             <div class="mt-4 rounded-2xl bg-slate-50/90 border border-slate-100 px-4 py-3 text-left space-y-2">
@@ -699,7 +739,7 @@ function openApkDownloadPopup(force = false) {
                 <button type="button" id="btn-apk-promo-download"
                     class="apk-promo-btn-sheen flex-[1.5] h-11 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-[0.98] text-white text-[13px] font-black shadow-lg shadow-amber-500/25 flex items-center justify-center gap-2 transition cursor-pointer">
                     <i class="fa-brands fa-android text-base"></i>
-                    <span>Download APK</span>
+                    <span>Install</span>
                 </button>
             </div>
 
@@ -728,15 +768,9 @@ function openApkDownloadPopup(force = false) {
 
     wrap.querySelector('#btn-apk-promo-download')?.addEventListener('click', () => {
         const targetUrl = resolvedDirectUrl || getEffectiveApkDownloadUrl() || getGithubDirectLatestApkUrl();
-        const a = document.createElement('a');
-        a.href = targetUrl;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        notify('Mengunduh APK terbaru langsung dari GitHub Releases...', 'success');
-        closeApkDownloadPopup(true);
+        openOrInstallAndroidApk(targetUrl);
+        // Hanya simpan blokir harian jika pengguna mencentang "Jangan tampilkan lagi hari ini"
+        closeApkDownloadPopup(getHideFlag());
     });
 }
 
@@ -751,15 +785,12 @@ function maybeShowWebApkDownloadPopup() {
         setTimeout(() => {
             if (getNative()) return;
             if (!isApkPromoPopupEnabled()) return;
-            // Jangan ganggu sesi Kasir atau Owner yang sedang aktif
-            const savedRole = localStorage.getItem('mainstay_session_role') || 'customer';
-            const ownerView = document.getElementById('view-owner');
-            const kasirView = document.getElementById('view-kasir');
-            const isOwnerOpen = ownerView && !ownerView.classList.contains('hidden');
-            const isKasirOpen = kasirView && !kasirView.classList.contains('hidden');
-            if (savedRole !== 'customer' || isOwnerOpen || isKasirOpen) return;
+            try {
+                if (sessionStorage.getItem(APK_POPUP_SESSION_KEY) === '1') return;
+                if (localStorage.getItem(APK_POPUP_DISMISS_DATE_KEY) === getTodayDateKey()) return;
+            } catch (_) {}
             openApkDownloadPopup(false);
-        }, 1100);
+        }, 900);
     };
 
     if (document.readyState === 'loading') {

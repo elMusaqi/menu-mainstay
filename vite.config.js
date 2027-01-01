@@ -81,6 +81,10 @@ export default defineConfig(({ command }) => {
         globPatterns: [
           'index.html',
           'assets/index-*.js',
+          'assets/core-apk-bridge-*.js',
+          'assets/core-pos-pro-*.js',
+          'assets/core-shift-sync-*.js',
+          'assets/core-ui-utils-*.js',
           'assets/vite-preload-*.js',
           'assets/workbox-window*.js',
           'vendor/*.js',
@@ -191,14 +195,30 @@ export default defineConfig(({ command }) => {
     allowedHosts: true
   },
   publicDir: 'public',
+  esbuild: {
+    legalComments: 'none'
+  },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    target: 'es2020',
+    minify: 'esbuild',
+    cssMinify: true,
+    sourcemap: false,
     chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (id.includes('vite/preload-helper')) return 'vite-preload';
+          if (id.includes('src/core/androidApkBridge.js')) return 'core-apk-bridge';
+          if (id.includes('src/core/posProFeatures.js')) return 'core-pos-pro';
+          if (id.includes('src/core/shiftSyncService.js')) return 'core-shift-sync';
+          if (
+            id.includes('src/core/dialogService.js') ||
+            id.includes('src/core/securityService.js') ||
+            id.includes('src/core/backupIntegrity.js') ||
+            id.includes('src/core/posTransition.js')
+          ) return 'core-ui-utils';
           if (id.includes('src/core/googleWorkspaceSuite.js')) return 'core-workspace';
           if (id.includes('src/core/laporanCharts.js')) return 'core-charts';
           if (id.includes('src/core/laporanPdfExport.js')) return 'core-pdf-export';

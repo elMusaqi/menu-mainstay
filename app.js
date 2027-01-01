@@ -411,9 +411,7 @@ import {
 import {
     getFirestore,
     collection as fsCollection,
-    doc,
     doc as fsDoc,
-    setDoc,
     getDocs as fsGetDocs,
     addDoc as fsAddDoc,
     updateDoc as fsUpdateDoc,
@@ -3320,12 +3318,12 @@ window.posSyncEngine = {
                         }
                     } catch (_) {}
 
-                    // 1. Simpan ke Firebase Realtime Database (/orders) dengan key aman
+                    // 1. Simpan atomik ke Firebase Realtime Database (/orders & /transaksi dalam satu round-trip)
                     const cloudOrderPayload = window.sanitizeOrderForCloud(orderData);
-                    await set(ref(db, `orders/${targetCloudKey}`), cloudOrderPayload);
-                    
-                    // 2. Simpan ke node transaksi dengan key konsisten
-                    await set(ref(db, `transaksi/${targetCloudKey}`), cloudOrderPayload);
+                    await update(ref(db), {
+                        [`orders/${targetCloudKey}`]: cloudOrderPayload,
+                        [`transaksi/${targetCloudKey}`]: cloudOrderPayload
+                    });
                     
                     // 3. Update member (delta atomik via runTransaction bila tersedia) atau non-member
                     if (item.extra && item.extra.memberPhone && item.extra.memberPayload) {
@@ -3446,22 +3444,33 @@ window.posSyncEngine = {
                 }
             } catch (err) {
                 console.warn(`[POS Sync Engine] Gagal sinkron item ${item.id}:`, err);
+                const errCode = String(err?.code || '').toLowerCase();
+                const errMsgLow = String(err?.message || '').toLowerCase();
+                const isPermissionDenied = errCode.includes('permission') || errMsgLow.includes('permission_denied') || errMsgLow.includes('permission denied');
+                const isQuotaOrRate = errCode.includes('quota') || errCode.includes('resource-exhausted') || errMsgLow.includes('quota') || errMsgLow.includes('rate');
                 const nextRetries = (item.retries || 0) + 1;
-                const backoffMs = Math.min(300000, 5000 * Math.pow(2, Math.max(0, nextRetries - 1)));
+                const baseBackoff = isQuotaOrRate
+                    ? Math.min(600000, 60000 * Math.pow(2, Math.max(0, nextRetries - 1)))
+                    : Math.min(300000, 5000 * Math.pow(2, Math.max(0, nextRetries - 1)));
                 item.retries = nextRetries;
-                item.lastError = err.message || 'Network error';
-                item.nextRetryAt = Date.now() + backoffMs;
-                item.status = nextRetries >= window.posSyncEngine.MAX_RETRIES ? 'failed' : 'pending';
+                item.lastError = isPermissionDenied
+                    ? 'Akses database ditolak (permission_denied). Periksa rules/akun.'
+                    : isQuotaOrRate
+                        ? 'Batas akses database sementara tercapai. Akan dicoba ulang otomatis.'
+                        : (err?.message || 'Gangguan jaringan');
+                item.nextRetryAt = Date.now() + baseBackoff;
+                item.status = (isPermissionDenied || nextRetries >= window.posSyncEngine.MAX_RETRIES) ? 'failed' : 'pending';
                 remainingQueue.push(item);
                 if (window.mainstayIndexedDB) {
                     window.mainstayIndexedDB.putItem('pending_transactions', item).catch(() => {});
                 }
                 if (window.clientErrorLogger) {
-                    window.clientErrorLogger.logError('OFFLINE_TRANSACTION_SYNC_FAILURE', err.message || 'Gagal sinkron item offline', {
+                    window.clientErrorLogger.logError('OFFLINE_TRANSACTION_SYNC_FAILURE', item.lastError, {
                         itemId: item.id,
                         itemType: item.type,
                         retries: item.retries,
-                        status: item.status
+                        status: item.status,
+                        code: err?.code || ''
                     });
                 }
             }
@@ -4114,24 +4123,19 @@ window.sinkronisasiOrderKeFirestore = async (orderData) => {
     const orderId = orderData.orderId || orderData.id;
     if (!orderId) return;
 
-    // 1. Simpan ke Firestore
-    if (firestoreDb) {
-        try {
-            await setDoc(doc(firestoreDb, "orders", String(orderId)), orderData, { merge: true });
-            await setDoc(doc(firestoreDb, "transaksi", String(orderId)), orderData, { merge: true });
-            console.log("Firestore order sync success:", orderId);
-        } catch (fsErr) {
-            console.warn("Firestore order sync warning:", fsErr);
-        }
-    }
-
-    // 2. Simpan ke Firebase Realtime Database
+    // Simpan atomik ke Firebase Realtime Database (/orders & /transaksi dalam satu round-trip).
+    // Cloud Firestore dikhususkan untuk arsip owner_reports & owner_notes sesuai firestore.rules.
     try {
         const cloudOrderPayload = window.sanitizeOrderForCloud(orderData);
-        await set(ref(db, `orders/${orderId}`), cloudOrderPayload);
-        await set(ref(db, `transaksi/${orderId}`), cloudOrderPayload);
+        await update(ref(db), {
+            [`orders/${orderId}`]: cloudOrderPayload,
+            [`transaksi/${orderId}`]: cloudOrderPayload
+        });
     } catch (rtdbErr) {
         console.warn("RTDB order sync warning:", rtdbErr);
+        if (window.clientErrorLogger) {
+            window.clientErrorLogger.logError('RTDB_ORDER_SYNC_WARNING', rtdbErr?.message || String(rtdbErr), { orderId });
+        }
     }
 
     if (typeof window.isKasirOrOwnerSession === 'function' && window.isKasirOrOwnerSession()) {
@@ -9610,6 +9614,29 @@ const applyLayoutFixes = () => {
 // 5. FIREBASE REAL-TIME LISTENERS
 // ============================================================================
 const initFirebaseListeners = () => {
+    // 5-CONN. Pantau status koneksi WebSocket Firebase Realtime Database (.info/connected) secara real-time
+    if (!window._rtdbConnectedListenerBound) {
+        window._rtdbConnectedListenerBound = true;
+        onValue(_firebaseRef(db, '.info/connected'), (connSnap) => {
+            const connected = Boolean(connSnap && connSnap.val());
+            const prevConnected = window._rtdbConnected;
+            window._rtdbConnected = connected;
+            if (connected) {
+                window._lastDeviceOnlineStatus = true;
+                if (typeof window.perbaruiIndikatorKoneksi === 'function') {
+                    window.perbaruiIndikatorKoneksi(true);
+                }
+                if (prevConnected === false && window.posSyncEngine && typeof window.posSyncEngine.syncAllPending === 'function') {
+                    window.posSyncEngine.syncAllPending(false);
+                }
+            } else if (prevConnected === true && navigator.onLine === false && typeof window.perbaruiIndikatorKoneksi === 'function') {
+                window.perbaruiIndikatorKoneksi(false);
+            }
+        }, (connErr) => {
+            console.warn('RTDB .info/connected listener warning:', connErr?.message || connErr);
+        });
+    }
+
     // 5-PRE. Listener Global Registry Cabang (Branches)
     onValue(_firebaseRef(db, 'branches'), (snapshot) => {
         const raw = snapshot.exists() ? (snapshot.val() || {}) : {};
@@ -10721,6 +10748,13 @@ window.filterKategori = (kategori, btnEl) => {
     
     window.renderKatalog();
 };
+if (typeof window._pendingFilterKategori !== 'undefined') {
+    const queuedKat = window._pendingFilterKategori;
+    delete window._pendingFilterKategori;
+    if (queuedKat && typeof activeCategoryFilter !== 'undefined') {
+        activeCategoryFilter = queuedKat;
+    }
+}
 
 // ---------------------------------------------------------
 // PENCARIAN TERAKHIR (RECENT SEARCHES)
@@ -18223,13 +18257,12 @@ window.updateOrderStatus = async (orderKey, newStatus, opts = {}) => {
             }
             if (typeof db !== 'undefined' && db) {
                 rtdbKeysToUpdate.forEach((k) => {
-                    bgTasks.push(update(ref(db, `orders/${k}`), updatePayload).catch(() => {}));
-                });
-            }
-            if (typeof firestoreDb !== 'undefined' && firestoreDb) {
-                rtdbKeysToUpdate.forEach((k) => {
-                    bgTasks.push(setDoc(doc(firestoreDb, "orders", String(k)), updatePayload, { merge: true }).catch((fsErr) => console.warn("Firestore status update:", fsErr)));
-                    bgTasks.push(setDoc(doc(firestoreDb, "transaksi", String(k)), updatePayload, { merge: true }).catch(() => {}));
+                    bgTasks.push(update(ref(db, `orders/${k}`), updatePayload).catch((rtdbErr) => {
+                        console.warn("RTDB status update warning:", k, rtdbErr?.message || rtdbErr);
+                        if (window.clientErrorLogger) {
+                            window.clientErrorLogger.logError('RTDB_ORDER_STATUS_UPDATE_FAILURE', rtdbErr?.message || String(rtdbErr), { orderKey: k });
+                        }
+                    }));
                 });
             }
             if (bgTasks.length > 0) {
@@ -21875,12 +21908,7 @@ window.toggleStatusMenuTersedia = async (key) => {
             await update(ref(db, `menus/${key}`), manualPatch);
         }
 
-        // 2. Simpan juga ke Firestore bila terpasang
-        if (typeof firestoreDb !== 'undefined' && firestoreDb && typeof setDoc === 'function' && typeof doc === 'function') {
-            try {
-                await setDoc(doc(firestoreDb, "menus", String(key)), manualPatch, { merge: true });
-            } catch(e) {}
-        }
+        // Cloud Firestore dikhususkan untuk owner_reports & owner_notes; status menu dikelola tunggal di RTDB.
 
         // 3. Update status di memori runtime global
         if (globalMenus && globalMenus[key]) {
@@ -25712,10 +25740,9 @@ window.syncMenuAvailabilityFromStock = async (options = {}) => {
                 if (cachedMenus && cachedMenus[mKey]) Object.assign(cachedMenus[mKey], patch);
                 disabledList.push({ key: mKey, name: menuTitle, reason: reasonText });
                 if (typeof db !== 'undefined' && db) {
-                    writeOps.push(update(ref(db, `menus/${mKey}`), patch).catch(() => {}));
-                }
-                if (typeof firestoreDb !== 'undefined' && firestoreDb) {
-                    writeOps.push(setDoc(doc(firestoreDb, 'menus', String(mKey)), patch, { merge: true }).catch(() => {}));
+                    writeOps.push(update(ref(db, `menus/${mKey}`), patch).catch((err) => {
+                        console.warn('RTDB menu auto-disable warning:', mKey, err?.message || err);
+                    }));
                 }
             } else if (check.missing.length === 0 && !isCurrentlyAvailable && wasAutoDisabled) {
                 const patch = { isAvailable: true, autoDisabledByStock: false, autoDisabledReason: '' };
@@ -25725,10 +25752,9 @@ window.syncMenuAvailabilityFromStock = async (options = {}) => {
                 if (cachedMenus && cachedMenus[mKey]) Object.assign(cachedMenus[mKey], patch);
                 restoredList.push({ key: mKey, name: menuTitle });
                 if (typeof db !== 'undefined' && db) {
-                    writeOps.push(update(ref(db, `menus/${mKey}`), patch).catch(() => {}));
-                }
-                if (typeof firestoreDb !== 'undefined' && firestoreDb) {
-                    writeOps.push(setDoc(doc(firestoreDb, 'menus', String(mKey)), patch, { merge: true }).catch(() => {}));
+                    writeOps.push(update(ref(db, `menus/${mKey}`), patch).catch((err) => {
+                        console.warn('RTDB menu auto-restore warning:', mKey, err?.message || err);
+                    }));
                 }
             }
         }
@@ -35288,11 +35314,11 @@ window.renderPanelSettings = () => {
                             </div>
                         </div>
 
-                        <!-- Link Download APK untuk Pop-up Web/PWA -->
+                        <!-- Link Install APK untuk Pop-up Web/PWA -->
                         <div>
                             <label for="fset-apk-download-url" class="${labelCls}">Tautan Unduhan APK Cadangan (Opsional)</label>
                             <input type="url" id="fset-apk-download-url" value="${escAttr(apkDownloadUrl)}" placeholder="Kosongkan agar otomatis mengambil rilis terbaru dari GitHub Releases" class="${fieldCls}" />
-                            <p class="text-[10.5px] text-slate-500 font-medium mt-1.5 leading-snug">Jika dikosongkan, tombol <strong>Download APK</strong> di pop-up Web/PWA otomatis memakai file <strong>.apk terbaru dari GitHub Releases</strong> (<code>elmusaqi/menu-mainstay</code>).</p>
+                            <p class="text-[10.5px] text-slate-500 font-medium mt-1.5 leading-snug">Jika dikosongkan, tombol <strong>Install</strong> di pop-up Web/PWA otomatis membuka APK jika sudah terpasang, atau mengunduh file <strong>.apk terbaru dari GitHub Releases</strong> (<code>elmusaqi/menu-mainstay</code>).</p>
                         </div>
 
                         <!-- Toggle Pop-up Rekomendasi APK di Web/PWA -->
@@ -35312,7 +35338,7 @@ window.renderPanelSettings = () => {
                                 <button type="button" onclick="if(typeof window.openApkDownloadPopup==='function') window.openApkDownloadPopup(true);"
                                     class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition">
                                     <i class="fa-solid fa-eye text-[10px]"></i>
-                                    <span>Pratinjau Pop-up Download APK</span>
+                                    <span>Pratinjau Pop-up Install APK</span>
                                 </button>
                             </div>
                         ` : ''}
@@ -50677,17 +50703,8 @@ window.simpanLaporanTutupShift = async () => {
     };
 
     try {
-        // 1. Simpan ke Firebase Realtime Database
+        // 1. Simpan ke Firebase Realtime Database (sumber utama laporan shift; Firestore dikhususkan untuk owner_reports/owner_notes)
         await set(ref(db, `shift_reports/${idReport}`), payload);
-
-        // 2. Simpan juga ke Firestore
-        if (firestoreDb) {
-            try {
-                await setDoc(doc(firestoreDb, "shift_reports", idReport), payload);
-            } catch (fsErr) {
-                console.warn("Firestore shift report warning:", fsErr);
-            }
-        }
 
         // Rekam tanggal tutup rekap harian untuk mengunci akses kasir sampai esok hari
         const nowRecap = new Date();
@@ -56578,7 +56595,7 @@ window.renderClientKategoriButtons = () => {
     let activeKat = typeof activeCategoryFilter !== 'undefined' ? activeCategoryFilter : 'all';
 
     let html = `
-        <button onclick="filterKategori('all', this)" class="cat-btn ${activeKat === 'all' ? 'active bg-amber-500 text-white' : 'bg-white text-gray-600 border border-gray-200'} px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shadow-sm transition">
+        <button onclick="window.filterKategori && window.filterKategori('all', this)" class="cat-btn ${activeKat === 'all' ? 'active bg-amber-500 text-white' : 'bg-white text-gray-600 border border-gray-200'} px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shadow-sm transition">
             Semua Menu
         </button>
     `;
@@ -56600,9 +56617,10 @@ window.renderClientKategoriButtons = () => {
 
     listKat.forEach(katName => {
         const isActive = activeKat === katName;
+        const safeAttr = String(katName).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         html += `
-            <button onclick="filterKategori('${katName}', this)" class="cat-btn ${isActive ? 'active bg-amber-500 text-white' : 'bg-white text-gray-600 border border-gray-200'} px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shadow-sm hover:bg-slate-50 transition">
-                ${katName}
+            <button data-kat="${safeAttr}" onclick="window.filterKategori && window.filterKategori(this.dataset.kat, this)" class="cat-btn ${isActive ? 'active bg-amber-500 text-white' : 'bg-white text-gray-600 border border-gray-200'} px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shadow-sm hover:bg-slate-50 transition">
+                ${safeAttr}
             </button>
         `;
     });
@@ -65163,12 +65181,9 @@ window.eksekusiBatalkanPreOrderRefund = async (orderId, actualFirebaseKey = null
         for (const k of targetKeys) {
             try {
                 await update(ref(db, `orders/${k}`), cancelPatch);
-            } catch (e) {}
-        }
-        if (typeof firestoreDb !== 'undefined' && firestoreDb) {
-            try {
-                await setDoc(doc(firestoreDb, 'orders', String(key2)), cancelPatch, { merge: true });
-            } catch (e) {}
+            } catch (e) {
+                console.warn('RTDB cancel order warning:', k, e?.message || e);
+            }
         }
     }
 

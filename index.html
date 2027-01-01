@@ -1431,7 +1431,8 @@
         }
     </style>
     <!-- FontAwesome (Lokal Instan) & Non-blocking Google Font -->
-    <link rel="stylesheet" href="./fontawesome/css/all.min.css">
+    <link rel="stylesheet" href="./fontawesome/css/all.min.css" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="./fontawesome/css/all.min.css"></noscript>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700;900&display=swap" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700;900&display=swap"></noscript>
     <script src="./vendor/tailwindcss.js"></script>
@@ -3702,7 +3703,7 @@
                 <!-- Wadah Tombol Kategori Dinamis -->
 <div id="container-filter-kategori" class="flex overflow-x-auto gap-2 pb-2 scrollbar-none">
     <!-- Tombol Semua Menu (Default Aktif) -->
-    <button onclick="filterKategori('all', this)" class="cat-btn active bg-amber-500 text-white px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shadow-sm transition">
+    <button onclick="window.filterKategori && window.filterKategori('all', this)" class="cat-btn active bg-amber-500 text-white px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shadow-sm transition">
         Semua Menu
     </button>
     <!-- Tombol kategori lain akan muncul otomatis di sini dari Data Master -->
@@ -8694,6 +8695,20 @@
     <!-- BOOT WATCHDOG ANTI-BLANK -->
     <script>
         (function() {
+            if (typeof window.filterKategori !== 'function') {
+                window.filterKategori = function(kategori, btnEl) {
+                    window._pendingFilterKategori = kategori || 'all';
+                    try {
+                        var btns = document.querySelectorAll('.cat-btn');
+                        for (var i = 0; i < btns.length; i++) {
+                            btns[i].className = 'cat-btn bg-white text-gray-600 border border-gray-200 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shadow-sm hover:bg-slate-50 transition-all duration-200 active:scale-95';
+                        }
+                        if (btnEl) {
+                            btnEl.className = 'cat-btn active bg-amber-500 text-white px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shadow-sm transition-all duration-200 active:scale-95';
+                        }
+                    } catch (e) {}
+                };
+            }
             setTimeout(function() {
                 try {
                     var grid = document.getElementById('menu-grid');

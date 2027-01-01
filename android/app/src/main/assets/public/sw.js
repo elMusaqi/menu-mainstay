@@ -79,12 +79,24 @@ define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "3141a420eae2968852c5f7569a8ab098"
+    "revision": "c9fe8325879ed225b69661c0482d4776"
   }, {
-    "url": "assets/index-D51rBQKI.js",
+    "url": "assets/index-CGmSob4a.js",
     "revision": null
   }, {
-    "url": "assets/vite-preload-D7HrI6pR.js",
+    "url": "assets/core-apk-bridge-CqwRMJjs.js",
+    "revision": null
+  }, {
+    "url": "assets/core-pos-pro-N1wZSIXD.js",
+    "revision": null
+  }, {
+    "url": "assets/core-shift-sync-CyYWHEnK.js",
+    "revision": null
+  }, {
+    "url": "assets/core-ui-utils-D8PQUC81.js",
+    "revision": null
+  }, {
+    "url": "assets/vite-preload-CLcXU_4U.js",
     "revision": null
   }, {
     "url": "assets/workbox-window.prod.es5-BqEJf4Xk.js",
