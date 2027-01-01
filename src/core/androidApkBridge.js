@@ -5,7 +5,9 @@ const BT_MAC_KEY = 'mainstay_last_bt_mac';
 const BT_NAME_KEY = 'mainstay_last_bt_printer';
 const DEFAULT_GITHUB_APK_REPO = 'elmusaqi/menu-mainstay';
 const GITHUB_UPDATE_CACHE_KEY = 'mainstay_gh_apk_update_cache_v1';
-const GITHUB_UPDATE_COOLDOWN_MS = 30 * 60 * 1000;
+const GITHUB_UPDATE_COOLDOWN_MS = 60 * 60 * 1000;
+const GITHUB_ERROR_COOLDOWN_MS = 15 * 60 * 1000;
+let _githubReleaseInFlight = null;
 
 function getNative() {
     return typeof window !== 'undefined' && window.AndroidPOS ? window.AndroidPOS : null;
@@ -563,10 +565,31 @@ function getTodayDateKey() {
     return `${y}-${m}-${day}`;
 }
 
+function getGithubDirectLatestApkUrl() {
+    const repo = getEffectiveGithubApkRepo();
+    return `https://github.com/${repo}/releases/latest/download/mainstay-pos.apk`;
+}
+
+function getCachedGithubApkRelease() {
+    try {
+        const repo = getEffectiveGithubApkRepo();
+        const cached = JSON.parse(localStorage.getItem(GITHUB_UPDATE_CACHE_KEY) || 'null');
+        if (cached && cached.repo === repo && cached.release && cached.release.url) {
+            return cached.release;
+        }
+    } catch (_) {}
+    return null;
+}
+
 function getEffectiveApkDownloadUrl() {
+    const ghCached = getCachedGithubApkRelease();
+    if (ghCached && /^https?:\/\//i.test(String(ghCached.url || ''))) {
+        return String(ghCached.url).trim();
+    }
     const rawSettings = window.storeSettings || window.safeStorageGetJson?.('mainstay_store_settings', {}) || {};
-    const url = String(rawSettings.apk_download_url || window.MAINSTAY_APK_DOWNLOAD_URL || '').trim();
-    return /^https?:\/\//i.test(url) ? url : '';
+    const manualUrl = String(rawSettings.apk_download_url || window.MAINSTAY_APK_DOWNLOAD_URL || '').trim();
+    if (/^https?:\/\//i.test(manualUrl)) return manualUrl;
+    return getGithubDirectLatestApkUrl();
 }
 
 function isApkPromoPopupEnabled() {
@@ -607,8 +630,14 @@ function openApkDownloadPopup(force = false) {
     const rawSettings = window.storeSettings || window.safeStorageGetJson?.('mainstay_store_settings', {}) || {};
     const storeName = String(rawSettings.store_title || 'Mainstay Drink').trim();
     const storeLogo = String(rawSettings.store_logo || 'logo-192.png').trim();
-    const downloadUrl = getEffectiveApkDownloadUrl();
-    const hasLink = Boolean(downloadUrl);
+    const repo = getEffectiveGithubApkRepo();
+    const cachedRelease = getCachedGithubApkRelease();
+    let resolvedDirectUrl = cachedRelease?.url || '';
+    const formatReleaseBadge = (rel) => {
+        if (!rel || !rel.remoteName) return `GitHub Releases · ${repo}`;
+        const sizeMb = rel.assetSize > 0 ? ` · ${(rel.assetSize / (1024 * 1024)).toFixed(1)} MB` : '';
+        return `GitHub Releases · v${rel.remoteName}${sizeMb}`;
+    };
 
     const wrap = document.createElement('div');
     wrap.id = 'modal-apk-download-promo';
@@ -625,15 +654,20 @@ function openApkDownloadPopup(force = false) {
                 </svg>
             </button>
 
-            <div class="apk-promo-logo-float mx-auto w-20 h-20 rounded-3xl bg-white ring-4 ring-amber-50 border border-amber-100/80 flex items-center justify-center p-2.5 mb-4">
+            <div class="apk-promo-logo-float mx-auto w-20 h-20 rounded-3xl bg-white ring-4 ring-amber-50 border border-amber-100/80 flex items-center justify-center p-2.5 mb-3.5">
                 <img src="${storeLogo.replace(/"/g, '&quot;')}" alt="${storeName.replace(/"/g, '&quot;')}" class="w-full h-full object-contain rounded-xl" onerror="this.src='logo-192.png'" />
+            </div>
+
+            <div class="apk-promo-item-stagger inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold mb-2" style="animation-delay: 30ms;">
+                <i class="fa-brands fa-github text-[11px]"></i>
+                <span id="apk-promo-source-label">${formatReleaseBadge(cachedRelease).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</span>
             </div>
 
             <h3 id="apk-promo-title" class="apk-promo-item-stagger text-[19px] font-black text-slate-900 tracking-tight leading-snug" style="animation-delay: 60ms;">
                 Download Aplikasi Android
             </h3>
             <p class="apk-promo-item-stagger text-[12.5px] font-medium text-slate-500 leading-relaxed mt-1.5 px-1" style="animation-delay: 110ms;">
-                Pasang versi APK <strong>${storeName}</strong> agar pengalaman lebih cepat, praktis, dan stabil di HP Android Anda.
+                Pasang versi APK <strong>${storeName}</strong> agar pengalaman lebih cepat, praktis, dan selalu terbarui dari GitHub resmi.
             </p>
 
             <div class="mt-4 rounded-2xl bg-slate-50/90 border border-slate-100 px-4 py-3 text-left space-y-2">
@@ -651,14 +685,10 @@ function openApkDownloadPopup(force = false) {
                 </div>
                 <div class="apk-promo-item-stagger flex items-center gap-2.5 text-[12px] font-semibold text-slate-700" style="animation-delay: 290ms;">
                     <span class="w-5 h-5 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center shrink-0 text-[10px]">
-                        <i class="fa-solid fa-shield-halved"></i>
+                        <i class="fa-solid fa-arrows-rotate"></i>
                     </span>
-                    <span>Tetap berjalan stabil di belakang layar</span>
+                    <span>Update otomatis langsung dari GitHub Releases</span>
                 </div>
-            </div>
-
-            <div id="apk-promo-link-note" class="hidden mt-3 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200/80 text-[11px] font-semibold text-amber-800 leading-snug text-left">
-                Link unduhan APK belum dipasang oleh Owner. Silakan atur link file APK di menu <strong>Setting Toko &rarr; Aplikasi Android (APK)</strong>.
             </div>
 
             <div class="apk-promo-item-stagger mt-5 flex items-center gap-2.5" style="animation-delay: 340ms;">
@@ -669,7 +699,7 @@ function openApkDownloadPopup(force = false) {
                 <button type="button" id="btn-apk-promo-download"
                     class="apk-promo-btn-sheen flex-[1.5] h-11 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-[0.98] text-white text-[13px] font-black shadow-lg shadow-amber-500/25 flex items-center justify-center gap-2 transition cursor-pointer">
                     <i class="fa-brands fa-android text-base"></i>
-                    <span>${hasLink ? 'Download APK' : 'Unduh APK'}</span>
+                    <span>Download APK</span>
                 </button>
             </div>
 
@@ -681,6 +711,16 @@ function openApkDownloadPopup(force = false) {
     `;
 
     document.body.appendChild(wrap);
+
+    // Segarkan info versi terbaru langsung dari GitHub Releases di latar belakang
+    const sourceLabelEl = wrap.querySelector('#apk-promo-source-label');
+    fetchGithubLatestApkRelease(false).then((res) => {
+        if (!wrap.isConnected) return;
+        if (res && res.ok && res.release && res.release.url) {
+            resolvedDirectUrl = res.release.url;
+            if (sourceLabelEl) sourceLabelEl.textContent = formatReleaseBadge(res.release);
+        }
+    }).catch(() => {});
 
     const getHideFlag = () => Boolean(wrap.querySelector('#chk-apk-promo-hide-today')?.checked);
     wrap.querySelector('#btn-apk-promo-exit')?.addEventListener('click', () => closeApkDownloadPopup(getHideFlag()));
@@ -695,22 +735,16 @@ function openApkDownloadPopup(force = false) {
     document.addEventListener('keydown', escHandler);
 
     wrap.querySelector('#btn-apk-promo-download')?.addEventListener('click', () => {
-        const latestUrl = getEffectiveApkDownloadUrl();
-        if (latestUrl) {
-            const a = document.createElement('a');
-            a.href = latestUrl;
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            notify('Membuka tautan unduhan APK Mainstay POS...', 'success');
-            closeApkDownloadPopup(true);
-            return;
-        }
-        const noteEl = wrap.querySelector('#apk-promo-link-note');
-        if (noteEl) noteEl.classList.remove('hidden');
-        notify('Tautan APK belum diatur di Setting Toko.', 'info');
+        const targetUrl = resolvedDirectUrl || getEffectiveApkDownloadUrl() || getGithubDirectLatestApkUrl();
+        const a = document.createElement('a');
+        a.href = targetUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        notify('Mengunduh APK terbaru langsung dari GitHub Releases...', 'success');
+        closeApkDownloadPopup(true);
     });
 }
 
@@ -721,17 +755,26 @@ function maybeShowWebApkDownloadPopup() {
         if (localStorage.getItem(APK_POPUP_DISMISS_DATE_KEY) === getTodayDateKey()) return;
     } catch (_) {}
 
-    setTimeout(() => {
-        if (getNative()) return;
-        if (!isApkPromoPopupEnabled()) return;
-        // Jangan ganggu jika user sudah membuka modal login/dashboard lain
-        const ownerDash = document.getElementById('owner-dashboard');
-        const staffDash = document.getElementById('staff-dashboard');
-        const isOwnerOpen = ownerDash && !ownerDash.classList.contains('hidden');
-        const isStaffOpen = staffDash && !staffDash.classList.contains('hidden');
-        if (isOwnerOpen || isStaffOpen) return;
-        openApkDownloadPopup(false);
-    }, 1100);
+    const scheduleShow = () => {
+        setTimeout(() => {
+            if (getNative()) return;
+            if (!isApkPromoPopupEnabled()) return;
+            // Jangan ganggu sesi Kasir atau Owner yang sedang aktif
+            const savedRole = localStorage.getItem('mainstay_session_role') || 'customer';
+            const ownerView = document.getElementById('view-owner');
+            const kasirView = document.getElementById('view-kasir');
+            const isOwnerOpen = ownerView && !ownerView.classList.contains('hidden');
+            const isKasirOpen = kasirView && !kasirView.classList.contains('hidden');
+            if (savedRole !== 'customer' || isOwnerOpen || isKasirOpen) return;
+            openApkDownloadPopup(false);
+        }, 1100);
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', scheduleShow, { once: true });
+    } else {
+        scheduleShow();
+    }
 }
 
 function parseVersionCodeFromRelease(release) {
@@ -888,83 +931,124 @@ function openApkUpdateModal(latestInfo) {
 
 async function fetchGithubLatestApkRelease(forceRefresh = false) {
     const repo = getEffectiveGithubApkRepo();
-    if (!forceRefresh) {
-        try {
-            const cached = JSON.parse(localStorage.getItem(GITHUB_UPDATE_CACHE_KEY) || 'null');
-            if (cached && cached.repo === repo && (Date.now() - Number(cached.ts || 0)) < GITHUB_UPDATE_COOLDOWN_MS) {
-                if (cached.release) {
+    try {
+        const cached = JSON.parse(localStorage.getItem(GITHUB_UPDATE_CACHE_KEY) || 'null');
+        if (cached && cached.repo === repo) {
+            const now = Date.now();
+            const age = now - Number(cached.ts || 0);
+            const retryUntil = Number(cached.retryAfterTs || 0);
+            // Hormati masa jeda rate-limit GitHub bahkan bila pengguna menekan tombol ulang
+            if (cached.errorResult && cached.errorResult.reason === 'rate_limit' && retryUntil > now) {
+                const minsLeft = Math.max(1, Math.ceil((retryUntil - now) / 60000));
+                return {
+                    ...cached.errorResult,
+                    message: `Batas akses GitHub API sementara penuh. Coba lagi sekitar ${minsLeft} menit.`,
+                    repo,
+                    cached: true
+                };
+            }
+            if (!forceRefresh) {
+                if (cached.release && age < GITHUB_UPDATE_COOLDOWN_MS) {
                     return { ok: true, release: cached.release, repo, cached: true };
                 }
-                if (cached.errorResult) {
+                if (cached.errorResult && age < GITHUB_ERROR_COOLDOWN_MS) {
                     return { ...cached.errorResult, repo, cached: true };
                 }
             }
-        } catch (_) {}
+        }
+    } catch (_) {}
+
+    if (_githubReleaseInFlight) {
+        return _githubReleaseInFlight;
     }
 
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
-    try {
-        const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-            headers: { 'Accept': 'application/vnd.github+json' },
-            cache: 'no-store',
-            signal: controller ? controller.signal : undefined
-        });
-        if (!res.ok) {
-            let reason = 'http_error';
-            let message = `Gagal cek update dari GitHub (kode HTTP ${res.status}).`;
-            if (res.status === 404) {
-                reason = 'not_found';
-                message = `Belum ada GitHub Release publik di ${repo} (atau repo masih privat).`;
-            } else if (res.status === 403 || res.status === 429) {
-                reason = 'rate_limit';
-                message = 'Batas akses GitHub API tercapai (rate limit). Coba lagi beberapa saat.';
-            } else if (res.status >= 500) {
-                reason = 'server_error';
-                message = `Server GitHub sedang bermasalah (kode ${res.status}).`;
+    _githubReleaseInFlight = (async () => {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
+        try {
+            const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+                headers: { 'Accept': 'application/vnd.github+json' },
+                cache: 'no-store',
+                signal: controller ? controller.signal : undefined
+            });
+            if (!res.ok) {
+                let reason = 'http_error';
+                let message = `Gagal cek update dari GitHub (kode HTTP ${res.status}).`;
+                let retryAfterTs = 0;
+                if (res.status === 404) {
+                    reason = 'not_found';
+                    message = `Belum ada GitHub Release publik di ${repo} (atau repo masih privat).`;
+                } else if (res.status === 403 || res.status === 429) {
+                    reason = 'rate_limit';
+                    const retryAfterSec = Number(res.headers.get('Retry-After') || 0);
+                    const resetEpochSec = Number(res.headers.get('X-RateLimit-Reset') || 0);
+                    if (retryAfterSec > 0) {
+                        retryAfterTs = Date.now() + Math.min(retryAfterSec, 3600) * 1000;
+                    } else if (resetEpochSec > 0 && resetEpochSec * 1000 > Date.now()) {
+                        retryAfterTs = Math.min(resetEpochSec * 1000, Date.now() + 60 * 60 * 1000);
+                    } else {
+                        retryAfterTs = Date.now() + GITHUB_ERROR_COOLDOWN_MS;
+                    }
+                    const minsLeft = Math.max(1, Math.ceil((retryAfterTs - Date.now()) / 60000));
+                    message = `Batas akses GitHub API sementara penuh. Coba lagi sekitar ${minsLeft} menit.`;
+                } else if (res.status >= 500) {
+                    reason = 'server_error';
+                    message = `Server GitHub sedang bermasalah (kode ${res.status}).`;
+                }
+                const errResult = { ok: false, reason, status: res.status, message, repo };
+                if (res.status === 404 || res.status === 403 || res.status === 429) {
+                    try {
+                        localStorage.setItem(GITHUB_UPDATE_CACHE_KEY, JSON.stringify({
+                            repo,
+                            ts: Date.now(),
+                            retryAfterTs,
+                            release: null,
+                            errorResult: errResult
+                        }));
+                    } catch (_) {}
+                }
+                return errResult;
             }
-            const errResult = { ok: false, reason, status: res.status, message, repo };
-            if (res.status === 404) {
-                try { localStorage.setItem(GITHUB_UPDATE_CACHE_KEY, JSON.stringify({ repo, ts: Date.now(), release: null, errorResult: errResult })); } catch (_) {}
+            const data = await res.json();
+            const asset = pickApkAssetFromRelease(data);
+            if (!asset || !asset.browser_download_url) {
+                return {
+                    ok: false,
+                    reason: 'no_apk_asset',
+                    status: 200,
+                    message: `Release ${String(data.tag_name || 'terbaru')} ditemukan di GitHub, tetapi file .apk belum terlampir.`,
+                    repo
+                };
             }
-            return errResult;
-        }
-        const data = await res.json();
-        const asset = pickApkAssetFromRelease(data);
-        if (!asset || !asset.browser_download_url) {
-            return {
-                ok: false,
-                reason: 'no_apk_asset',
-                status: 200,
-                message: `Release ${String(data.tag_name || 'terbaru')} ditemukan di GitHub, tetapi file .apk belum terlampir.`,
+            const remoteCode = parseVersionCodeFromRelease(data);
+            const parsed = {
+                remoteCode,
+                remoteName: String(data.tag_name || '').replace(/^v/i, '').trim(),
+                url: asset.browser_download_url,
+                assetSize: Number(asset.size || 0) || 0,
+                source: 'github',
                 repo
             };
+            try { localStorage.setItem(GITHUB_UPDATE_CACHE_KEY, JSON.stringify({ repo, ts: Date.now(), retryAfterTs: 0, release: parsed })); } catch (_) {}
+            return { ok: true, release: parsed, repo };
+        } catch (err) {
+            const isTimeout = err && err.name === 'AbortError';
+            return {
+                ok: false,
+                reason: isTimeout ? 'timeout' : 'network_error',
+                status: 0,
+                message: isTimeout
+                    ? 'Waktu koneksi ke GitHub habis. Periksa jaringan internet Anda.'
+                    : 'Gagal terhubung ke GitHub. Periksa koneksi internet Anda.',
+                repo
+            };
+        } finally {
+            if (timer) clearTimeout(timer);
+            _githubReleaseInFlight = null;
         }
-        const remoteCode = parseVersionCodeFromRelease(data);
-        const parsed = {
-            remoteCode,
-            remoteName: String(data.tag_name || '').replace(/^v/i, '').trim(),
-            url: asset.browser_download_url,
-            assetSize: Number(asset.size || 0) || 0,
-            source: 'github',
-            repo
-        };
-        try { localStorage.setItem(GITHUB_UPDATE_CACHE_KEY, JSON.stringify({ repo, ts: Date.now(), release: parsed })); } catch (_) {}
-        return { ok: true, release: parsed, repo };
-    } catch (err) {
-        const isTimeout = err && err.name === 'AbortError';
-        return {
-            ok: false,
-            reason: isTimeout ? 'timeout' : 'network_error',
-            status: 0,
-            message: isTimeout
-                ? 'Waktu koneksi ke GitHub habis. Periksa jaringan internet Anda.'
-                : 'Gagal terhubung ke GitHub. Periksa koneksi internet Anda.',
-            repo
-        };
-    } finally {
-        if (timer) clearTimeout(timer);
-    }
+    })();
+
+    return _githubReleaseInFlight;
 }
 
 async function checkApkUpdateAvailable(showUpToDateToast = false) {

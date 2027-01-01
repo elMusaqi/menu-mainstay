@@ -462,7 +462,17 @@ public class PosBridge {
                 String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Pesanan Masuk!";
                 String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Ada pesanan baru menunggu di Kasir.";
                 String safeOrderKey = (orderKey != null) ? orderKey.trim() : "";
-                int nid = notificationId > 0 ? notificationId : (int) (System.currentTimeMillis() & 0x7FFFFFFF);
+                int nid;
+                if (notificationId > 0) {
+                    nid = notificationId;
+                } else if (!safeOrderKey.isEmpty()) {
+                    int hashed = (safeOrderKey.toUpperCase().hashCode() & 0x7FFFFFFF);
+                    if (hashed == 0 || hashed == 41001) hashed = 42002;
+                    nid = hashed;
+                } else {
+                    nid = (int) ((System.currentTimeMillis() & 0x7FFFFFFF) | 1);
+                    if (nid == 41001) nid = 42002;
+                }
 
                 Intent openIntent = new Intent(activity, MainActivity.class);
                 openIntent.setAction("com.mainstaydrink.pos.OPEN_ORDER_" + nid);

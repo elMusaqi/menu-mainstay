@@ -79,9 +79,9 @@ define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "041f27f2e629f7eda6576db75161cb75"
+    "revision": "ba1a58b3ccd4efa173972185a6559181"
   }, {
-    "url": "assets/index-BKEn_I9Z.js",
+    "url": "assets/index-DaP8efoU.js",
     "revision": null
   }, {
     "url": "assets/vite-preload-D7HrI6pR.js",

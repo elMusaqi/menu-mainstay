@@ -11,8 +11,11 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.DownloadListener;
@@ -36,6 +39,7 @@ public class MainActivity extends BridgeActivity {
     private static final String PREFS_NAME = "mainstay_pos_prefs";
     private static final String KEY_BG_ENABLED = "pos_bg_enabled";
     private static final String KEY_KEEP_SCREEN_ON = "pos_keep_screen_on";
+    private static final String KEY_BATTERY_OPT_PROMPTED = "pos_battery_opt_prompted_v1";
     private static final int REQ_POS_PERMISSIONS = 4201;
 
     private PosBridge posBridge;
@@ -57,6 +61,7 @@ public class MainActivity extends BridgeActivity {
         requestNotificationPermissionIfNeeded();
         if (isBackgroundPreferenceEnabled()) {
             startPosBackgroundService();
+            requestBatteryOptimizationOnceIfNeeded();
         }
     }
 
@@ -150,6 +155,22 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {
             }
         });
+    }
+
+    @Override
+    public void onPause() {
+        if (isBackgroundPreferenceEnabled() && !PosBackgroundService.isRunning) {
+            startPosBackgroundService();
+        }
+        super.onPause();
+    }
+
+    @Override
+    public void onStop() {
+        if (isBackgroundPreferenceEnabled() && !PosBackgroundService.isRunning) {
+            startPosBackgroundService();
+        }
+        super.onStop();
     }
 
     @Override
@@ -340,6 +361,22 @@ public class MainActivity extends BridgeActivity {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_POS_PERMISSIONS);
             }
+        }
+    }
+
+    private void requestBatteryOptimizationOnceIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm == null || pm.isIgnoringBatteryOptimizations(getPackageName())) return;
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            if (prefs.getBoolean(KEY_BATTERY_OPT_PROMPTED, false)) return;
+            prefs.edit().putBoolean(KEY_BATTERY_OPT_PROMPTED, true).apply();
+            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception ignored) {
         }
     }
 

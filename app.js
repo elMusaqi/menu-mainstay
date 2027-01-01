@@ -3285,25 +3285,37 @@ window.posSyncEngine = {
                         syncedAt: new Date().toISOString() 
                     };
                     
-                    // Deteksi konflik ID sebelum menimpa pesanan yang sudah ada di server
+                    // Deteksi konflik ID sebelum menimpa pesanan yang sudah ada di server (tanpa akhiran acak)
                     let targetCloudKey = item.id;
                     try {
-                        const existingSnap = await get(ref(db, `orders/${item.id}`));
-                        if (existingSnap && existingSnap.exists()) {
-                            const existing = existingSnap.val() || {};
-                            const cloudTs = Number(existing.timestamp || existing.createdAt || 0);
-                            const localTs = Number(orderData.timestamp || orderData.createdAt || 0);
-                            const differentOrder = cloudTs > 0 && localTs > 0 && Math.abs(cloudTs - localTs) > 60000
-                                && String(existing.customerName || '') !== String(orderData.customerName || '');
-                            if (differentOrder) {
-                                const suffix = String(localTs || Date.now()).slice(-5);
-                                targetCloudKey = `${item.id}-OFF-${suffix}`;
+                        if (typeof window.resolveNextAvailableOrderId === 'function') {
+                            targetCloudKey = await window.resolveNextAvailableOrderId(item.id, {
+                                isSameOrder: (existing) => {
+                                    const cloudTs = Number(existing?.timestamp || existing?.createdAt || 0);
+                                    const localTs = Number(orderData.timestamp || orderData.createdAt || 0);
+                                    const differentOrder = cloudTs > 0 && localTs > 0 && Math.abs(cloudTs - localTs) > 60000
+                                        && String(existing?.customerName || '') !== String(orderData.customerName || '');
+                                    if (!differentOrder && Number(existing?.updatedAt || 0) > Number(orderData.updatedAt || 0) && existing?.status) {
+                                        orderData.status = existing.status;
+                                        orderData.updatedAt = existing.updatedAt;
+                                    }
+                                    return !differentOrder;
+                                }
+                            });
+                            if (targetCloudKey !== item.id) {
+                                orderData.id = targetCloudKey;
                                 orderData.orderId = targetCloudKey;
+                                orderData.firebaseKey = targetCloudKey;
                                 orderData.conflictResolvedFrom = item.id;
-                            } else if (Number(existing.updatedAt || 0) > Number(orderData.updatedAt || 0) && existing.status) {
-                                // Pertahankan status terbaru dari server agar tidak turun ke status lama
-                                orderData.status = existing.status;
-                                orderData.updatedAt = existing.updatedAt;
+                            }
+                        } else {
+                            const existingSnap = await get(ref(db, `orders/${item.id}`));
+                            if (existingSnap && existingSnap.exists()) {
+                                const existing = existingSnap.val() || {};
+                                if (Number(existing.updatedAt || 0) > Number(orderData.updatedAt || 0) && existing.status) {
+                                    orderData.status = existing.status;
+                                    orderData.updatedAt = existing.updatedAt;
+                                }
                             }
                         }
                     } catch (_) {}
@@ -3348,6 +3360,9 @@ window.posSyncEngine = {
                     
                     // Update juga di memori runtime agar sinkron instan
                     if (typeof globalOrders === 'object' && globalOrders) {
+                        if (targetCloudKey !== item.id && globalOrders[item.id]) {
+                            delete globalOrders[item.id];
+                        }
                         globalOrders[targetCloudKey] = { ...orderData, firebaseKey: targetCloudKey };
                     }
                     if (typeof window.markTrackedCustomerOrderSynced === 'function') {
@@ -7248,7 +7263,8 @@ window.generateDailyOrderId = (channelType = 'CSH') => {
         }
 
         // Cek pola standar: 3 karakter channel, tanda hubung '-', 4 digit DDMM, dan 3 digit nomor urutan harian
-        const match = ordId.match(/^[A-Z]{3}-(\d{4})(\d{3})$/i);
+        // Tetap kenali kode lama yang sempat memiliki akhiran konflik agar urutan harian tetap lanjut rapi
+        const match = ordId.match(/^[A-Z]{3}-(\d{4})(\d{3})(?:-[A-Z0-9-]+)?$/i);
         if (match) {
             const datePart = match[1];
             const seqPart = parseInt(match[2], 10);
@@ -7295,6 +7311,91 @@ window.generateDailyOrderId = (channelType = 'CSH') => {
     const seqStr = String(nextSeq).padStart(3, '0');
 
     return `${prefix}-${ddmm}${seqStr}`;
+};
+
+// Selesaikan bentrok kode pesanan dengan nomor urut harian berikutnya (tanpa akhiran acak)
+window.resolveNextAvailableOrderId = async (candidateId, { isSameOrder = null, maxAttempts = 25 } = {}) => {
+    const cleanCandidate = String(candidateId || '').trim().toUpperCase();
+    const firstSnap = await get(ref(db, `orders/${cleanCandidate}`));
+    if (!firstSnap || !firstSnap.exists()) {
+        return cleanCandidate;
+    }
+    const existingFirst = firstSnap.val() || {};
+    if (typeof isSameOrder === 'function' && isSameOrder(existingFirst)) {
+        return cleanCandidate;
+    }
+
+    const partsMatch = cleanCandidate.match(/^([A-Z0-9]{3})-(\d{4})(\d{3})$/i);
+    const now = new Date();
+    const ddmmFallback = `${String(now.getDate()).padStart(2, '0')}${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const prefix = partsMatch ? partsMatch[1].toUpperCase() : 'CSH';
+    const ddmm = partsMatch ? partsMatch[2] : ddmmFallback;
+    let maxSeq = partsMatch ? (parseInt(partsMatch[3], 10) || 0) : 0;
+
+    // Satu query ringan untuk melompat langsung ke urutan harian tertinggi di server
+    try {
+        const recentSnap = await get(query(ref(db, 'orders'), orderByChild('timestamp'), limitToLast(200)));
+        if (recentSnap && recentSnap.exists()) {
+            recentSnap.forEach((child) => {
+                const k = String(child.key || '');
+                const v = child.val() || {};
+                const idText = String(v.orderId || v.id || k);
+                const m = idText.match(/^[A-Z0-9]{3}-(\d{4})(\d{3})(?:-[A-Z0-9-]+)?$/i) || k.match(/^[A-Z0-9]{3}-(\d{4})(\d{3})(?:-[A-Z0-9-]+)?$/i);
+                if (m && m[1] === ddmm) {
+                    const s = parseInt(m[2], 10);
+                    if (!isNaN(s) && s > maxSeq) maxSeq = s;
+                }
+            });
+        }
+    } catch (_) {}
+
+    // Evaluasi juga memori lokal/offline bila lebih tinggi
+    const checkLocal = (ord) => {
+        if (!ord) return;
+        const idText = String(ord.orderId || ord.id || '');
+        const m = idText.match(/^[A-Z0-9]{3}-(\d{4})(\d{3})(?:-[A-Z0-9-]+)?$/i);
+        if (m && m[1] === ddmm) {
+            const s = parseInt(m[2], 10);
+            if (!isNaN(s) && s > maxSeq) maxSeq = s;
+        }
+    };
+    if (window.globalOrders && typeof window.globalOrders === 'object') {
+        Object.values(window.globalOrders).forEach(checkLocal);
+    }
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const seqNum = maxSeq + attempt;
+        const nextId = `${prefix}-${ddmm}${String(seqNum).padStart(3, '0')}`;
+        const snap = await get(ref(db, `orders/${nextId}`));
+        if (!snap || !snap.exists()) {
+            return nextId;
+        }
+    }
+
+    // Fallback aman tetap berurutan tanpa huruf acak
+    return `${prefix}-${ddmm}${String(maxSeq + maxAttempts + 1).padStart(3, '0')}`;
+};
+
+// Deduplikasi bersama agar setiap pesanan hanya memicu 1 notifikasi sistem ("Pesanan Masuk!")
+window.claimOrderNotificationSlot = (...keys) => {
+    const now = Date.now();
+    window._notifiedNativeOrderKeys = window._notifiedNativeOrderKeys || new Map();
+    const map = window._notifiedNativeOrderKeys;
+    // Bersihkan entri lebih lama dari 30 menit agar memori tetap ringan
+    if (map.size > 300) {
+        for (const [k, ts] of map.entries()) {
+            if (now - ts > 30 * 60 * 1000) map.delete(k);
+        }
+    }
+    const cleanKeys = [...new Set(keys.map(k => String(k || '').trim().toUpperCase()).filter(Boolean))];
+    if (cleanKeys.length === 0) return true;
+    for (const k of cleanKeys) {
+        if (map.has(k)) return false;
+    }
+    for (const k of cleanKeys) {
+        map.set(k, now);
+    }
+    return true;
 };
 
 // ==========================================
@@ -9901,7 +10002,14 @@ const initFirebaseListeners = () => {
             window.initBackOfficeFirebaseListeners();
         }
     } else {
-        // Pada tampilan self-order pelanggan, muat daftar member di waktu senggang agar tidak menghambat render menu
+        // Pada tampilan self-order pelanggan, langsung sinkronkan live tracker pesanan milik perangkat ini
+        if (typeof window.syncCustomerTrackedOrdersListeners === 'function') {
+            window.syncCustomerTrackedOrdersListeners();
+        }
+        if (typeof window.renderCustomerOrderHub === 'function') {
+            window.renderCustomerOrderHub();
+        }
+        // Muat daftar member di waktu senggang agar tidak menghambat render menu
         const loadMembersIdle = () => {
             if (typeof window.ensureMembersListener === 'function') window.ensureMembersListener();
         };
@@ -9995,9 +10103,13 @@ window.initBackOfficeFirebaseListeners = () => {
 
                     if (existingKey) {
                         const existing = merged[existingKey];
-                        const offTime = ord.updatedAt || ord.timestamp || 0;
-                        const remTime = existing.updatedAt || existing.timestamp || 0;
-                        if (offTime >= remTime) {
+                        const offTime = Number(ord.updatedAt || ord.timestamp || 0);
+                        const remTime = Number(existing.updatedAt || existing.timestamp || 0);
+                        const isLocalUnsynced = Boolean(ord.isOffline && !ord.synced);
+                        const remIsDone = typeof window.isSelesaiStatus === 'function' ? window.isSelesaiStatus(existing.status) : false;
+                        const offIsDone = typeof window.isSelesaiStatus === 'function' ? window.isSelesaiStatus(ord.status) : false;
+                        const allowLocalOverride = isLocalUnsynced || (offTime > remTime && !(remIsDone && !offIsDone && offTime <= remTime));
+                        if (allowLocalOverride) {
                             merged[existingKey] = { ...existing, ...ord };
                         }
                     } else if (k) {
@@ -13258,14 +13370,14 @@ window.prosesCheckout = async () => {
                     const bgTasks = [];
                     let targetOrderKey = orderId;
                     try {
-                        const existingSnap = await get(ref(db, `orders/${orderId}`));
-                        if (existingSnap && existingSnap.exists()) {
-                            const existing = existingSnap.val() || {};
-                            const sameOrder = String(existing.deviceId || '') === String(cloudPayloadSnapshot.deviceId || '')
-                                && Math.abs(Number(existing.timestamp || 0) - Number(cloudPayloadSnapshot.timestamp || 0)) < 15000;
-                            if (!sameOrder) {
-                                const uniqueSuffix = `${Date.now().toString(36).slice(-3)}${Math.random().toString(36).slice(2, 4)}`.toUpperCase();
-                                targetOrderKey = `${orderId}-${uniqueSuffix}`;
+                        if (typeof window.resolveNextAvailableOrderId === 'function') {
+                            targetOrderKey = await window.resolveNextAvailableOrderId(orderId, {
+                                isSameOrder: (existing) => (
+                                    String(existing?.deviceId || '') === String(cloudPayloadSnapshot.deviceId || '')
+                                    && Math.abs(Number(existing?.timestamp || 0) - Number(cloudPayloadSnapshot.timestamp || 0)) < 15000
+                                )
+                            });
+                            if (targetOrderKey !== orderId) {
                                 cloudPayloadSnapshot.id = targetOrderKey;
                                 cloudPayloadSnapshot.orderId = targetOrderKey;
                             }
@@ -13704,14 +13816,13 @@ window.syncCustomerTrackedOrdersListeners = () => {
     const todayMs = startOfToday.getTime();
 
     const activeOrders = list.filter(ord => {
-        if (!ord || !ord.firebaseKey) return false;
-        if (ord.isOffline && !ord.synced) return false;
+        if (!ord || !(ord.firebaseKey || ord.orderId)) return false;
         const st = String(ord.status || '').toLowerCase().trim();
         if (st === 'batal' || st === 'dibatalkan' || st === 'cancelled') return false;
         return Number(ord.timestamp || 0) >= todayMs || Boolean(ord.isPreOrder) || isDoneSt(st);
     });
 
-    const activeKeys = new Set(activeOrders.map(o => String(o.firebaseKey)));
+    const activeKeys = new Set(activeOrders.map(o => String(o.firebaseKey || o.orderId)));
 
     // Lepas listener yang sudah tidak aktif
     window._customerOrderListeners.forEach((unsub, key) => {
@@ -13723,22 +13834,48 @@ window.syncCustomerTrackedOrdersListeners = () => {
 
     // Pasang listener baru untuk pesanan aktif (termasuk pesanan selesai hari ini agar perubahan ulang di kasir tetap sinkron)
     activeOrders.forEach(ord => {
-        const fbKey = String(ord.firebaseKey);
+        const fbKey = String(ord.firebaseKey || ord.orderId);
+        const oidStr = String(ord.orderId || ord.id || '');
         if (window._customerOrderListeners.has(fbKey)) return;
 
         const orderRef = ref(db, `orders/${fbKey}`);
         const unsub = onValue(orderRef, (snap) => {
             if (!snap.exists()) {
+                // Jika fbKey berbeda dari orderId, coba cek node orders/${orderId} sekali agar tidak salah kehilangan sinkronisasi
+                if (oidStr && oidStr !== fbKey && typeof get === 'function') {
+                    get(ref(db, `orders/${oidStr}`)).then((altSnap) => {
+                        if (altSnap && altSnap.exists()) {
+                            const altVal = altSnap.val() || {};
+                            const nextList = window.getCustomerTrackedOrders().map(item => {
+                                if (!item || (item.firebaseKey !== fbKey && item.orderId !== oidStr)) return item;
+                                return {
+                                    ...item,
+                                    firebaseKey: oidStr,
+                                    status: altVal.status || item.status,
+                                    isPaid: altVal.isPaid !== undefined ? Boolean(altVal.isPaid) : item.isPaid,
+                                    paymentStatus: altVal.paymentStatus || item.paymentStatus,
+                                    preOrderPaymentConfirmed: altVal.preOrderPaymentConfirmed !== undefined ? Boolean(altVal.preOrderPaymentConfirmed) : item.preOrderPaymentConfirmed,
+                                    updatedAt: Number(altVal.updatedAt || Date.now()),
+                                    isOffline: false,
+                                    synced: true
+                                };
+                            });
+                            window.saveCustomerTrackedOrdersList(nextList);
+                            window.syncCustomerTrackedOrdersListeners();
+                            if (typeof window.renderCustomerOrderHub === 'function') window.renderCustomerOrderHub();
+                        }
+                    }).catch(() => {});
+                }
                 // Jika order sudah terkonfirmasi tersinkron dan lebih dari 10 detik lalu lalu dihapus di kasir, bersihkan dari tracker
                 const isOldEnough = (Date.now() - Number(ord.timestamp || 0)) > 10000;
-                const existsInGlobal = window.globalOrders && (window.globalOrders[fbKey] || window.globalOrders[ord.orderId]);
+                const existsInGlobal = window.globalOrders && (window.globalOrders[fbKey] || (oidStr && window.globalOrders[oidStr]));
                 if (ord.synced && !ord.isOffline && isOldEnough && !existsInGlobal) {
                     try {
                         const u = window._customerOrderListeners.get(fbKey);
                         if (typeof u === 'function') u();
                         window._customerOrderListeners.delete(fbKey);
                     } catch (e) {}
-                    const cleaned = window.getCustomerTrackedOrders().filter(item => item && item.firebaseKey !== fbKey && item.orderId !== ord.orderId);
+                    const cleaned = window.getCustomerTrackedOrders().filter(item => item && item.firebaseKey !== fbKey && item.orderId !== oidStr);
                     window.saveCustomerTrackedOrdersList(cleaned);
                     if (typeof window.renderCustomerOrderHub === 'function') window.renderCustomerOrderHub();
                 }
@@ -13754,31 +13891,48 @@ window.syncCustomerTrackedOrdersListeners = () => {
                     if (typeof u === 'function') u();
                     window._customerOrderListeners.delete(fbKey);
                 } catch (e) {}
-                const pruned = window.getCustomerTrackedOrders().filter(item => item && item.firebaseKey !== fbKey && item.orderId !== ord.orderId);
+                const pruned = window.getCustomerTrackedOrders().filter(item => item && item.firebaseKey !== fbKey && item.orderId !== oidStr);
                 window.saveCustomerTrackedOrdersList(pruned);
                 if (typeof window.renderCustomerOrderHub === 'function') window.renderCustomerOrderHub();
                 return;
             }
             const remoteStatus = String(remote.status || 'pending').toLowerCase().trim();
             const remoteIsDone = isDoneSt(remoteStatus);
-            const targetOrderIdUpper = String(ord.orderId || '').toUpperCase();
+            const remoteIsProc = (typeof window.isProsesStatus === 'function' ? window.isProsesStatus(remoteStatus) : false)
+                || remoteStatus === 'proses' || remoteStatus === 'dapur' || remoteStatus === 'masak';
+            const targetOrderIdUpper = oidStr.toUpperCase();
 
             const curList = window.getCustomerTrackedOrders();
             let didChange = false;
             let becameReady = false;
             const updatedList = curList.map(item => {
                 if (!item) return item;
-                const matchKey = String(item.firebaseKey || '') === fbKey || String(item.orderId || '').toUpperCase() === targetOrderIdUpper;
+                const matchKey = String(item.firebaseKey || '') === fbKey || (targetOrderIdUpper && String(item.orderId || '').toUpperCase() === targetOrderIdUpper);
                 if (!matchKey) return item;
                 const prevStatus = String(item.status || 'pending').toLowerCase().trim();
                 const prevIsDone = isDoneSt(prevStatus);
                 const nextStatus = remote.status || item.status;
                 const nextPayStatus = remote.paymentStatus || item.paymentStatus || (remote.isPaid === false ? 'menunggu_konfirmasi' : 'lunas');
                 const nextIsPaid = remote.isPaid !== undefined ? Boolean(remote.isPaid) : item.isPaid;
+                const nextPreConf = remote.preOrderPaymentConfirmed !== undefined ? Boolean(remote.preOrderPaymentConfirmed) : item.preOrderPaymentConfirmed;
+                const nextPickDate = remote.pickupDate || item.pickupDate || null;
+                const nextPickTime = remote.pickupTime || item.pickupTime || null;
+                const nextSubPay = remote.preOrderSubPay || item.preOrderSubPay || null;
+                const nextPaidAt = remote.paidAt || remote.preOrderConfirmedAt || item.paidAt || null;
                 const nextExpires = remote.paymentExpiresAt !== undefined ? (remote.paymentExpiresAt ? Number(remote.paymentExpiresAt) : null) : item.paymentExpiresAt;
                 const nextGraceExt = Boolean(remote.graceExtended || item.graceExtended);
                 const nextUpdatedAt = Number(remote.updatedAt || Date.now());
-                if (prevStatus !== remoteStatus || item.isOffline || !item.synced || nextPayStatus !== item.paymentStatus || nextIsPaid !== item.isPaid || nextExpires !== item.paymentExpiresAt || nextGraceExt !== Boolean(item.graceExtended) || nextUpdatedAt !== Number(item.updatedAt || 0)) {
+                if (prevStatus !== remoteStatus
+                    || item.isOffline
+                    || !item.synced
+                    || nextPayStatus !== item.paymentStatus
+                    || nextIsPaid !== item.isPaid
+                    || nextPreConf !== item.preOrderPaymentConfirmed
+                    || nextPickDate !== item.pickupDate
+                    || nextPickTime !== item.pickupTime
+                    || nextExpires !== item.paymentExpiresAt
+                    || nextGraceExt !== Boolean(item.graceExtended)
+                    || nextUpdatedAt !== Number(item.updatedAt || 0)) {
                     didChange = true;
                 }
                 if (!prevIsDone && remoteIsDone) {
@@ -13791,12 +13945,17 @@ window.syncCustomerTrackedOrdersListeners = () => {
                     status: nextStatus,
                     isPaid: nextIsPaid,
                     paymentStatus: nextPayStatus,
+                    preOrderPaymentConfirmed: nextPreConf,
+                    pickupDate: nextPickDate,
+                    pickupTime: nextPickTime,
+                    preOrderSubPay: nextSubPay,
+                    paidAt: nextPaidAt,
                     paymentExpiresAt: nextExpires,
                     graceExtended: nextGraceExt,
                     cancelReason: remote.cancelReason || item.cancelReason || null,
                     cancelledBy: remote.cancelledBy || item.cancelledBy || null,
                     updatedAt: nextUpdatedAt,
-                    prosesTimestamp: remote.prosesTimestamp || item.prosesTimestamp || null,
+                    prosesTimestamp: (remoteIsProc || remoteIsDone) ? (remote.prosesTimestamp || item.prosesTimestamp || null) : null,
                     selesaiTimestamp: remoteIsDone ? (remote.selesaiTimestamp || item.selesaiTimestamp || Date.now()) : null,
                     isOffline: false,
                     synced: true
@@ -13813,12 +13972,12 @@ window.syncCustomerTrackedOrdersListeners = () => {
                         try { navigator.vibrate([80, 40, 80]); } catch (e) {}
                     }
                     if (typeof window.showNotification === 'function') {
-                        window.showNotification(`Pesanan #${ord.orderId} sudah selesai dan siap diambil di kasir!`, 'success');
+                        window.showNotification(`Pesanan #${oidStr || fbKey} sudah selesai dan siap diambil di kasir!`, 'success');
                     }
                 }
                 if (remoteStatus === 'batal' && (remote.paymentStatus === 'kedaluwarsa' || remote.cancelledBy === 'system_timeout')) {
                     if (typeof window.showNotification === 'function') {
-                        window.showNotification(`Pesanan #${ord.orderId} dibatalkan otomatis karena melewati batas waktu pembayaran.`, 'warning');
+                        window.showNotification(`Pesanan #${oidStr || fbKey} dibatalkan otomatis karena melewati batas waktu pembayaran.`, 'warning');
                     }
                 }
                 if (typeof window.renderCustomerOrderHub === 'function') {
@@ -13832,10 +13991,26 @@ window.syncCustomerTrackedOrdersListeners = () => {
                     } catch (e) {}
                 }
             }
+        }, (err) => {
+            console.warn('[Live Tracker] Listener pesanan warning:', fbKey, err?.message || err);
         });
         window._customerOrderListeners.set(fbKey, unsub);
     });
 };
+
+if (!window._customerTrackerResumeBound) {
+    window._customerTrackerResumeBound = true;
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && navigator.onLine && window.isAppOnline !== false) {
+            if (typeof window.syncCustomerTrackedOrdersListeners === 'function') {
+                window.syncCustomerTrackedOrdersListeners();
+            }
+            if (typeof window.renderCustomerOrderHub === 'function') {
+                window.renderCustomerOrderHub();
+            }
+        }
+    });
+}
 
 window.pesanLagiOrder = (orderId) => {
     if (!isStoreOpen || window.statusTokoRealtime === false) {
@@ -13966,7 +14141,14 @@ window.cekUlangStatusTrackedOrder = async (orderId) => {
             if (directSnap && directSnap.exists()) {
                 foundKey = fbKey;
                 remote = directSnap.val();
-            } else {
+            } else if (oid !== fbKey) {
+                const altSnap = await get(ref(db, `orders/${oid}`));
+                if (altSnap && altSnap.exists()) {
+                    foundKey = oid;
+                    remote = altSnap.val();
+                }
+            }
+            if (!remote) {
                 const allSnap = await get(query(ref(db, 'orders'), limitToLast(200)));
                 if (allSnap && allSnap.exists()) {
                     const oidUpper = oid.toUpperCase();
@@ -13982,6 +14164,9 @@ window.cekUlangStatusTrackedOrder = async (orderId) => {
         }
 
         if (remote && foundKey) {
+            const remStLow = String(remote.status || 'pending').toLowerCase().trim();
+            const remIsDone = (typeof window.isSelesaiStatus === 'function' ? window.isSelesaiStatus(remStLow) : false) || remStLow === 'selesai' || remStLow === 'completed' || remStLow === 'siap';
+            const remIsProc = !remIsDone && ((typeof window.isProsesStatus === 'function' ? window.isProsesStatus(remStLow) : false) || remStLow === 'proses' || remStLow === 'dapur' || remStLow === 'masak');
             const nextList = list.map(item => {
                 if (!item || (item.orderId !== oid && item.id !== oid)) return item;
                 return {
@@ -13990,6 +14175,15 @@ window.cekUlangStatusTrackedOrder = async (orderId) => {
                     status: remote.status || item.status,
                     isPaid: remote.isPaid !== undefined ? Boolean(remote.isPaid) : item.isPaid,
                     paymentStatus: remote.paymentStatus || item.paymentStatus,
+                    preOrderPaymentConfirmed: remote.preOrderPaymentConfirmed !== undefined ? Boolean(remote.preOrderPaymentConfirmed) : item.preOrderPaymentConfirmed,
+                    pickupDate: remote.pickupDate || item.pickupDate || null,
+                    pickupTime: remote.pickupTime || item.pickupTime || null,
+                    preOrderSubPay: remote.preOrderSubPay || item.preOrderSubPay || null,
+                    paidAt: remote.paidAt || remote.preOrderConfirmedAt || item.paidAt || null,
+                    cancelReason: remote.cancelReason || item.cancelReason || null,
+                    cancelledBy: remote.cancelledBy || item.cancelledBy || null,
+                    prosesTimestamp: (remIsProc || remIsDone) ? (remote.prosesTimestamp || item.prosesTimestamp || null) : null,
+                    selesaiTimestamp: remIsDone ? (remote.selesaiTimestamp || item.selesaiTimestamp || Date.now()) : null,
                     updatedAt: Number(remote.updatedAt || Date.now()),
                     isOffline: false,
                     synced: true
@@ -13999,7 +14193,10 @@ window.cekUlangStatusTrackedOrder = async (orderId) => {
             if (typeof window.syncCustomerTrackedOrdersListeners === 'function') window.syncCustomerTrackedOrdersListeners();
             if (typeof window.renderCustomerOrderHub === 'function') window.renderCustomerOrderHub();
             if (typeof window.tampilkanNotifikasi === 'function') {
-                window.tampilkanNotifikasi(`Status pesanan #${oid} berhasil disinkronkan: ${String(remote.status || 'pending').toUpperCase()}.`, 'success');
+                const readableLabel = remIsDone
+                    ? 'SELESAI · Siap Diambil'
+                    : (remIsProc ? 'DIPROSES (Tab Dapur)' : (remStLow === 'batal' || remStLow === 'dibatalkan' || remStLow === 'cancelled' ? 'DIBATALKAN' : 'MASUK · Menunggu Antrean'));
+                window.tampilkanNotifikasi(`Status pesanan #${oid} disinkronkan: ${readableLabel}.`, 'success');
             }
         } else {
             // Pesanan belum ada di server (tersangkut lokal/offline atau sudah dihapus kasir)
@@ -14105,7 +14302,15 @@ window.renderCustomerOrderHub = () => {
         const remoteDevId = String(remote.deviceId || remote.clientDeviceId || '').trim();
         if (remoteDevId && remoteDevId !== myDevId) return null;
 
+        // Jangan timpa status live tracker yang lebih baru dengan salinan globalOrders yang usang
+        const remoteUpdatedAt = Number(remote.updatedAt || remote.timestamp || 0);
+        const localUpdatedAt = Number(ord.updatedAt || ord.timestamp || 0);
+        const localIsDone = isDoneSt(ord.status);
         const remoteIsDone = isDoneSt(remote.status);
+        const remoteIsProc = isProcSt(remote.status);
+        if (remoteUpdatedAt < localUpdatedAt) return ord;
+        if (remoteUpdatedAt === localUpdatedAt && localIsDone && !remoteIsDone) return ord;
+
         const nextFbKey = remote.firebaseKey || ord.firebaseKey || oid;
         const nextSt = remote.status || ord.status;
         const nextPaySt = remote.paymentStatus || ord.paymentStatus || (remote.isPaid === false ? 'menunggu_konfirmasi' : 'lunas');
@@ -14146,7 +14351,7 @@ window.renderCustomerOrderHub = () => {
                 updatedAt: nextUpdatedAt,
                 cancelReason: remote.cancelReason || ord.cancelReason || null,
                 cancelledBy: remote.cancelledBy || ord.cancelledBy || null,
-                prosesTimestamp: remote.prosesTimestamp || ord.prosesTimestamp || null,
+                prosesTimestamp: (remoteIsProc || remoteIsDone) ? (remote.prosesTimestamp || ord.prosesTimestamp || null) : null,
                 selesaiTimestamp: remoteIsDone ? (remote.selesaiTimestamp || ord.selesaiTimestamp || Date.now()) : null
             };
         }
@@ -16031,17 +16236,37 @@ window.renderKasirOrders = () => {
         } else if (adaPesananBaru && typeof window.playOrderNotificationSound === 'function') {
             window.playOrderNotificationSound();
         }
-        if (latestIncomingOrderInfo && window.mainstayPushNotif && typeof window.mainstayPushNotif.sendLocalPush === 'function') {
-            const chLabelMap = { grab: 'GrabFood', gofood: 'GoFood', shopee: 'ShopeeFood', kasir: 'Kasir', self: 'Self-Order', suguhan: 'Suguhan' };
-            const chLbl = latestIncomingOrderInfo.isPre ? 'Pre-Order' : (chLabelMap[latestIncomingOrderInfo.channel] || 'Pesanan');
-            window.mainstayPushNotif.sendLocalPush({
-                title: `${chLbl} Baru #${latestIncomingOrderInfo.orderId}`,
-                body: `${latestIncomingOrderInfo.customer} • Rp ${latestIncomingOrderInfo.total.toLocaleString('id-ID')}. Segera cek Tab Masuk.`,
-                tag: `order-${latestIncomingOrderInfo.orderId}`,
-                orderId: latestIncomingOrderInfo.orderId,
-                targetRole: 'kasir',
-                requireInteraction: true
-            });
+        if (latestIncomingOrderInfo) {
+            const incomingCode = String(latestIncomingOrderInfo.orderId || '').trim().toUpperCase();
+            const alreadyNotified = Boolean(
+                (incomingCode && window._notifiedToastOrderIds && window._notifiedToastOrderIds.has(incomingCode))
+                || (incomingCode && window._notifiedNativeOrderKeys && window._notifiedNativeOrderKeys.has(incomingCode))
+            );
+            // Hanya kirim 1 notifikasi sistem ("Pesanan Masuk!"). Pada APK Android, jalur utama ada di tampilkanToastPesananBaru
+            // sehingga di sini hanya menjadi cadangan bila pesanan belum sempat diberi notifikasi sama sekali.
+            if (!alreadyNotified) {
+                const canEmit = typeof window.claimOrderNotificationSlot === 'function'
+                    ? window.claimOrderNotificationSlot(incomingCode)
+                    : true;
+                if (canEmit) {
+                    const amountText = `Rp ${latestIncomingOrderInfo.total.toLocaleString('id-ID')}`;
+                    const notifBody = `#${incomingCode} • ${latestIncomingOrderInfo.customer} • ${amountText}`;
+                    if (window.AndroidPOS && typeof window.showNativeOrderAlert === 'function') {
+                        if (document.hidden || document.visibilityState === 'hidden') {
+                            window.showNativeOrderAlert('Pesanan Masuk!', notifBody, 0, latestIncomingOrderInfo.orderId);
+                        }
+                    } else if (window.mainstayPushNotif && typeof window.mainstayPushNotif.sendLocalPush === 'function') {
+                        window.mainstayPushNotif.sendLocalPush({
+                            title: 'Pesanan Masuk!',
+                            body: notifBody,
+                            tag: `order-${incomingCode}`,
+                            orderId: latestIncomingOrderInfo.orderId,
+                            targetRole: 'kasir',
+                            requireInteraction: true
+                        });
+                    }
+                }
+            }
         }
     }
     window.pertamaKaliMuat = false;
@@ -17987,18 +18212,25 @@ window.updateOrderStatus = async (orderKey, newStatus, opts = {}) => {
             }
 
             const bgTasks = [];
+            const rtdbKeysToUpdate = new Set([safeKey, actualFirebaseKey].filter(Boolean));
+            if (targetOrder && globalOrders) {
+                const matchOrderCode = String(targetOrder.orderId || targetOrder.id || '').toUpperCase();
+                Object.entries(globalOrders).forEach(([k, o]) => {
+                    if (o && matchOrderCode && (String(o.orderId || '').toUpperCase() === matchOrderCode || String(o.id || '').toUpperCase() === matchOrderCode)) {
+                        rtdbKeysToUpdate.add(k);
+                    }
+                });
+            }
             if (typeof db !== 'undefined' && db) {
-                bgTasks.push(update(ref(db, `orders/${safeKey}`), updatePayload).catch(() => {}));
-                if (actualFirebaseKey && actualFirebaseKey !== safeKey) {
-                    bgTasks.push(update(ref(db, `orders/${actualFirebaseKey}`), updatePayload).catch(() => {}));
-                }
+                rtdbKeysToUpdate.forEach((k) => {
+                    bgTasks.push(update(ref(db, `orders/${k}`), updatePayload).catch(() => {}));
+                });
             }
             if (typeof firestoreDb !== 'undefined' && firestoreDb) {
-                bgTasks.push(setDoc(doc(firestoreDb, "orders", String(safeKey)), updatePayload, { merge: true }).catch((fsErr) => console.warn("Firestore status update:", fsErr)));
-                bgTasks.push(setDoc(doc(firestoreDb, "transaksi", String(safeKey)), updatePayload, { merge: true }).catch(() => {}));
-                if (actualFirebaseKey && actualFirebaseKey !== safeKey) {
-                    bgTasks.push(setDoc(doc(firestoreDb, "orders", String(actualFirebaseKey)), updatePayload, { merge: true }).catch(() => {}));
-                }
+                rtdbKeysToUpdate.forEach((k) => {
+                    bgTasks.push(setDoc(doc(firestoreDb, "orders", String(k)), updatePayload, { merge: true }).catch((fsErr) => console.warn("Firestore status update:", fsErr)));
+                    bgTasks.push(setDoc(doc(firestoreDb, "transaksi", String(k)), updatePayload, { merge: true }).catch(() => {}));
+                });
             }
             if (bgTasks.length > 0) {
                 await Promise.allSettled(bgTasks);
@@ -19936,7 +20168,7 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
         window._notifiedOrderIds.add(codeStr);
     }
 
-    const isHiddenOnApk = Boolean(window.AndroidPOS && typeof window.showNativeOrderAlert === 'function' && document.hidden);
+    const isHiddenOnApk = Boolean(window.AndroidPOS && typeof window.showNativeOrderAlert === 'function' && (document.hidden || document.visibilityState === 'hidden'));
 
     // Deteksi kanal menggunakan helper bersama & mainkan lonceng (lewati audio WebView saat hidden di APK agar tidak dobel dengan nada notifikasi native)
     const detectedCh = typeof window.detectMerchantOrderChannel === 'function'
@@ -20011,7 +20243,12 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
             navigator.vibrate([200, 90, 200, 90, 320]);
         }
         if (isHiddenOnApk) {
-            window.showNativeOrderAlert('Pesanan Masuk!', `#${codeStr} • ${customer} • ${amount}`, 0, orderKey);
+            const canEmitNative = force || typeof window.claimOrderNotificationSlot !== 'function'
+                ? true
+                : window.claimOrderNotificationSlot(codeStr, orderKey);
+            if (canEmitNative) {
+                window.showNativeOrderAlert('Pesanan Masuk!', `#${codeStr} • ${customer} • ${amount}`, 0, orderKey || codeStr);
+            }
         }
     } catch (_) {}
     try {
@@ -35053,9 +35290,9 @@ window.renderPanelSettings = () => {
 
                         <!-- Link Download APK untuk Pop-up Web/PWA -->
                         <div>
-                            <label for="fset-apk-download-url" class="${labelCls}">Tautan Unduhan File APK Android (Otomatis Terisi Saat Upload / Manual)</label>
-                            <input type="url" id="fset-apk-download-url" value="${escAttr(apkDownloadUrl)}" placeholder="https://contoh.com/mainstay-pos.apk atau link Google Drive / GitHub Releases" class="${fieldCls}" />
-                            <p class="text-[10.5px] text-slate-500 font-medium mt-1.5 leading-snug">Dipakai oleh tombol <strong>Download APK</strong> di pop-up Web/PWA dan tombol <strong>Update</strong> di APK versi lama. Data transaksi &amp; menu selalu tersinkron real-time melalui satu database yang sama.</p>
+                            <label for="fset-apk-download-url" class="${labelCls}">Tautan Unduhan APK Cadangan (Opsional)</label>
+                            <input type="url" id="fset-apk-download-url" value="${escAttr(apkDownloadUrl)}" placeholder="Kosongkan agar otomatis mengambil rilis terbaru dari GitHub Releases" class="${fieldCls}" />
+                            <p class="text-[10.5px] text-slate-500 font-medium mt-1.5 leading-snug">Jika dikosongkan, tombol <strong>Download APK</strong> di pop-up Web/PWA otomatis memakai file <strong>.apk terbaru dari GitHub Releases</strong> (<code>elmusaqi/menu-mainstay</code>).</p>
                         </div>
 
                         <!-- Toggle Pop-up Rekomendasi APK di Web/PWA -->
