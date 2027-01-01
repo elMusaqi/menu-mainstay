@@ -26,10 +26,13 @@ import androidx.core.splashscreen.SplashScreen;
 
 import com.getcapacitor.BridgeActivity;
 
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.List;
 
 public class MainActivity extends BridgeActivity {
+    public static final String EXTRA_OPEN_ORDER_KEY = "open_order_key";
     private static final String PREFS_NAME = "mainstay_pos_prefs";
     private static final String KEY_BG_ENABLED = "pos_bg_enabled";
     private static final String KEY_KEEP_SCREEN_ON = "pos_keep_screen_on";
@@ -39,6 +42,7 @@ public class MainActivity extends BridgeActivity {
     private boolean bridgeAttached = false;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private String pendingOrderKey = null;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -48,11 +52,19 @@ public class MainActivity extends BridgeActivity {
         if (isKeepScreenOnPreferenceEnabled()) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
+        handleOrderDeepLinkIntent(getIntent(), false);
         attachPosBridgeIfReady();
         requestNotificationPermissionIfNeeded();
         if (isBackgroundPreferenceEnabled()) {
             startPosBackgroundService();
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOrderDeepLinkIntent(intent, true);
     }
 
     @Override
@@ -67,11 +79,71 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         attachPosBridgeIfReady();
         notifyWebNetworkState(isCurrentlyOnline());
+        final String keyToDispatch;
+        synchronized (this) {
+            keyToDispatch = pendingOrderKey;
+        }
         runOnUiThread(() -> {
             try {
                 if (this.bridge != null && this.bridge.getWebView() != null) {
                     this.bridge.getWebView().evaluateJavascript(
                             "if (typeof window.__onAndroidResume === 'function') window.__onAndroidResume();",
+                            null
+                    );
+                    if (keyToDispatch != null && !keyToDispatch.isEmpty()) {
+                        dispatchOrderKeyToWeb(keyToDispatch);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void enableLockScreenWakeForAlert() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true);
+                setTurnScreenOn(true);
+            } else {
+                getWindow().addFlags(
+                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                );
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void handleOrderDeepLinkIntent(Intent intent, boolean dispatchImmediately) {
+        if (intent == null) return;
+        String orderKey = intent.getStringExtra(EXTRA_OPEN_ORDER_KEY);
+        if (orderKey == null || orderKey.trim().isEmpty()) return;
+        final String cleanKey = orderKey.trim();
+        enableLockScreenWakeForAlert();
+        synchronized (this) {
+            pendingOrderKey = cleanKey;
+        }
+        // Hindari replay intent lama ketika layar dirotasi atau app di-resume ulang
+        intent.removeExtra(EXTRA_OPEN_ORDER_KEY);
+        if (dispatchImmediately) {
+            dispatchOrderKeyToWeb(cleanKey);
+        }
+    }
+
+    public synchronized String consumePendingOrderKey() {
+        String key = pendingOrderKey;
+        pendingOrderKey = null;
+        return key != null ? key : "";
+    }
+
+    public void dispatchOrderKeyToWeb(String orderKey) {
+        if (orderKey == null || orderKey.trim().isEmpty()) return;
+        final String quotedKey = JSONObject.quote(orderKey.trim());
+        runOnUiThread(() -> {
+            try {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    this.bridge.getWebView().evaluateJavascript(
+                            "if (typeof window.__handleAndroidOrderTap === 'function') { window.__handleAndroidOrderTap(" + quotedKey + "); }",
                             null
                     );
                 }

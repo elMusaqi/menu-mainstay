@@ -67,8 +67,19 @@ function safeResolve(baseDir, requestPath) {
 }
 
 const server = http.createServer(async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  let pathname = decodeURIComponent(url.pathname);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch (_) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
 
   // Universal Merchant Webhook API (tanpa wildcard CORS)
   if (pathname.startsWith('/api/webhooks/')) {
@@ -117,7 +128,27 @@ const server = http.createServer(async (req, res) => {
 
   const isBlockedFile = (p) => {
     const base = path.basename(p).toLowerCase();
-    return base.startsWith('.env') || base === 'server.js' || base === 'webhookhandler.js' || base === 'package.json' || base === 'bun.lock';
+    const ext = path.extname(base);
+    if (base.startsWith('.') && !p.includes(`${path.sep}.well-known${path.sep}`)) return true;
+    const blockedNames = new Set([
+      'server.js',
+      'webhookhandler.js',
+      'linkpreviewhandler.js',
+      'package.json',
+      'package-lock.json',
+      'bun.lock',
+      'bun.lockb',
+      'vite.config.js',
+      'eslint.config.mjs',
+      'capacitor.config.json',
+      'firebase-blueprint.json',
+      'firebase-applet-config.json',
+      'firestore.rules',
+      'metadata.json'
+    ]);
+    if (blockedNames.has(base)) return true;
+    if (ext === '.rules' || ext === '.md' || ext === '.env' || ext === '.gradle' || ext === '.keystore' || ext === '.jks') return true;
+    return false;
   };
 
   if (pathname === '/' || pathname === '') {

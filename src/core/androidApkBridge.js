@@ -3,6 +3,9 @@
 
 const BT_MAC_KEY = 'mainstay_last_bt_mac';
 const BT_NAME_KEY = 'mainstay_last_bt_printer';
+const DEFAULT_GITHUB_APK_REPO = 'elmusaqi/menu-mainstay';
+const GITHUB_UPDATE_CACHE_KEY = 'mainstay_gh_apk_update_cache_v1';
+const GITHUB_UPDATE_COOLDOWN_MS = 30 * 60 * 1000;
 
 function getNative() {
     return typeof window !== 'undefined' && window.AndroidPOS ? window.AndroidPOS : null;
@@ -138,6 +141,7 @@ function openAndroidApkSettingsModal() {
     const info = safeJsonParse(native.getAppInfo(), {});
     const bgActive = Boolean(native.isBackgroundModeRunning());
     const batteryOk = Boolean(native.isIgnoringBatteryOptimizations());
+    const fullScreenOk = typeof native.canUseFullScreenIntent === 'function' ? Boolean(native.canUseFullScreenIntent()) : true;
     const keepScreenOn = typeof native.isKeepScreenOn === 'function' ? Boolean(native.isKeepScreenOn()) : Boolean(info.keepScreenOn);
     const btEnabled = typeof native.isBluetoothEnabled === 'function' ? Boolean(native.isBluetoothEnabled()) : Boolean(info.bluetoothEnabled);
     const onlineNow = Boolean(info.online);
@@ -194,6 +198,16 @@ function openAndroidApkSettingsModal() {
                     </div>
                     <button type="button" id="btn-apk-battery" class="px-3 py-1.5 rounded-xl font-extrabold text-[11px] shrink-0 bg-amber-500 text-slate-950">
                         Atur
+                    </button>
+                </div>
+
+                <div class="p-3.5 rounded-2xl border ${fullScreenOk ? 'border-emerald-200 bg-emerald-50/70' : 'border-amber-200 bg-amber-50/80'} flex items-center justify-between gap-3">
+                    <div>
+                        <p class="font-black text-slate-900">Pop-Up Order Layar Penuh</p>
+                        <p class="text-[11px] text-slate-600 mt-0.5">${fullScreenOk ? 'Aktif — notif muncul menonjol saat layar terkunci' : 'Izinkan agar pop-up mirip orderan driver'}</p>
+                    </div>
+                    <button type="button" id="btn-apk-fullscreen-alert" class="px-3 py-1.5 rounded-xl font-extrabold text-[11px] shrink-0 ${fullScreenOk ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-slate-950'}">
+                        ${fullScreenOk ? 'Cek' : 'Izinkan'}
                     </button>
                 </div>
 
@@ -254,6 +268,14 @@ function openAndroidApkSettingsModal() {
 
     wrap.querySelector('#btn-apk-battery')?.addEventListener('click', () => {
         native.requestBatteryOptimizationExemption();
+    });
+
+    wrap.querySelector('#btn-apk-fullscreen-alert')?.addEventListener('click', () => {
+        if (typeof native.openFullScreenIntentSettings === 'function') {
+            native.openFullScreenIntentSettings();
+        } else if (typeof native.openAppDetailsSettings === 'function') {
+            native.openAppDetailsSettings();
+        }
     });
 
     wrap.querySelector('#btn-apk-bt')?.addEventListener('click', () => {
@@ -712,9 +734,43 @@ function maybeShowWebApkDownloadPopup() {
     }, 1100);
 }
 
+function parseVersionCodeFromRelease(release) {
+    if (!release || typeof release !== 'object') return 0;
+    const body = String(release.body || '');
+    const bodyMatch = body.match(/versionCode\s*[:=]\s*(\d+)/i);
+    if (bodyMatch) return Number(bodyMatch[1]) || 0;
+    const tag = String(release.tag_name || '').trim();
+    const semverMatch = tag.match(/(\d+)\.(\d+)\.(\d+)/);
+    if (semverMatch) return Number(semverMatch[3]) || 0;
+    const numMatch = tag.match(/(\d+)/);
+    return numMatch ? (Number(numMatch[1]) || 0) : 0;
+}
+
+function getEffectiveGithubApkRepo() {
+    const rawSettings = window.storeSettings || window.safeStorageGetJson?.('mainstay_store_settings', {}) || {};
+    const raw = String(rawSettings.apk_github_repo || DEFAULT_GITHUB_APK_REPO).trim();
+    const cleaned = raw.replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '').replace(/\.git$/i, '');
+    return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleaned) ? cleaned : DEFAULT_GITHUB_APK_REPO;
+}
+
+function pickApkAssetFromRelease(release) {
+    const assets = Array.isArray(release?.assets) ? release.assets : [];
+    const apkAssets = assets.filter(a => a && typeof a.browser_download_url === 'string' && /\.apk(\?|$)/i.test(a.name || a.browser_download_url));
+    if (apkAssets.length === 0) return null;
+    const preferred = apkAssets.find(a => /^mainstay-pos\.apk$/i.test(String(a.name || '').trim()))
+        || apkAssets.find(a => /mainstay/i.test(String(a.name || '')))
+        || apkAssets[0];
+    return preferred;
+}
+
 function openApkUpdateModal(latestInfo) {
     const existing = document.getElementById('modal-apk-update-available');
     if (existing) existing.remove();
+
+    const escTxt = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const sourceBadge = latestInfo.source === 'github'
+        ? `<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 mb-2"><i class="fa-brands fa-github"></i> Update Otomatis GitHub</span>`
+        : '';
 
     const wrap = document.createElement('div');
     wrap.id = 'modal-apk-update-available';
@@ -724,26 +780,78 @@ function openApkUpdateModal(latestInfo) {
             <div class="mx-auto w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center text-xl mb-3">
                 <i class="fa-solid fa-arrow-up-from-bracket"></i>
             </div>
+            ${sourceBadge}
             <h3 class="text-base font-black text-slate-900">Pembaruan APK Tersedia</h3>
             <p class="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
-                Versi baru <strong>v${String(latestInfo.remoteName || latestInfo.remoteCode)}</strong> siap dipasang (versi Anda saat ini: v${String(latestInfo.installedName || latestInfo.installedCode)}).
+                Versi baru <strong>v${escTxt(latestInfo.remoteName || latestInfo.remoteCode)}</strong> siap dipasang (versi Anda saat ini: v${escTxt(latestInfo.installedName || latestInfo.installedCode)}).
             </p>
-            <div class="mt-4 flex items-center gap-2">
+            <div id="apk-upd-progress-wrap" class="hidden mt-3 text-left">
+                <div class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div id="apk-upd-progress-bar" class="h-full bg-amber-500 rounded-full transition-all duration-150" style="width:0%"></div>
+                </div>
+                <p id="apk-upd-progress-text" class="text-[11px] font-semibold text-slate-600 mt-1.5 text-center">Menyiapkan unduhan...</p>
+            </div>
+            <div id="apk-upd-actions" class="mt-4 flex items-center gap-2">
                 <button type="button" id="btn-apk-upd-later" class="flex-1 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold cursor-pointer">
                     Nanti Saja
                 </button>
                 <button type="button" id="btn-apk-upd-now" class="flex-[1.4] h-10 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black shadow-sm cursor-pointer">
-                    Download Update
+                    Update Sekarang
                 </button>
             </div>
         </div>
     `;
     document.body.appendChild(wrap);
-    const close = () => wrap.remove();
+    const close = () => {
+        if (window.__onAndroidApkDownloadProgress === handleProgress) {
+            window.__onAndroidApkDownloadProgress = null;
+        }
+        wrap.remove();
+    };
+    const progressWrap = wrap.querySelector('#apk-upd-progress-wrap');
+    const progressBar = wrap.querySelector('#apk-upd-progress-bar');
+    const progressText = wrap.querySelector('#apk-upd-progress-text');
+    const btnNow = wrap.querySelector('#btn-apk-upd-now');
+    const btnLater = wrap.querySelector('#btn-apk-upd-later');
+
+    const handleProgress = (pct, status, message) => {
+        if (!wrap.isConnected) return;
+        const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+        if (progressWrap) progressWrap.classList.remove('hidden');
+        if (progressBar) progressBar.style.width = `${clamped}%`;
+        if (progressText) progressText.textContent = String(message || (status === 'ready' ? 'Selesai! Membuka installer...' : `Mengunduh ${clamped}%...`));
+        if (status === 'ready') {
+            if (btnNow) {
+                btnNow.disabled = false;
+                btnNow.textContent = 'Pasang Lagi';
+            }
+            if (btnLater) btnLater.textContent = 'Tutup';
+        } else if (status === 'error' || status === 'need_permission') {
+            if (btnNow) {
+                btnNow.disabled = false;
+                btnNow.textContent = 'Coba Lagi';
+            }
+            if (btnLater) btnLater.textContent = 'Tutup';
+        }
+    };
+
     wrap.querySelector('#btn-apk-upd-later')?.addEventListener('click', close);
-    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+    wrap.addEventListener('click', (e) => { if (e.target === wrap && (!btnNow || !btnNow.disabled)) close(); });
     wrap.querySelector('#btn-apk-upd-now')?.addEventListener('click', () => {
         const native = getNative();
+        const isGithubHttps = /^https:\/\/([a-z0-9-]+\.)*(github\.com|githubusercontent\.com)\//i.test(String(latestInfo.url || ''));
+        if (native && isGithubHttps && typeof native.downloadAndInstallApk === 'function') {
+            window.__onAndroidApkDownloadProgress = handleProgress;
+            if (progressWrap) progressWrap.classList.remove('hidden');
+            if (progressBar) progressBar.style.width = '4%';
+            if (progressText) progressText.textContent = 'Memulai unduhan dari GitHub...';
+            if (btnNow) {
+                btnNow.disabled = true;
+                btnNow.textContent = 'Mengunduh...';
+            }
+            native.downloadAndInstallApk(latestInfo.url, String(latestInfo.remoteName || latestInfo.remoteCode || ''));
+            return;
+        }
         if (native && typeof native.openExternalUrl === 'function') {
             native.openExternalUrl(latestInfo.url);
         } else {
@@ -753,29 +861,86 @@ function openApkUpdateModal(latestInfo) {
     });
 }
 
-function checkApkUpdateAvailable(showUpToDateToast = false) {
+async function fetchGithubLatestApkRelease(forceRefresh = false) {
+    const repo = getEffectiveGithubApkRepo();
+    if (!forceRefresh) {
+        try {
+            const cached = JSON.parse(localStorage.getItem(GITHUB_UPDATE_CACHE_KEY) || 'null');
+            if (cached && cached.repo === repo && (Date.now() - Number(cached.ts || 0)) < GITHUB_UPDATE_COOLDOWN_MS) {
+                return cached.release || null;
+            }
+        } catch (_) {}
+    }
+    try {
+        const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+            headers: { 'Accept': 'application/vnd.github+json' },
+            cache: 'no-store'
+        });
+        if (!res.ok) {
+            if (res.status === 404) {
+                try { localStorage.setItem(GITHUB_UPDATE_CACHE_KEY, JSON.stringify({ repo, ts: Date.now(), release: null })); } catch (_) {}
+            }
+            return null;
+        }
+        const data = await res.json();
+        const asset = pickApkAssetFromRelease(data);
+        if (!asset || !asset.browser_download_url) return null;
+        const parsed = {
+            remoteCode: parseVersionCodeFromRelease(data),
+            remoteName: String(data.tag_name || '').replace(/^v/i, '').trim(),
+            url: asset.browser_download_url,
+            assetSize: Number(asset.size || 0) || 0,
+            source: 'github',
+            repo
+        };
+        try { localStorage.setItem(GITHUB_UPDATE_CACHE_KEY, JSON.stringify({ repo, ts: Date.now(), release: parsed })); } catch (_) {}
+        return parsed;
+    } catch (_) {
+        return null;
+    }
+}
+
+async function checkApkUpdateAvailable(showUpToDateToast = false) {
     const native = getNative();
     if (!native) return false;
-    const rawSettings = window.storeSettings || window.safeStorageGetJson?.('mainstay_store_settings', {}) || {};
-    const remoteCode = Number(rawSettings.apk_version_code || 0) || 0;
-    const remoteName = String(rawSettings.apk_version_name || '').trim();
-    const url = getEffectiveApkDownloadUrl();
     const info = safeJsonParse(native.getAppInfo(), {});
     const installedCode = Number(info.versionCode || 0) || 0;
     const installedName = String(info.versionName || '1.0').trim();
 
+    if (showUpToDateToast) {
+        notify('Memeriksa pembaruan APK dari GitHub...', 'info');
+    }
+
+    // 1. Prioritas utama: cek otomatis langsung dari GitHub Releases (tanpa perlu input manual di Setting Toko)
+    const ghRelease = await fetchGithubLatestApkRelease(Boolean(showUpToDateToast));
+    if (ghRelease && ghRelease.url && ghRelease.remoteCode > installedCode) {
+        openApkUpdateModal({
+            ...ghRelease,
+            installedCode,
+            installedName
+        });
+        return true;
+    }
+
+    // 2. Fallback opsional: gunakan Setting Toko hanya jika GitHub Releases belum ada/offline
+    const rawSettings = window.storeSettings || window.safeStorageGetJson?.('mainstay_store_settings', {}) || {};
+    const remoteCode = Number(rawSettings.apk_version_code || 0) || 0;
+    const remoteName = String(rawSettings.apk_version_name || '').trim();
+    const url = getEffectiveApkDownloadUrl();
     if (remoteCode > installedCode && url) {
         openApkUpdateModal({
             remoteCode,
             remoteName: remoteName || `1.0.${remoteCode}`,
             installedCode,
             installedName,
-            url
+            url,
+            source: 'settings'
         });
         return true;
     }
+
     if (showUpToDateToast) {
-        notify(`APK sudah versi terbaru (v${installedName}, code ${installedCode}).`, 'success');
+        notify(`APK sudah versi terbaru (v${installedName}, build ${installedCode}).`, 'success');
     }
     return false;
 }
@@ -919,8 +1084,43 @@ function handleAndroidNetworkChange(online) {
         }
     } else if (window.posSyncEngine && typeof window.posSyncEngine.showProactiveBanner === 'function') {
         window.posSyncEngine.updateSyncUI?.();
-        window.posSyncEngine.showProactiveBanner('⚠️ Mode Offline Aktif', 'Koneksi terputus. Seluruh fitur POS kasir tetap beroperasi secara offline.', 'warning');
+        const roleNow = localStorage.getItem('mainstay_session_role') || 'customer';
+        if (roleNow === 'kasir' || roleNow === 'owner') {
+            window.posSyncEngine.showProactiveBanner('⚠️ Mode Offline Aktif', 'Koneksi terputus. Seluruh fitur POS kasir tetap beroperasi secara offline.', 'warning');
+        }
     }
+}
+
+let _lastOrderTapKey = '';
+let _lastOrderTapTs = 0;
+
+function handleAndroidOrderTap(orderKey, attempt = 0) {
+    const cleanKey = String(orderKey || '').trim();
+    if (!cleanKey) return false;
+    const now = Date.now();
+    if (attempt === 0 && cleanKey === _lastOrderTapKey && (now - _lastOrderTapTs) < 1500) {
+        return true;
+    }
+    if (typeof window.focusKasirOrderCard === 'function') {
+        _lastOrderTapKey = cleanKey;
+        _lastOrderTapTs = now;
+        window.focusKasirOrderCard(cleanKey);
+        return true;
+    }
+    if (attempt < 10) {
+        setTimeout(() => handleAndroidOrderTap(cleanKey, attempt + 1), 250);
+    }
+    return false;
+}
+
+function drainPendingAndroidOrderKey(native) {
+    if (!native || typeof native.consumePendingOrderKey !== 'function') return;
+    try {
+        const pendingKey = String(native.consumePendingOrderKey() || '').trim();
+        if (pendingKey) {
+            handleAndroidOrderTap(pendingKey, 0);
+        }
+    } catch (_) {}
 }
 
 function handleAndroidResume() {
@@ -938,6 +1138,7 @@ function handleAndroidResume() {
             }
         } catch (_) {}
     }
+    drainPendingAndroidOrderKey(native);
 }
 
 export function initAndroidApkBridge() {
@@ -947,6 +1148,12 @@ export function initAndroidApkBridge() {
     window.__handleAndroidBackPress = handleAndroidBackPress;
     window.__onAndroidNetworkChange = handleAndroidNetworkChange;
     window.__onAndroidResume = handleAndroidResume;
+    window.__handleAndroidOrderTap = (orderKey) => {
+        const native = getNative();
+        // Bersihkan antrean native agar tidak ter-replay saat resume berikutnya
+        try { if (native && typeof native.consumePendingOrderKey === 'function') native.consumePendingOrderKey(); } catch (_) {}
+        return handleAndroidOrderTap(orderKey, 0);
+    };
 
     // Pastikan tombol mengambang lama di halaman self-order selalu dibersihkan
     const staleBadge = document.getElementById('btn-android-apk-settings');
@@ -969,8 +1176,21 @@ export function initAndroidApkBridge() {
     window.nativeHaptic = (style = 'light') => {
         try { if (typeof native.hapticFeedback === 'function') native.hapticFeedback(String(style)); } catch (_) {}
     };
-    window.showNativeOrderAlert = (title, body, id = 0) => {
-        try { if (typeof native.showNativeOrderNotification === 'function') native.showNativeOrderNotification(String(title || 'Mainstay POS'), String(body || ''), Number(id) || 0); } catch (_) {}
+    window.showNativeOrderAlert = (title, body, id = 0, orderKey = '') => {
+        try {
+            // Pastikan pop-up notifikasi pesanan Kasir tidak pernah muncul saat perangkat dalam mode Customer Self-Order
+            const roleNow = localStorage.getItem('mainstay_session_role') || 'customer';
+            if (roleNow !== 'kasir' && roleNow !== 'owner') return;
+            const safeTitle = String(title || 'Mainstay POS');
+            const safeBody = String(body || '');
+            const safeId = Number(id) || 0;
+            const safeKey = String(orderKey || '');
+            if (typeof native.showNativeOrderAlertWithKey === 'function') {
+                native.showNativeOrderAlertWithKey(safeTitle, safeBody, safeId, safeKey);
+            } else if (typeof native.showNativeOrderNotification === 'function') {
+                native.showNativeOrderNotification(safeTitle, safeBody, safeId);
+            }
+        } catch (_) {}
     };
     window.updateNativeBgStatus = (title, body) => {
         try { if (typeof native.updateBackgroundNotification === 'function') native.updateBackgroundNotification(String(title || 'Mainstay POS Aktif'), String(body || '')); } catch (_) {}
@@ -996,7 +1216,7 @@ export function initAndroidApkBridge() {
     patchDataDownloadsForAndroid(native);
 
     // Re-apply after app.js registers global print helpers & cek update APK setelah settings live termuat
-    setTimeout(applyPatches, 600);
+    setTimeout(() => { applyPatches(); drainPendingAndroidOrderKey(native); }, 600);
     setTimeout(applyPatches, 2000);
     setTimeout(() => checkApkUpdateAvailable(false), 3500);
 }

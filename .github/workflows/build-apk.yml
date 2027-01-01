@@ -18,7 +18,7 @@ on:
       - ".github/workflows/build-apk.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: "android-apk"
@@ -107,6 +107,7 @@ jobs:
       - name: Siapkan File APK
         run: |
           mkdir -p apk-output
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/mainstay-pos.apk
           cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/mainstay-pos-debug.apk
 
       - name: Upload APK Artifact
@@ -115,3 +116,18 @@ jobs:
           name: mainstay-pos-android-apk
           path: apk-output/mainstay-pos-debug.apk
           retention-days: 30
+
+      - name: Publikasikan GitHub Release (Untuk Auto-Update APK)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Mainstay POS v1.0.${{ github.run_number }}
+          body: |
+            Pembaruan otomatis Mainstay POS Android.
+            - versionCode: ${{ github.run_number }}
+            - versionName: 1.0.${{ github.run_number }}
+          files: apk-output/mainstay-pos.apk
+          make_latest: "true"
+          draft: false
+          prerelease: false
+

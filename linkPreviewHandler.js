@@ -6,6 +6,28 @@ const net = require('net');
 const MAX_BYTES = 1024 * 1024; // 1 MB
 const REQUEST_TIMEOUT_MS = 6500;
 const MAX_REDIRECTS = 3;
+const MAX_URL_LENGTH = 2048;
+const PREVIEW_RATE_WINDOW_MS = 60 * 1000;
+const PREVIEW_RATE_MAX_REQUESTS = 20;
+const _previewRateBuckets = new Map();
+
+function checkPreviewRateLimit(req) {
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const ip = forwarded || req.socket?.remoteAddress || 'unknown';
+  const now = Date.now();
+  const bucket = _previewRateBuckets.get(ip);
+  if (!bucket || now - bucket.start > PREVIEW_RATE_WINDOW_MS) {
+    if (_previewRateBuckets.size > 500) {
+      for (const [k, v] of _previewRateBuckets.entries()) {
+        if (now - v.start > PREVIEW_RATE_WINDOW_MS) _previewRateBuckets.delete(k);
+      }
+    }
+    _previewRateBuckets.set(ip, { start: now, count: 1 });
+    return true;
+  }
+  bucket.count += 1;
+  return bucket.count <= PREVIEW_RATE_MAX_REQUESTS;
+}
 
 function isPrivateIp(ip) {
   if (!ip) return true;
@@ -111,7 +133,24 @@ function extractMeta(html, finalUrl) {
       imageUrl = '';
     }
   }
-  if (imageUrl && !/^https?:\/\//i.test(imageUrl)) imageUrl = '';
+  if (imageUrl) {
+    try {
+      const imgParsed = new URL(imageUrl);
+      const imgHost = imgParsed.hostname.toLowerCase();
+      if (
+        (imgParsed.protocol !== 'http:' && imgParsed.protocol !== 'https:') ||
+        imgHost === 'localhost' ||
+        imgHost.endsWith('.localhost') ||
+        imgHost.endsWith('.local') ||
+        imgHost.endsWith('.internal') ||
+        (net.isIP(imgHost) && isPrivateIp(imgHost))
+      ) {
+        imageUrl = '';
+      }
+    } catch (_) {
+      imageUrl = '';
+    }
+  }
 
   const title = (metaMap['og:title'] || metaMap['twitter:title'] || pageTitle || '').slice(0, 120);
   const summary = (metaMap['og:description'] || metaMap['twitter:description'] || metaMap['description'] || '').slice(0, 220);
@@ -200,6 +239,7 @@ async function handleLinkPreviewRequest(req, res) {
 
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
 
   if (req.method !== 'GET') {
     res.writeHead(405);
@@ -207,7 +247,18 @@ async function handleLinkPreviewRequest(req, res) {
     return true;
   }
 
+  if (!checkPreviewRateLimit(req)) {
+    res.writeHead(429);
+    res.end(JSON.stringify({ ok: false, error: 'Terlalu banyak permintaan pratinjau link. Coba lagi sebentar.' }));
+    return true;
+  }
+
   const target = reqUrl.searchParams.get('url') || '';
+  if (target.length > MAX_URL_LENGTH) {
+    res.writeHead(400);
+    res.end(JSON.stringify({ ok: false, error: 'URL terlalu panjang.' }));
+    return true;
+  }
   const check = await validatePublicUrl(target);
   if (!check.ok) {
     res.writeHead(400);

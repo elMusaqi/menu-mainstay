@@ -3498,8 +3498,9 @@ window.posSyncEngine = {
     },
     
     showProactiveBanner: (title, subtitle, state = 'syncing') => {
-        // PERMINTAAN PENGGUNA: Jangan tampilkan notifikasi / banner sinkronisasi ke pelanggan pada tampilan Self-Order
-        if (typeof window.isCustomerViewActive === 'function' && window.isCustomerViewActive()) {
+        // Jangan pernah tampilkan banner sinkronisasi/POS internal ke pelanggan pada mode Self-Order
+        const isStaffNow = typeof window.isKasirOrOwnerSession === 'function' ? window.isKasirOrOwnerSession() : false;
+        if (!isStaffNow || (typeof window.isCustomerViewActive === 'function' && window.isCustomerViewActive())) {
             window.posSyncEngine.hideProactiveBanner();
             return;
         }
@@ -3775,6 +3776,7 @@ setInterval(async () => {
 
 // 2. Event Listener PWA Saat Pengguna Membuka Kembali Aplikasi (Resume/Foreground)
 document.addEventListener('visibilitychange', () => {
+    document.documentElement.classList.toggle('app-tab-hidden', document.visibilityState !== 'visible');
     if (document.visibilityState === 'visible' && !window._isPrintingNow) {
         const nowTs = Date.now();
         if (nowTs - (window._lastFocusSyncAt || 0) < 5000) return;
@@ -3853,7 +3855,9 @@ window.addEventListener('offline', () => {
     } catch(e) {}
     if (window.posSyncEngine) {
         window.posSyncEngine.updateSyncUI();
-        window.posSyncEngine.showProactiveBanner('⚠️ Mode Offline Aktif', 'Koneksi terputus. Seluruh fitur POS kasir tetap beroperasi mulus secara offline.', 'warning');
+        if (typeof window.isKasirOrOwnerSession === 'function' && window.isKasirOrOwnerSession()) {
+            window.posSyncEngine.showProactiveBanner('⚠️ Mode Offline Aktif', 'Koneksi terputus. Seluruh fitur POS kasir tetap beroperasi mulus secara offline.', 'warning');
+        }
     }
     if (typeof window.perbaruiIndikatorKoneksi === 'function') {
         window.perbaruiIndikatorKoneksi(false);
@@ -3898,6 +3902,17 @@ window.isCustomerViewActive = () => {
 
         return true;
     } catch (e) {
+        return false;
+    }
+};
+
+// Guard tunggal: true hanya saat sesi aktif benar-benar Kasir atau Owner (bukan Customer Self-Order)
+window.isKasirOrOwnerSession = () => {
+    try {
+        const sessionRole = localStorage.getItem('mainstay_session_role');
+        const role = sessionRole || (typeof currentRole !== 'undefined' ? currentRole : 'customer');
+        return role === 'kasir' || role === 'owner';
+    } catch (_) {
         return false;
     }
 };
@@ -4104,15 +4119,16 @@ window.sinkronisasiOrderKeFirestore = async (orderData) => {
         console.warn("RTDB order sync warning:", rtdbErr);
     }
 
-    // 3. Perbarui Dashboard Owner & Kasir
-    if (typeof window.updateOwnerDashboard === 'function') {
-        window.updateOwnerDashboard();
-    }
-    if (typeof window.renderKasirOrders === 'function') {
-        window.renderKasirOrders();
-    }
-    if (typeof window.tampilkanToastPesananBaru === 'function') {
-        window.tampilkanToastPesananBaru(orderData, true);
+    if (typeof window.isKasirOrOwnerSession === 'function' && window.isKasirOrOwnerSession()) {
+        if (typeof window.updateOwnerDashboard === 'function') {
+            window.updateOwnerDashboard();
+        }
+        if (typeof window.renderKasirOrders === 'function') {
+            window.renderKasirOrders();
+        }
+        if (typeof window.tampilkanToastPesananBaru === 'function') {
+            window.tampilkanToastPesananBaru(orderData, true);
+        }
     }
     try {
         localStorage.setItem('mainstay_last_incoming_order', JSON.stringify({ ...payload, _t: Date.now() }));
@@ -6451,7 +6467,13 @@ window.alert = (pesan) => {
     const notif = document.createElement('div');
     notif.id = 'notif-global';
     notif.className = `fixed top-10 left-0 right-0 mx-auto w-[90%] max-w-sm ${bgColor} text-white px-4 py-3 rounded-xl shadow-lg z-[9999] flex items-center gap-3 font-sans fade-in`;
-    notif.innerHTML = `<i class="fa-solid ${icon} text-lg"></i> <span class="font-bold text-sm">${strPesan}</span>`;
+    const iconEl = document.createElement('i');
+    iconEl.className = `fa-solid ${icon} text-lg`;
+    const msgEl = document.createElement('span');
+    msgEl.className = 'font-bold text-sm';
+    msgEl.textContent = strPesan;
+    notif.appendChild(iconEl);
+    notif.appendChild(msgEl);
 
     document.body.appendChild(notif);
     setTimeout(() => { if (notif) notif.remove(); }, 3000);
@@ -10012,11 +10034,13 @@ window.initBackOfficeFirebaseListeners = () => {
                 const detectedCh = typeof window.detectMerchantOrderChannel === 'function'
                     ? window.detectMerchantOrderChannel(latestOrder, uniqueOrderId)
                     : 'lainnya';
-                const isMerchantCh = (detectedCh === 'grab' || detectedCh === 'gofood' || detectedCh === 'shopee');
+                const isMerchantCh = (detectedCh === 'grab' || detectedCh === 'gofood' || detectedCh === 'shopee' || detectedCh === 'self');
+                const orderForToast = (latestOrder && typeof latestOrder === 'object')
+                    ? { ...latestOrder, _rtdbKey: latestOrderKey, key: latestOrder.key || latestOrderKey }
+                    : latestOrder;
                 if (typeof window.tampilkanToastPesananBaru === 'function') {
-                    window.tampilkanToastPesananBaru(latestOrder);
-                }
-                if (isMerchantCh && typeof window.playMerchantOrderSound === 'function') {
+                    window.tampilkanToastPesananBaru(orderForToast);
+                } else if (isMerchantCh && typeof window.playMerchantOrderSound === 'function') {
                     window.playMerchantOrderSound(detectedCh);
                 } else if (isPreIncoming && typeof window.playPreOrderNewSound === 'function') {
                     window.playPreOrderNewSound();
@@ -11592,6 +11616,7 @@ window.tambahKeKeranjang = () => {
             cart.push(nextItem);
         }
         if (typeof window.updateCartBadge === 'function') window.updateCartBadge(true);
+        if (typeof window.playAddToCartSound === 'function') window.playAddToCartSound('customer');
         if (typeof window.flyToCart === 'function') {
             const detailImg = document.getElementById('detail-img');
             const cartBtn = document.getElementById('btn-cart-floating');
@@ -11647,6 +11672,65 @@ window.consolidateSelfOrderCart = (list = cart) => {
     return out;
 };
 
+// Efek suara lembut (Web Audio API, tanpa aset eksternal) saat item ditambahkan ke keranjang
+window.playAddToCartSound = (variant = 'customer') => {
+    try {
+        if (typeof window === 'undefined') return;
+        const nowMs = Date.now();
+        if (window._lastCartSoundTs && (nowMs - window._lastCartSoundTs) < 75) return;
+        window._lastCartSoundTs = nowMs;
+
+        // Haptic sangat ringan di Android APK agar terasa responsif
+        if (typeof window.nativeHaptic === 'function' && window.AndroidPOS) {
+            try { window.nativeHaptic('light'); } catch (_) {}
+        }
+
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!window._cartAudioCtx) {
+            window._cartAudioCtx = new AudioCtx();
+        }
+        const ctx = window._cartAudioCtx;
+        if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+            ctx.resume().catch(() => {});
+        }
+        if (ctx.state !== 'running') return;
+
+        const t0 = ctx.currentTime;
+        const isPos = variant === 'pos';
+
+        // Nada utama: pop hangat menaik yang halus
+        const osc1 = ctx.createOscillator();
+        const gain1 = ctx.createGain();
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(isPos ? 587 : 523.25, t0);
+        osc1.frequency.exponentialRampToValueAtTime(isPos ? 880 : 783.99, t0 + 0.085);
+        gain1.gain.setValueAtTime(0.0001, t0);
+        gain1.gain.linearRampToValueAtTime(isPos ? 0.068 : 0.082, t0 + 0.012);
+        gain1.gain.exponentialRampToValueAtTime(0.0001, t0 + (isPos ? 0.095 : 0.125));
+        osc1.connect(gain1);
+        gain1.connect(ctx.destination);
+        osc1.start(t0);
+        osc1.stop(t0 + (isPos ? 0.105 : 0.135));
+
+        // Kilau harmonik tipis untuk kesan lebih memuaskan (khususnya pelanggan)
+        if (!isPos) {
+            const osc2 = ctx.createOscillator();
+            const gain2 = ctx.createGain();
+            osc2.type = 'triangle';
+            osc2.frequency.setValueAtTime(1046.5, t0 + 0.032);
+            osc2.frequency.exponentialRampToValueAtTime(1318.5, t0 + 0.11);
+            gain2.gain.setValueAtTime(0.0001, t0 + 0.032);
+            gain2.gain.linearRampToValueAtTime(0.028, t0 + 0.048);
+            gain2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.145);
+            osc2.connect(gain2);
+            gain2.connect(ctx.destination);
+            osc2.start(t0 + 0.032);
+            osc2.stop(t0 + 0.155);
+        }
+    } catch (_) {}
+};
+
 window.flyToCart = (sourceEl, imgUrl, targetEl, options = {}) => {
     try {
         if (typeof window === 'undefined' || !document.body) return;
@@ -11672,22 +11756,26 @@ window.flyToCart = (sourceEl, imgUrl, targetEl, options = {}) => {
         }
         if (!srcRect || !tgtRect) return;
 
-        const orbSize = 46;
+        const isPos = options.variant === 'pos';
+        const orbSize = isPos ? 42 : 48;
         const half = orbSize / 2;
         const startX = srcRect.left + srcRect.width / 2 - half;
         const startY = srcRect.top + srcRect.height / 2 - half;
         const endX = tgtRect.left + tgtRect.width / 2 - half;
         const endY = tgtRect.top + tgtRect.height / 2 - half;
 
-        const arcLift = Math.min(115, Math.max(46, Math.abs(endY - startY) * 0.28 + 38));
-        const midX = startX + (endX - startX) * 0.48;
-        const midY = Math.min(startY, endY) - arcLift;
+        // Titik kontrol kurva Bezier kuadratik untuk lintasan melengkung alami
+        const dx = endX - startX;
+        const dy = endY - startY;
+        const arcLift = Math.min(130, Math.max(54, Math.hypot(dx, dy) * 0.24 + 36));
+        const ctrlX = startX + dx * 0.44;
+        const ctrlY = Math.min(startY, endY) - arcLift;
 
         const orb = document.createElement('div');
-        orb.className = 'fly-to-cart-orb' + (options.variant === 'pos' ? ' fly-to-cart-orb-pos' : '');
+        orb.className = 'fly-to-cart-orb' + (isPos ? ' fly-to-cart-orb-pos' : '');
         orb.style.width = orbSize + 'px';
         orb.style.height = orbSize + 'px';
-        orb.style.transform = `translate3d(${startX}px, ${startY}px, 0) scale(1)`;
+        orb.style.transform = `translate3d(${startX}px, ${startY}px, 0) scale(0.92)`;
         orb.setAttribute('aria-hidden', 'true');
 
         const safeUrl = (typeof imgUrl === 'string' && imgUrl.trim() !== '') ? imgUrl.trim() : 'logo-192.png';
@@ -11702,6 +11790,35 @@ window.flyToCart = (sourceEl, imgUrl, targetEl, options = {}) => {
         orb.appendChild(img);
         document.body.appendChild(orb);
 
+        const spawnImpactRipple = (el) => {
+            try {
+                const r = resolveElRect(el);
+                if (!r) return;
+                const ripple = document.createElement('div');
+                ripple.className = 'cart-impact-ripple' + (isPos ? ' cart-impact-ripple-pos' : '');
+                ripple.style.left = (r.left + r.width / 2) + 'px';
+                ripple.style.top = (r.top + r.height / 2) + 'px';
+                ripple.setAttribute('aria-hidden', 'true');
+                document.body.appendChild(ripple);
+                setTimeout(() => { if (ripple.parentNode) ripple.parentNode.removeChild(ripple); }, 560);
+            } catch (_) {}
+        };
+
+        const triggerTargetBounce = (el) => {
+            if (!el) return;
+            if (el._impactTimer) {
+                clearTimeout(el._impactTimer);
+                el._impactTimer = null;
+            }
+            el.classList.remove('cart-impact-bounce');
+            void el.offsetWidth;
+            el.classList.add('cart-impact-bounce');
+            el._impactTimer = setTimeout(() => {
+                el.classList.remove('cart-impact-bounce');
+                el._impactTimer = null;
+            }, 500);
+        };
+
         let cleaned = false;
         const cleanup = (didArrive) => {
             if (cleaned) return;
@@ -11710,7 +11827,9 @@ window.flyToCart = (sourceEl, imgUrl, targetEl, options = {}) => {
             if (didArrive && typeof options.onArrive === 'function') {
                 try { options.onArrive(resolvedTarget); } catch (e) {}
             } else if (didArrive && resolvedTarget) {
-                if (options.variant === 'pos') {
+                spawnImpactRipple(resolvedTarget);
+                if (isPos) {
+                    triggerTargetBounce(resolvedTarget);
                     ['pos-header-cart-badge', 'pos-cart-badge', 'pos-cart-icon'].forEach((id) => {
                         const el = document.getElementById(id);
                         if (el && typeof window.triggerCartBadgePulseShake === 'function') {
@@ -11725,28 +11844,49 @@ window.flyToCart = (sourceEl, imgUrl, targetEl, options = {}) => {
                     }
                     if (fab && typeof window.triggerCartFabBouncePop === 'function') {
                         window.triggerCartFabBouncePop(fab);
+                    } else {
+                        triggerTargetBounce(resolvedTarget);
                     }
                 }
             }
         };
 
-        const duration = Number(options.duration) || 540;
+        const duration = Number(options.duration) || (isPos ? 460 : 580);
         if (typeof orb.animate === 'function') {
-            const anim = orb.animate(
-                [
-                    { transform: `translate3d(${startX}px, ${startY}px, 0) scale(1)`, opacity: 1, offset: 0 },
-                    { transform: `translate3d(${midX}px, ${midY}px, 0) scale(1.12)`, opacity: 0.96, offset: 0.45 },
-                    { transform: `translate3d(${endX}px, ${endY}px, 0) scale(0.26)`, opacity: 0.18, offset: 1 }
-                ],
-                {
-                    duration,
-                    easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-                    fill: 'forwards'
-                }
-            );
+            const sampleStops = [0, 0.14, 0.30, 0.48, 0.66, 0.84, 1];
+            const frames = sampleStops.map((rawT) => {
+                // Easing sedikit melambat di puncak lalu meluncur mulus masuk keranjang
+                const t = rawT < 0.5
+                    ? 2 * rawT * rawT
+                    : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+                const inv = 1 - t;
+                const x = inv * inv * startX + 2 * inv * t * ctrlX + t * t * endX;
+                const y = inv * inv * startY + 2 * inv * t * ctrlY + t * t * endY;
+                const scale = rawT === 0 ? 0.92
+                    : rawT < 0.32 ? 1.16
+                    : rawT < 0.66 ? 0.98
+                    : rawT < 0.86 ? 0.62
+                    : 0.22;
+                const rot = rawT === 0 ? 0
+                    : rawT < 0.48 ? (dx >= 0 ? 12 : -12)
+                    : rawT < 0.86 ? (dx >= 0 ? -6 : 6)
+                    : 0;
+                const opacity = rawT < 0.72 ? 1 : (rawT < 0.90 ? 0.85 : 0.14);
+                return {
+                    transform: `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale}) rotate(${rot}deg)`,
+                    opacity,
+                    offset: rawT
+                };
+            });
+
+            const anim = orb.animate(frames, {
+                duration,
+                easing: 'linear',
+                fill: 'forwards'
+            });
             anim.onfinish = () => cleanup(true);
             anim.oncancel = () => cleanup(false);
-            setTimeout(() => cleanup(true), duration + 160);
+            setTimeout(() => cleanup(true), duration + 180);
         } else {
             cleanup(true);
         }
@@ -12202,6 +12342,7 @@ window.tambahUpsellKeKeranjang = (menuKey, triggerEl = null) => {
     }
 
     if (typeof window.updateCartBadge === 'function') window.updateCartBadge(true);
+    if (typeof window.playAddToCartSound === 'function') window.playAddToCartSound('customer');
     if (typeof window.flyToCart === 'function' && triggerEl) {
         const card = triggerEl.closest('.shrink-0');
         const imgEl = (card && card.querySelector('img')) || triggerEl;
@@ -15869,7 +16010,7 @@ window.renderKasirOrders = () => {
                         isPre: isPreNew,
                         channel: ch
                     };
-                    if (ch === 'grab' || ch === 'gofood' || ch === 'shopee') {
+                    if (ch === 'grab' || ch === 'gofood' || ch === 'shopee' || ch === 'self') {
                         newMerchantChannel = ch;
                     } else if (isPreNew) {
                         adaPreOrderBaru = true;
@@ -15881,24 +16022,27 @@ window.renderKasirOrders = () => {
         }
     });
 
-    if (newMerchantChannel && typeof window.playMerchantOrderSound === 'function') {
-        window.playMerchantOrderSound(newMerchantChannel);
-    } else if (adaPreOrderBaru && typeof window.playPreOrderNewSound === 'function') {
-        window.playPreOrderNewSound();
-    } else if (adaPesananBaru && typeof window.playOrderNotificationSound === 'function') {
-        window.playOrderNotificationSound();
-    }
-    if (latestIncomingOrderInfo && (currentRole === 'kasir' || currentRole === 'owner') && window.mainstayPushNotif && typeof window.mainstayPushNotif.sendLocalPush === 'function') {
-        const chLabelMap = { grab: 'GrabFood', gofood: 'GoFood', shopee: 'ShopeeFood', kasir: 'Kasir', self: 'Self-Order', suguhan: 'Suguhan' };
-        const chLbl = latestIncomingOrderInfo.isPre ? 'Pre-Order' : (chLabelMap[latestIncomingOrderInfo.channel] || 'Pesanan');
-        window.mainstayPushNotif.sendLocalPush({
-            title: `${chLbl} Baru #${latestIncomingOrderInfo.orderId}`,
-            body: `${latestIncomingOrderInfo.customer} • Rp ${latestIncomingOrderInfo.total.toLocaleString('id-ID')}. Segera cek Tab Masuk.`,
-            tag: `order-${latestIncomingOrderInfo.orderId}`,
-            orderId: latestIncomingOrderInfo.orderId,
-            targetRole: 'kasir',
-            requireInteraction: true
-        });
+    const _isStaffSessionRadar = typeof window.isKasirOrOwnerSession === 'function' && window.isKasirOrOwnerSession();
+    if (_isStaffSessionRadar) {
+        if (newMerchantChannel && typeof window.playMerchantOrderSound === 'function') {
+            window.playMerchantOrderSound(newMerchantChannel);
+        } else if (adaPreOrderBaru && typeof window.playPreOrderNewSound === 'function') {
+            window.playPreOrderNewSound();
+        } else if (adaPesananBaru && typeof window.playOrderNotificationSound === 'function') {
+            window.playOrderNotificationSound();
+        }
+        if (latestIncomingOrderInfo && window.mainstayPushNotif && typeof window.mainstayPushNotif.sendLocalPush === 'function') {
+            const chLabelMap = { grab: 'GrabFood', gofood: 'GoFood', shopee: 'ShopeeFood', kasir: 'Kasir', self: 'Self-Order', suguhan: 'Suguhan' };
+            const chLbl = latestIncomingOrderInfo.isPre ? 'Pre-Order' : (chLabelMap[latestIncomingOrderInfo.channel] || 'Pesanan');
+            window.mainstayPushNotif.sendLocalPush({
+                title: `${chLbl} Baru #${latestIncomingOrderInfo.orderId}`,
+                body: `${latestIncomingOrderInfo.customer} • Rp ${latestIncomingOrderInfo.total.toLocaleString('id-ID')}. Segera cek Tab Masuk.`,
+                tag: `order-${latestIncomingOrderInfo.orderId}`,
+                orderId: latestIncomingOrderInfo.orderId,
+                targetRole: 'kasir',
+                requireInteraction: true
+            });
+        }
     }
     window.pertamaKaliMuat = false;
 
@@ -18187,9 +18331,10 @@ window.playNotificationChimeWebAudio = () => {
     }
 };
 
-window.playOrderNotificationSound = () => {
+window.playOrderNotificationSound = (force = false) => {
+    if (!force && typeof window.isKasirOrOwnerSession === 'function' && !window.isKasirOrOwnerSession()) return;
     const now = Date.now();
-    if (window._lastSoundPlayedAt && (now - window._lastSoundPlayedAt < 2000)) {
+    if (!force && window._lastSoundPlayedAt && (now - window._lastSoundPlayedAt < 2000)) {
         return; // Debounce suara cepat dalam 2 detik
     }
     window._lastSoundPlayedAt = now;
@@ -18306,9 +18451,10 @@ window.playOrderSentSound = () => {
 };
 
 // Suara Khusus 1: Pesanan Pre-Order Baru Masuk Kasir (3-4 nada hangat ascending E5-G#5-B5-E6)
-window.playPreOrderNewSound = () => {
+window.playPreOrderNewSound = (force = false) => {
+    if (!force && typeof window.isKasirOrOwnerSession === 'function' && !window.isKasirOrOwnerSession()) return;
     const nowMs = Date.now();
-    if (window._lastPoNewSoundAt && (nowMs - window._lastPoNewSoundAt < 2000)) return;
+    if (!force && window._lastPoNewSoundAt && (nowMs - window._lastPoNewSoundAt < 2000)) return;
     window._lastPoNewSoundAt = nowMs;
     try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -18339,9 +18485,10 @@ window.playPreOrderNewSound = () => {
 };
 
 // Suara Khusus 2: Pengingat Jadwal H-1 / Jelang Jam Ambil Pre-Order (Lonceng lembut ganda)
-window.playPreOrderH1ReminderSound = () => {
+window.playPreOrderH1ReminderSound = (force = false) => {
+    if (!force && typeof window.isKasirOrOwnerSession === 'function' && !window.isKasirOrOwnerSession()) return;
     const nowMs = Date.now();
-    if (window._lastPoH1SoundAt && (nowMs - window._lastPoH1SoundAt < 3500)) return;
+    if (!force && window._lastPoH1SoundAt && (nowMs - window._lastPoH1SoundAt < 3500)) return;
     window._lastPoH1SoundAt = nowMs;
     try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -18405,65 +18552,275 @@ window._playToneSequence = (notes, waveDefault = 'triangle') => {
     } catch (e) {}
 };
 
-// GrabFood: Lonceng ganda mantap bernada hijau-tegas (D5 - A5 - D6, ulang cepat)
-window.playGrabFoodSound = (force = false) => {
-    const nowMs = Date.now();
-    if (!force && window._lastGrabSoundAt && (nowMs - window._lastGrabSoundAt < 2000)) return;
-    window._lastGrabSoundAt = nowMs;
-    window._playToneSequence([
-        { f: 587.33, d: 0.00, len: 0.22, vol: 0.24, wave: 'triangle' }, // D5
-        { f: 880.00, d: 0.09, len: 0.26, vol: 0.26, wave: 'triangle' }, // A5
-        { f: 1174.66, d: 0.18, len: 0.42, vol: 0.28, wave: 'sine' },    // D6
-        { f: 880.00, d: 0.44, len: 0.20, vol: 0.20, wave: 'triangle' }, // A5
-        { f: 1174.66, d: 0.54, len: 0.50, vol: 0.28, wave: 'sine' }     // D6
-    ]);
+// ==========================================
+// PENGATURAN SUARA NOTIFIKASI KUSTOM PER KANAL
+// (GrabFood, GoFood, ShopeeFood, Self-Order)
+// ==========================================
+window.ORDER_SOUND_STORAGE_KEY = 'mainstay_custom_order_sounds_v1';
+window.ORDER_SOUND_MAX_BYTES = 600 * 1024; // Maks 600 KB per file audio agar ringan & cepat
+window.ORDER_SOUND_PRESETS = [
+    { id: 'default', label: 'Bawaan Kanal' },
+    { id: 'bell_double', label: 'Lonceng Ganda Tegas' },
+    { id: 'marimba_up', label: 'Marimba Ceria Naik' },
+    { id: 'triple_ding', label: 'Triple Ding Cepat' },
+    { id: 'chime_warm', label: 'Chime Hangat Lembut' },
+    { id: 'alarm_pulse', label: 'Alarm Ringkas Mendesak' },
+    { id: 'custom', label: 'Audio Kustom (Upload)' }
+];
+
+window._normalizeSoundChannel = (ch) => {
+    const raw = String(ch || '').toLowerCase().trim();
+    if (raw === 'grab' || raw === 'grabfood' || raw === 'grb') return 'grab';
+    if (raw === 'gofood' || raw === 'go-food' || raw === 'gojek' || raw === 'gfd') return 'gofood';
+    if (raw === 'shopee' || raw === 'shopeefood' || raw === 'shp') return 'shopee';
+    if (raw === 'self' || raw === 'self-order' || raw === 'self_order' || raw === 'csh') return 'self';
+    return raw;
 };
 
-// GoFood: Chime marimba ceria 3 nada naik (G5 - B5 - D6 - G6)
-window.playGoFoodSound = (force = false) => {
-    const nowMs = Date.now();
-    if (!force && window._lastGoFoodSoundAt && (nowMs - window._lastGoFoodSoundAt < 2000)) return;
-    window._lastGoFoodSoundAt = nowMs;
-    window._playToneSequence([
-        { f: 783.99, d: 0.00, len: 0.20, vol: 0.22, wave: 'sine' },     // G5
-        { f: 987.77, d: 0.10, len: 0.22, vol: 0.24, wave: 'sine' },     // B5
-        { f: 1174.66, d: 0.20, len: 0.28, vol: 0.25, wave: 'triangle' },// D6
-        { f: 1567.98, d: 0.30, len: 0.48, vol: 0.26, wave: 'sine' }     // G6
-    ]);
+window._readLocalOrderSoundStore = () => {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(window.ORDER_SOUND_STORAGE_KEY) || '{}');
+        return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (_) {
+        return {};
+    }
 };
 
-// ShopeeFood: Triple ding cepat & cerah (C6 - E6 - G6 - C6)
-window.playShopeeFoodSound = (force = false) => {
-    const nowMs = Date.now();
-    if (!force && window._lastShopeeSoundAt && (nowMs - window._lastShopeeSoundAt < 2000)) return;
-    window._lastShopeeSoundAt = nowMs;
-    window._playToneSequence([
-        { f: 1046.50, d: 0.00, len: 0.16, vol: 0.22, wave: 'triangle' }, // C6
-        { f: 1318.51, d: 0.10, len: 0.16, vol: 0.24, wave: 'triangle' }, // E6
-        { f: 1567.98, d: 0.20, len: 0.24, vol: 0.26, wave: 'sine' },     // G6
-        { f: 1318.51, d: 0.36, len: 0.16, vol: 0.20, wave: 'triangle' }, // E6
-        { f: 1567.98, d: 0.46, len: 0.42, vol: 0.28, wave: 'sine' }      // G6
-    ]);
+window._writeLocalOrderSoundStore = (data) => {
+    try {
+        localStorage.setItem(window.ORDER_SOUND_STORAGE_KEY, JSON.stringify(data || {}));
+        return true;
+    } catch (_) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Penyimpanan perangkat penuh. Gunakan file audio yang lebih kecil.', 'error');
+        }
+        return false;
+    }
 };
+
+window.getOrderSoundPreset = (channel) => {
+    const key = window._normalizeSoundChannel(channel);
+    const local = window._readLocalOrderSoundStore();
+    const remotePresets = (window.storeSettings && typeof window.storeSettings.order_sound_presets === 'object' && window.storeSettings.order_sound_presets)
+        ? window.storeSettings.order_sound_presets
+        : {};
+    const val = String(local[key]?.preset || remotePresets[key] || 'default').trim();
+    const valid = window.ORDER_SOUND_PRESETS.some(p => p.id === val);
+    return valid ? val : 'default';
+};
+
+window.getCustomOrderSoundData = (channel) => {
+    const key = window._normalizeSoundChannel(channel);
+    const local = window._readLocalOrderSoundStore();
+    const entry = local[key];
+    if (entry && typeof entry.dataUrl === 'string' && entry.dataUrl.startsWith('data:audio/')) {
+        return { dataUrl: entry.dataUrl, fileName: String(entry.fileName || 'audio-kustom.mp3') };
+    }
+    return null;
+};
+
+window.saveOrderSoundPreset = (channel, presetId) => {
+    const key = window._normalizeSoundChannel(channel);
+    if (!['grab', 'gofood', 'shopee', 'self'].includes(key)) return;
+    const valid = window.ORDER_SOUND_PRESETS.some(p => p.id === presetId) ? presetId : 'default';
+    const local = window._readLocalOrderSoundStore();
+    local[key] = { ...(local[key] || {}), preset: valid };
+    window._writeLocalOrderSoundStore(local);
+    if (window.storeSettings && typeof window.storeSettings === 'object') {
+        window.storeSettings.order_sound_presets = {
+            ...(window.storeSettings.order_sound_presets || {}),
+            [key]: valid
+        };
+    }
+    if (typeof window.playMerchantOrderSound === 'function') {
+        window.playMerchantOrderSound(key, true);
+    }
+};
+
+window.uploadCustomOrderSound = (channel, inputEl) => {
+    const key = window._normalizeSoundChannel(channel);
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file || !['grab', 'gofood', 'shopee', 'self'].includes(key)) return;
+    if (!/^audio\/(mpeg|mp3|wav|x-wav|ogg|mp4|x-m4a|aac|webm)$/i.test(String(file.type || '')) && !/\.(mp3|wav|ogg|m4a|aac|webm)$/i.test(String(file.name || ''))) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Format tidak didukung. Pilih file MP3, WAV, OGG, atau M4A.', 'error');
+        }
+        inputEl.value = '';
+        return;
+    }
+    if (file.size > window.ORDER_SOUND_MAX_BYTES) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Ukuran file maksimal 600 KB agar notifikasi cepat berbunyi.', 'error');
+        }
+        inputEl.value = '';
+        return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        if (!dataUrl.startsWith('data:audio/')) {
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi('Gagal membaca file audio.', 'error');
+            }
+            return;
+        }
+        const local = window._readLocalOrderSoundStore();
+        local[key] = {
+            ...(local[key] || {}),
+            preset: 'custom',
+            fileName: String(file.name || 'audio-kustom.mp3').slice(0, 64),
+            dataUrl
+        };
+        if (window._writeLocalOrderSoundStore(local)) {
+            const sel = document.getElementById(`fset-sound-preset-${key}`);
+            if (sel) sel.value = 'custom';
+            const meta = document.getElementById(`fset-sound-file-${key}`);
+            if (meta) {
+                meta.textContent = local[key].fileName;
+                meta.classList.remove('hidden');
+            }
+            const clearBtn = document.getElementById(`fset-sound-clear-${key}`);
+            if (clearBtn) clearBtn.classList.remove('hidden');
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi(`Suara kustom ${key.toUpperCase()} tersimpan di perangkat ini.`, 'success');
+            }
+            window.playMerchantOrderSound(key, true);
+        }
+    };
+    reader.onerror = () => {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Gagal memuat file audio.', 'error');
+        }
+    };
+    reader.readAsDataURL(file);
+    inputEl.value = '';
+};
+
+window.clearCustomOrderSound = (channel) => {
+    const key = window._normalizeSoundChannel(channel);
+    if (!['grab', 'gofood', 'shopee', 'self'].includes(key)) return;
+    const local = window._readLocalOrderSoundStore();
+    local[key] = { preset: 'default' };
+    window._writeLocalOrderSoundStore(local);
+    const sel = document.getElementById(`fset-sound-preset-${key}`);
+    if (sel) sel.value = 'default';
+    const meta = document.getElementById(`fset-sound-file-${key}`);
+    if (meta) {
+        meta.textContent = '';
+        meta.classList.add('hidden');
+    }
+    const clearBtn = document.getElementById(`fset-sound-clear-${key}`);
+    if (clearBtn) clearBtn.classList.add('hidden');
+    if (typeof window.tampilkanNotifikasi === 'function') {
+        window.tampilkanNotifikasi(`Suara ${key.toUpperCase()} dikembalikan ke bawaan kanal.`, 'info');
+    }
+};
+
+window._playPresetTone = (presetId, fallbackChannel = 'self') => {
+    const p = String(presetId || 'default').toLowerCase();
+    const resolved = p === 'default'
+        ? (fallbackChannel === 'grab' ? 'bell_double'
+            : fallbackChannel === 'gofood' ? 'marimba_up'
+            : fallbackChannel === 'shopee' ? 'triple_ding'
+            : 'chime_warm')
+        : p;
+
+    if (resolved === 'bell_double') {
+        window._playToneSequence([
+            { f: 587.33, d: 0.00, len: 0.22, vol: 0.24, wave: 'triangle' },
+            { f: 880.00, d: 0.09, len: 0.26, vol: 0.26, wave: 'triangle' },
+            { f: 1174.66, d: 0.18, len: 0.42, vol: 0.28, wave: 'sine' },
+            { f: 880.00, d: 0.44, len: 0.20, vol: 0.20, wave: 'triangle' },
+            { f: 1174.66, d: 0.54, len: 0.50, vol: 0.28, wave: 'sine' }
+        ]);
+    } else if (resolved === 'marimba_up') {
+        window._playToneSequence([
+            { f: 783.99, d: 0.00, len: 0.20, vol: 0.22, wave: 'sine' },
+            { f: 987.77, d: 0.10, len: 0.22, vol: 0.24, wave: 'sine' },
+            { f: 1174.66, d: 0.20, len: 0.28, vol: 0.25, wave: 'triangle' },
+            { f: 1567.98, d: 0.30, len: 0.48, vol: 0.26, wave: 'sine' }
+        ]);
+    } else if (resolved === 'triple_ding') {
+        window._playToneSequence([
+            { f: 1046.50, d: 0.00, len: 0.16, vol: 0.22, wave: 'triangle' },
+            { f: 1318.51, d: 0.10, len: 0.16, vol: 0.24, wave: 'triangle' },
+            { f: 1567.98, d: 0.20, len: 0.24, vol: 0.26, wave: 'sine' },
+            { f: 1318.51, d: 0.36, len: 0.16, vol: 0.20, wave: 'triangle' },
+            { f: 1567.98, d: 0.46, len: 0.42, vol: 0.28, wave: 'sine' }
+        ]);
+    } else if (resolved === 'alarm_pulse') {
+        window._playToneSequence([
+            { f: 932.33, d: 0.00, len: 0.12, vol: 0.26, wave: 'square' },
+            { f: 1174.66, d: 0.14, len: 0.14, vol: 0.26, wave: 'square' },
+            { f: 932.33, d: 0.32, len: 0.12, vol: 0.26, wave: 'square' },
+            { f: 1174.66, d: 0.46, len: 0.28, vol: 0.28, wave: 'triangle' }
+        ]);
+    } else {
+        // chime_warm (juga bawaan Self-Order)
+        window._playToneSequence([
+            { f: 523.25, d: 0.00, len: 0.24, vol: 0.20, wave: 'sine' },
+            { f: 659.25, d: 0.09, len: 0.26, vol: 0.22, wave: 'sine' },
+            { f: 987.77, d: 0.19, len: 0.44, vol: 0.24, wave: 'triangle' }
+        ]);
+    }
+};
+
+window._playChannelConfiguredSound = (channelKey, force = false) => {
+    if (!force && typeof window.isKasirOrOwnerSession === 'function' && !window.isKasirOrOwnerSession()) return;
+    const key = window._normalizeSoundChannel(channelKey);
+    const debounceMap = window._lastChannelSoundAt || (window._lastChannelSoundAt = {});
+    const nowMs = Date.now();
+    if (!force && debounceMap[key] && (nowMs - debounceMap[key] < 1800)) return;
+    debounceMap[key] = nowMs;
+
+    const preset = window.getOrderSoundPreset(key);
+    if (preset === 'custom') {
+        const custom = window.getCustomOrderSoundData(key);
+        if (custom && custom.dataUrl) {
+            try {
+                const audio = new Audio(custom.dataUrl);
+                audio.volume = 0.9;
+                audio.play().catch(() => window._playPresetTone('default', key));
+                return;
+            } catch (_) {}
+        }
+    }
+    window._playPresetTone(preset, key);
+};
+
+// GrabFood: Lonceng ganda mantap bernada hijau-tegas (atau suara kustom pilihan)
+window.playGrabFoodSound = (force = false) => window._playChannelConfiguredSound('grab', force);
+
+// GoFood: Chime marimba ceria 3 nada naik (atau suara kustom pilihan)
+window.playGoFoodSound = (force = false) => window._playChannelConfiguredSound('gofood', force);
+
+// ShopeeFood: Triple ding cepat & cerah (atau suara kustom pilihan)
+window.playShopeeFoodSound = (force = false) => window._playChannelConfiguredSound('shopee', force);
+
+// Self-Order: Chime hangat khas pelanggan memesan sendiri (atau suara kustom pilihan)
+window.playSelfOrderSound = (force = false) => window._playChannelConfiguredSound('self', force);
 
 window.playMerchantOrderSound = (channel, force = false) => {
     const st = window.storeSettings || {};
-    const ch = String(channel || '').toLowerCase().trim();
+    const key = window._normalizeSoundChannel(channel);
     if (!force) {
-        if ((ch === 'grab' || ch === 'grabfood' || ch === 'grb') && st.webhook_grab_enabled === false) return;
-        if ((ch === 'gofood' || ch === 'go-food' || ch === 'gojek' || ch === 'gfd') && st.webhook_gofood_enabled === false) return;
-        if ((ch === 'shopee' || ch === 'shopeefood' || ch === 'shp') && st.webhook_shopee_enabled === false) return;
+        if (key === 'grab' && st.webhook_grab_enabled === false) return;
+        if (key === 'gofood' && st.webhook_gofood_enabled === false) return;
+        if (key === 'shopee' && st.webhook_shopee_enabled === false) return;
+        if (key === 'self' && st.order_sound_self_enabled === false) return;
         if (st.webhook_merchant_sound_enabled === false) {
             if (typeof window.playOrderNotificationSound === 'function') window.playOrderNotificationSound();
             return;
         }
     }
-    if (ch === 'grab' || ch === 'grabfood' || ch === 'grb') {
+    if (key === 'grab') {
         window.playGrabFoodSound(force);
-    } else if (ch === 'gofood' || ch === 'go-food' || ch === 'gojek' || ch === 'gfd') {
+    } else if (key === 'gofood') {
         window.playGoFoodSound(force);
-    } else if (ch === 'shopee' || ch === 'shopeefood' || ch === 'shp') {
+    } else if (key === 'shopee') {
         window.playShopeeFoodSound(force);
+    } else if (key === 'self') {
+        window.playSelfOrderSound(force);
     } else if (typeof window.playOrderNotificationSound === 'function') {
         window.playOrderNotificationSound();
     }
@@ -19433,15 +19790,140 @@ window.simpanEditPesananMasuk = async () => {
 };
 
 // ==========================================
+// FOKUS LANGSUNG KE KARTU PESANAN KASIR (MODEL GRAB DRIVER)
+// ==========================================
+window.focusKasirOrderCard = (rawOrderKey, retryCount = 0) => {
+    const cleanKey = String(rawOrderKey || '').trim();
+    const role = (typeof currentRole !== 'undefined' && currentRole)
+        ? currentRole
+        : (localStorage.getItem('mainstay_session_role') || 'customer');
+
+    // Jaga keamanan PIN/RBAC: jangan pernah melompat ke Kasir jika sedang mode pelanggan
+    if (role === 'customer') {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Masuk sebagai Kasir atau Owner untuk membuka kartu pesanan.', 'info', 3200);
+        }
+        return false;
+    }
+
+    // Tutup overlay / panel yang menutupi daftar pesanan kasir
+    try {
+        const ruangKerja = document.getElementById('ruang-kerja-kasir');
+        if (ruangKerja && !ruangKerja.classList.contains('hidden') && typeof window.tutupRuangKerja === 'function') {
+            window.tutupRuangKerja(true);
+        }
+        const ownerPanels = document.getElementById('owner-inner-panels-container');
+        if (ownerPanels && ownerPanels.children.length > 0 && typeof window.closePanel === 'function') {
+            window.closePanel();
+        }
+        if (typeof window.dismissTopOpenModal === 'function') {
+            // Tutup maksimal 2 modal dialog jika menghalangi kartu pesanan
+            window.dismissTopOpenModal();
+        }
+    } catch (_) {}
+
+    const ordersMap = (typeof globalOrders === 'object' && globalOrders)
+        ? globalOrders
+        : ((typeof window.globalOrders === 'object' && window.globalOrders) ? window.globalOrders : {});
+
+    // Cari pesanan berdasarkan key RTDB, id, orderId, atau nomor_antrean
+    let matchedKey = '';
+    let matchedOrder = null;
+    if (cleanKey && ordersMap && typeof ordersMap === 'object') {
+        if (ordersMap[cleanKey]) {
+            matchedKey = cleanKey;
+            matchedOrder = ordersMap[cleanKey];
+        } else {
+            const needle = cleanKey.toLowerCase();
+            for (const [k, o] of Object.entries(ordersMap)) {
+                if (!o || typeof o !== 'object') continue;
+                const cand = [k, o._rtdbKey, o.key, o.id, o.orderId, o.nomor_antrean, o.kodePesananOjol]
+                    .map(v => String(v || '').trim().toLowerCase())
+                    .filter(Boolean);
+                if (cand.includes(needle)) {
+                    matchedKey = k;
+                    matchedOrder = o;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Pastikan tab kasir cocok dengan status pesanan saat ini
+    let targetTab = 'pending';
+    if (matchedOrder) {
+        const stLow = String(matchedOrder.status || '').toLowerCase().trim();
+        if (typeof window.isSelesaiStatus === 'function' && window.isSelesaiStatus(stLow)) {
+            targetTab = 'selesai';
+        } else if (typeof window.isProsesStatus === 'function' && window.isProsesStatus(stLow)) {
+            targetTab = 'proses';
+        } else {
+            targetTab = 'pending';
+        }
+    }
+
+    // Reset filter pencarian/kanal agar kartu target pasti terlihat
+    try {
+        const searchInput = document.getElementById('kasir-search-input');
+        if (searchInput && searchInput.value) searchInput.value = '';
+        if (typeof window.setKasirChannelFilter === 'function' && window._kasirChannelFilter && window._kasirChannelFilter !== 'all') {
+            window.setKasirChannelFilter('all');
+        }
+    } catch (_) {}
+
+    if (typeof window.switchKasirTab === 'function') {
+        window.switchKasirTab('tab-' + targetTab);
+    }
+
+    const highlightCard = () => {
+        const cardId = matchedKey ? `order-card-${matchedKey}` : (cleanKey ? `order-card-${cleanKey}` : '');
+        let cardEl = cardId ? document.getElementById(cardId) : null;
+        if (!cardEl && cleanKey) {
+            const allCards = document.querySelectorAll('#kasir-orders-container > div[id^="order-card-"]');
+            const needle = cleanKey.toLowerCase();
+            for (const el of allCards) {
+                if (el.id.toLowerCase().includes(needle) || (el.textContent || '').toLowerCase().includes(needle)) {
+                    cardEl = el;
+                    break;
+                }
+            }
+        }
+        if (cardEl) {
+            cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            cardEl.classList.remove('order-card-focus-grab');
+            void cardEl.offsetWidth;
+            cardEl.classList.add('order-card-focus-grab');
+            if (typeof window.nativeHaptic === 'function' && window.AndroidPOS) {
+                try { window.nativeHaptic('medium'); } catch (_) {}
+            }
+            setTimeout(() => {
+                if (cardEl) cardEl.classList.remove('order-card-focus-grab');
+            }, 2600);
+            return true;
+        }
+        if (retryCount < 4) {
+            setTimeout(() => window.focusKasirOrderCard(cleanKey, retryCount + 1), 320);
+        }
+        return false;
+    };
+
+    setTimeout(highlightCard, 130);
+    return true;
+};
+
+// ==========================================
 // TOAST NOTIFIKASI PESANAN BARU (KASIR)
 // ==========================================
 window.tampilkanToastPesananBaru = (orderData, force = false) => {
     if (!orderData) return;
+    // Blokir total pop-up, getar, suara & kilat layar Kasir saat berada di mode Customer Self-Order
+    if (typeof window.isKasirOrOwnerSession === 'function' && !window.isKasirOrOwnerSession()) return;
 
     const customer = orderData.nama_pelanggan || orderData.customerName || 'Pelanggan';
     const amount = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(orderData.total || orderData.totalAmount || 0);
     const antrean = orderData.nomor_antrean || orderData.orderId || '-';
     const codeStr = String(antrean || orderData.orderId || orderData.id || '').toUpperCase();
+    const orderKey = String(orderData._rtdbKey || orderData.key || orderData.id || orderData.orderId || codeStr || '').trim();
 
     // Pencegahan mutlak notifikasi ganda / duplicate toast jika bukan force
     window._notifiedToastOrderIds = window._notifiedToastOrderIds || new Set();
@@ -19454,17 +19936,21 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
         window._notifiedOrderIds.add(codeStr);
     }
 
-    // Deteksi kanal menggunakan helper bersama & mainkan lonceng khusus kanal merchant
+    const isHiddenOnApk = Boolean(window.AndroidPOS && typeof window.showNativeOrderAlert === 'function' && document.hidden);
+
+    // Deteksi kanal menggunakan helper bersama & mainkan lonceng (lewati audio WebView saat hidden di APK agar tidak dobel dengan nada notifikasi native)
     const detectedCh = typeof window.detectMerchantOrderChannel === 'function'
         ? window.detectMerchantOrderChannel(orderData, codeStr)
         : 'lainnya';
     const isPreToast = Boolean(orderData.isPreOrder || String(orderData.status || '').toLowerCase() === 'preorder' || orderData.pickupDate);
-    if (detectedCh === 'grab' || detectedCh === 'gofood' || detectedCh === 'shopee') {
-        if (typeof window.playMerchantOrderSound === 'function') window.playMerchantOrderSound(detectedCh);
-    } else if (isPreToast && typeof window.playPreOrderNewSound === 'function') {
-        window.playPreOrderNewSound();
-    } else if (typeof window.playOrderNotificationSound === 'function') {
-        window.playOrderNotificationSound();
+    if (!isHiddenOnApk) {
+        if (detectedCh === 'grab' || detectedCh === 'gofood' || detectedCh === 'shopee' || detectedCh === 'self') {
+            if (typeof window.playMerchantOrderSound === 'function') window.playMerchantOrderSound(detectedCh);
+        } else if (isPreToast && typeof window.playPreOrderNewSound === 'function') {
+            window.playPreOrderNewSound();
+        } else if (typeof window.playOrderNotificationSound === 'function') {
+            window.playOrderNotificationSound();
+        }
     }
 
     // Buat container toast jika belum ada
@@ -19524,8 +20010,8 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
         } else if (navigator.vibrate) {
             navigator.vibrate([200, 90, 200, 90, 320]);
         }
-        if (window.AndroidPOS && typeof window.showNativeOrderAlert === 'function' && document.hidden) {
-            window.showNativeOrderAlert('Pesanan Masuk!', `#${codeStr} • ${customer} • ${amount}`, 0);
+        if (isHiddenOnApk) {
+            window.showNativeOrderAlert('Pesanan Masuk!', `#${codeStr} • ${customer} • ${amount}`, 0, orderKey);
         }
     } catch (_) {}
     try {
@@ -19541,13 +20027,13 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
         edgeFlash.classList.add('incoming-edge-flash');
     } catch (_) {}
 
-    // Buat elemen toast (lebih tegas, tahan 6 detik, tombol Lihat cepat)
+    // Buat elemen pop-up toast (model Grab driver: seluruh kartu & tombol Buka langsung mengarahkan ke kartu pesanan di Kasir)
     const toast = document.createElement('div');
-    toast.className = `toast-slide-down-in bg-white rounded-2xl shadow-2xl border border-slate-200/80 ${toastBorder} p-3.5 flex items-center gap-3 w-80 max-w-[calc(100vw-2rem)] pointer-events-auto`;
+    toast.className = `toast-slide-down-in bg-white rounded-2xl shadow-2xl border border-amber-300/80 ring-1 ring-amber-400/20 ${toastBorder} p-3.5 flex items-center gap-3 w-80 max-w-[calc(100vw-2rem)] pointer-events-auto cursor-pointer active:scale-[0.98] transition`;
     
     toast.innerHTML = `
         <div class="relative w-10 h-10 ${toastIconBg} rounded-full flex items-center justify-center shrink-0">
-            <span class="absolute inset-0 rounded-full bg-amber-400/30 animate-ping"></span>
+            <span class="absolute inset-0 rounded-full bg-amber-400/35 animate-ping"></span>
             <i class="fa-solid fa-bell relative text-sm"></i>
         </div>
         <div class="flex-1 min-w-0">
@@ -19555,23 +20041,32 @@ window.tampilkanToastPesananBaru = (orderData, force = false) => {
                 ${channelBadge}
                 <h4 class="text-xs font-black text-slate-900 truncate">Pesanan Masuk!</h4>
             </div>
-            <p class="text-[11px] text-slate-600 font-bold truncate">#${escToast(codeStr)} • ${escToast(customer)}</p>
+            <p class="text-[11px] text-slate-700 font-bold truncate">#${escToast(codeStr)} • ${escToast(customer)}</p>
             <p class="text-[11px] font-black text-emerald-700 tabular-nums">${escToast(amount)}</p>
         </div>
-        <button type="button" class="btn-lihat-order-toast px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-black active:scale-95 text-white text-[10px] font-black shrink-0 cursor-pointer transition">Lihat</button>
+        <button type="button" class="btn-lihat-order-toast px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 text-[10px] font-black shadow-sm shrink-0 cursor-pointer transition">Buka</button>
     `;
+    const openAndFocusOrder = () => {
+        if (typeof window.focusKasirOrderCard === 'function') {
+            window.focusKasirOrderCard(orderKey);
+        } else if (typeof window.switchKasirTab === 'function') {
+            window.switchKasirTab('tab-pending');
+        }
+        toast.classList.remove('toast-slide-down-in');
+        toast.classList.add('toast-slide-up-out');
+        setTimeout(() => toast.remove(), 240);
+    };
+    toast.addEventListener('click', openAndFocusOrder);
     const btnLihat = toast.querySelector('.btn-lihat-order-toast');
     if (btnLihat) {
-        btnLihat.onclick = () => {
-            if (typeof window.switchKasirTab === 'function') window.switchKasirTab('tab-pending');
-            toast.classList.remove('toast-slide-down-in');
-            toast.classList.add('toast-slide-up-out');
-            setTimeout(() => toast.remove(), 240);
+        btnLihat.onclick = (e) => {
+            e.stopPropagation();
+            openAndFocusOrder();
         };
     }
     toastContainer.appendChild(toast);
 
-    // Hapus toast otomatis setelah 6 detik dengan transisi slide-up-out halus
+    // Hapus toast otomatis setelah 8 detik dengan transisi slide-up-out halus
     setTimeout(() => {
         if (!toast.isConnected) return;
         toast.classList.remove('toast-slide-down-in');
@@ -24464,7 +24959,17 @@ window.editInventoryItem = (key) => {
     if (recordPurchaseEl) recordPurchaseEl.checked = false;
     window.updatePreviewModalInventory();
 
-    if (formTitle) formTitle.innerHTML = `<i class="fa-solid fa-pen-to-square text-indigo-500 mr-1.5"></i> Edit Bahan Baku: <span class="text-indigo-600">${item.name}</span>`;
+    if (formTitle) {
+        formTitle.textContent = '';
+        const editIcon = document.createElement('i');
+        editIcon.className = 'fa-solid fa-pen-to-square text-indigo-500 mr-1.5';
+        const editNameSpan = document.createElement('span');
+        editNameSpan.className = 'text-indigo-600';
+        editNameSpan.textContent = String(item.name || '');
+        formTitle.appendChild(editIcon);
+        formTitle.appendChild(document.createTextNode(' Edit Bahan Baku: '));
+        formTitle.appendChild(editNameSpan);
+    }
     if (submitBtn) {
         submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk mr-1"></i> Simpan Perubahan`;
         submitBtn.className = "w-full bg-indigo-600 text-white py-3.5 rounded-xl font-black text-xs shadow-md hover:bg-indigo-700 transition tracking-wider uppercase";
@@ -33398,7 +33903,7 @@ window.applyStoreSettingsToUI = (settings) => {
         window.syncOwnerBranchSwitcherUI();
     }
     if (storeTitle) {
-        document.title = `${storeTitle} - Sistem POS & Self-Order`;
+        document.title = `${storeTitle} – Menu Minuman Kekinian & Pesan Online`;
     }
 
     // 5. Footer & Media Sosial
@@ -33552,6 +34057,16 @@ window.renderPanelSettings = () => {
     const webhookGrabEnabled = s.webhook_grab_enabled !== false;
     const webhookGoFoodEnabled = s.webhook_gofood_enabled !== false;
     const webhookShopeeEnabled = s.webhook_shopee_enabled !== false;
+    const selfOrderSoundEnabled = s.order_sound_self_enabled !== false;
+    const soundChannelMeta = [
+        { key: 'grab', label: 'GrabFood', toggleId: 'fset-webhook-grab', checked: webhookGrabEnabled, accent: 'accent-[#064e3b]', btnCls: 'bg-[#064e3b] text-white', hasSim: true },
+        { key: 'gofood', label: 'GoFood', toggleId: 'fset-webhook-gofood', checked: webhookGoFoodEnabled, accent: 'accent-green-600', btnCls: 'bg-[#22c55e] text-slate-950 font-semibold', hasSim: true },
+        { key: 'shopee', label: 'ShopeeFood', toggleId: 'fset-webhook-shopee', checked: webhookShopeeEnabled, accent: 'accent-orange-500', btnCls: 'bg-[#f97316] text-white', hasSim: true },
+        { key: 'self', label: 'Self-Order', toggleId: 'fset-sound-self-enabled', checked: selfOrderSoundEnabled, accent: 'accent-purple-600', btnCls: 'bg-purple-600 text-white', hasSim: false }
+    ];
+    const soundPresetOptions = Array.isArray(window.ORDER_SOUND_PRESETS)
+        ? window.ORDER_SOUND_PRESETS
+        : [{ id: 'default', label: 'Bawaan Kanal' }];
     const webhookEndpointUrl = `${window.location.origin}/api/webhooks/merchant-orders`;
     const apkDownloadUrl = s.apk_download_url || '';
     const apkPromoEnabled = s.apk_promo_popup_enabled !== false;
@@ -34384,40 +34899,44 @@ window.renderPanelSettings = () => {
                         </label>
                     </div>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div class="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 flex flex-col gap-2.5">
-                            <div class="flex items-center justify-between gap-2">
-                                <label class="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
-                                    <input type="checkbox" id="fset-webhook-grab" ${webhookGrabEnabled ? 'checked' : ''} class="accent-[#064e3b] w-3.5 h-3.5">
-                                    <span>GrabFood</span>
-                                </label>
-                                <button type="button" onclick="window.playMerchantOrderSound('grab', true)" class="px-2 py-1 rounded-lg bg-[#064e3b] text-white text-[10px] font-medium cursor-pointer">Tes</button>
-                            </div>
-                            <button type="button" onclick="window.simulasiWebhookMerchant('grab')" class="w-full py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer transition">Simulasi Order</button>
-                        </div>
-
-                        <div class="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 flex flex-col gap-2.5">
-                            <div class="flex items-center justify-between gap-2">
-                                <label class="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
-                                    <input type="checkbox" id="fset-webhook-gofood" ${webhookGoFoodEnabled ? 'checked' : ''} class="accent-green-600 w-3.5 h-3.5">
-                                    <span>GoFood</span>
-                                </label>
-                                <button type="button" onclick="window.playMerchantOrderSound('gofood', true)" class="px-2 py-1 rounded-lg bg-[#22c55e] text-slate-950 text-[10px] font-semibold cursor-pointer">Tes</button>
-                            </div>
-                            <button type="button" onclick="window.simulasiWebhookMerchant('gofood')" class="w-full py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer transition">Simulasi Order</button>
-                        </div>
-
-                        <div class="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 flex flex-col gap-2.5">
-                            <div class="flex items-center justify-between gap-2">
-                                <label class="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
-                                    <input type="checkbox" id="fset-webhook-shopee" ${webhookShopeeEnabled ? 'checked' : ''} class="accent-orange-500 w-3.5 h-3.5">
-                                    <span>ShopeeFood</span>
-                                </label>
-                                <button type="button" onclick="window.playMerchantOrderSound('shopee', true)" class="px-2 py-1 rounded-lg bg-[#f97316] text-white text-[10px] font-medium cursor-pointer">Tes</button>
-                            </div>
-                            <button type="button" onclick="window.simulasiWebhookMerchant('shopee')" class="w-full py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer transition">Simulasi Order</button>
-                        </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        ${soundChannelMeta.map(ch => {
+                            const curPreset = typeof window.getOrderSoundPreset === 'function' ? window.getOrderSoundPreset(ch.key) : 'default';
+                            const customInfo = typeof window.getCustomOrderSoundData === 'function' ? window.getCustomOrderSoundData(ch.key) : null;
+                            const safeFile = customInfo ? String(customInfo.fileName || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') : '';
+                            return `
+                                <div class="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 flex flex-col gap-2.5">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <label class="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                                            <input type="checkbox" id="${ch.toggleId}" ${ch.checked ? 'checked' : ''} class="${ch.accent} w-3.5 h-3.5">
+                                            <span>${ch.label}</span>
+                                        </label>
+                                        <button type="button" onclick="window.playMerchantOrderSound('${ch.key}', true)" class="px-2.5 py-1 rounded-lg ${ch.btnCls} text-[10px] font-medium cursor-pointer active:scale-95 transition">Tes</button>
+                                    </div>
+                                    <div class="space-y-1.5">
+                                        <select id="fset-sound-preset-${ch.key}" onchange="window.saveOrderSoundPreset('${ch.key}', this.value)" class="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-slate-800 outline-none focus:border-slate-400">
+                                            ${soundPresetOptions.map(opt => `<option value="${opt.id}" ${curPreset === opt.id ? 'selected' : ''}>${opt.label}</option>`).join('')}
+                                        </select>
+                                        <div class="flex items-center gap-1.5">
+                                            <label class="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-dashed border-slate-300 text-slate-700 text-[10.5px] font-semibold cursor-pointer transition">
+                                                <i class="fa-solid fa-upload text-[9px]"></i>
+                                                <span>Upload MP3/WAV</span>
+                                                <input type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a" class="hidden" onchange="window.uploadCustomOrderSound('${ch.key}', this)">
+                                            </label>
+                                            <button type="button" id="fset-sound-clear-${ch.key}" onclick="window.clearCustomOrderSound('${ch.key}')" class="${customInfo ? '' : 'hidden'} px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-bold cursor-pointer" title="Hapus file audio kustom">
+                                                <i class="fa-solid fa-trash-can"></i>
+                                            </button>
+                                        </div>
+                                        <p id="fset-sound-file-${ch.key}" class="${customInfo ? '' : 'hidden'} text-[10px] font-medium text-emerald-700 truncate">${safeFile}</p>
+                                    </div>
+                                    ${ch.hasSim ? `<button type="button" onclick="window.simulasiWebhookMerchant('${ch.key}')" class="w-full py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer transition">Simulasi Order</button>` : ''}
+                                </div>
+                            `;
+                        }).join('')}
                     </div>
+                    <p class="text-[10.5px] text-slate-500 leading-snug">
+                        Pilihan nada bawaan tersinkron ke semua kasir saat disimpan. File audio kustom (maks. 600 KB) disimpan lokal di perangkat ini agar koneksi kasir tetap cepat.
+                    </p>
 
                     <details class="bg-slate-50/70 border border-slate-200/70 rounded-xl px-3.5 py-2.5 text-xs">
                         <summary class="font-medium text-slate-700 cursor-pointer select-none">Uji paste payload JSON</summary>
@@ -34517,15 +35036,18 @@ window.renderPanelSettings = () => {
                             </div>
                         </div>
 
-                        <!-- Versi APK (Untuk Deteksi Update Otomatis di APK Lama) -->
+                        <!-- Versi APK (Fallback Manual — APK Sudah Auto-Check GitHub Releases) -->
+                        <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-[11px] text-emerald-900 font-medium leading-relaxed">
+                            <i class="fa-brands fa-github mr-1"></i> <strong>Update Otomatis Aktif:</strong> APK Android otomatis memeriksa &amp; mengunduh rilis terbaru dari <strong>GitHub Releases</strong> (<code>elmusaqi/menu-mainstay</code>). Kolom versi &amp; link di bawah ini cukup dikosongkan kecuali Anda ingin memakai tautan cadangan manual.
+                        </div>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
-                                <label for="fset-apk-version-name" class="${labelCls}">Versi APK Terbaru (Opsional)</label>
-                                <input type="text" id="fset-apk-version-name" value="${escAttr(apkVersionName)}" placeholder="Contoh: 1.0.5" class="${fieldCls}" />
+                                <label for="fset-apk-version-name" class="${labelCls}">Versi APK Cadangan (Opsional)</label>
+                                <input type="text" id="fset-apk-version-name" value="${escAttr(apkVersionName)}" placeholder="Otomatis dari GitHub Releases" class="${fieldCls}" />
                             </div>
                             <div>
-                                <label for="fset-apk-version-code" class="${labelCls}">Version Code (Angka Build)</label>
-                                <input type="number" id="fset-apk-version-code" min="1" step="1" value="${escAttr(apkVersionCode)}" placeholder="Contoh: 5" class="${fieldCls}" />
+                                <label for="fset-apk-version-code" class="${labelCls}">Version Code Cadangan (Opsional)</label>
+                                <input type="number" id="fset-apk-version-code" min="1" step="1" value="${escAttr(apkVersionCode)}" placeholder="Otomatis dari GitHub Releases" class="${fieldCls}" />
                             </div>
                         </div>
 
@@ -35715,6 +36237,13 @@ window.simpanSemuaPengaturanToko = async () => {
         webhook_grab_enabled: document.getElementById('fset-webhook-grab') ? document.getElementById('fset-webhook-grab').checked : (window.storeSettings?.webhook_grab_enabled !== false),
         webhook_gofood_enabled: document.getElementById('fset-webhook-gofood') ? document.getElementById('fset-webhook-gofood').checked : (window.storeSettings?.webhook_gofood_enabled !== false),
         webhook_shopee_enabled: document.getElementById('fset-webhook-shopee') ? document.getElementById('fset-webhook-shopee').checked : (window.storeSettings?.webhook_shopee_enabled !== false),
+        order_sound_self_enabled: document.getElementById('fset-sound-self-enabled') ? document.getElementById('fset-sound-self-enabled').checked : (window.storeSettings?.order_sound_self_enabled !== false),
+        order_sound_presets: {
+            grab: document.getElementById('fset-sound-preset-grab')?.value || (typeof window.getOrderSoundPreset === 'function' ? window.getOrderSoundPreset('grab') : 'default'),
+            gofood: document.getElementById('fset-sound-preset-gofood')?.value || (typeof window.getOrderSoundPreset === 'function' ? window.getOrderSoundPreset('gofood') : 'default'),
+            shopee: document.getElementById('fset-sound-preset-shopee')?.value || (typeof window.getOrderSoundPreset === 'function' ? window.getOrderSoundPreset('shopee') : 'default'),
+            self: document.getElementById('fset-sound-preset-self')?.value || (typeof window.getOrderSoundPreset === 'function' ? window.getOrderSoundPreset('self') : 'default')
+        },
         apk_download_url: (document.getElementById('fset-apk-download-url')?.value ?? window.storeSettings?.apk_download_url ?? '').trim(),
         apk_promo_popup_enabled: document.getElementById('fset-apk-promo-enabled') ? document.getElementById('fset-apk-promo-enabled').checked : (window.storeSettings?.apk_promo_popup_enabled !== false),
         apk_version_name: (document.getElementById('fset-apk-version-name')?.value ?? window.storeSettings?.apk_version_name ?? '').trim(),
@@ -54865,10 +55394,32 @@ window.mainstayPushNotif = {
         }
     },
     async sendLocalPush({ title = 'Mainstay Drink POS', body = '', tag = 'mainstay-pos-notif', orderId = '', targetRole = '', requireInteraction = false, url = '' } = {}) {
-        if (typeof window !== 'undefined' && window.AndroidPOS && typeof window.AndroidPOS.showNativeOrderNotification === 'function') {
+        const isTestOrWelcome = /^mainstay-push-(test|welcome)/i.test(String(tag || ''));
+        const isStaffNow = typeof window.isKasirOrOwnerSession === 'function' && window.isKasirOrOwnerSession();
+        // Blokir notifikasi yang ditujukan untuk kasir/owner (atau semua notif non-tes) saat mode Customer Self-Order
+        if ((targetRole === 'kasir' || targetRole === 'owner') && !isStaffNow) {
+            return false;
+        }
+        if (!isTestOrWelcome && !isStaffNow) {
+            return false;
+        }
+        if (typeof window !== 'undefined' && window.AndroidPOS) {
             try {
-                window.AndroidPOS.showNativeOrderNotification(String(title || 'Mainstay POS'), String(body || ''), 0);
-                return true;
+                const safeTitle = String(title || 'Mainstay POS');
+                const safeBody = String(body || '');
+                const safeKey = String(orderId || '');
+                if (typeof window.showNativeOrderAlert === 'function') {
+                    window.showNativeOrderAlert(safeTitle, safeBody, 0, safeKey);
+                    return true;
+                }
+                if (isStaffNow && typeof window.AndroidPOS.showNativeOrderAlertWithKey === 'function') {
+                    window.AndroidPOS.showNativeOrderAlertWithKey(safeTitle, safeBody, 0, safeKey);
+                    return true;
+                }
+                if (isStaffNow && typeof window.AndroidPOS.showNativeOrderNotification === 'function') {
+                    window.AndroidPOS.showNativeOrderNotification(safeTitle, safeBody, 0);
+                    return true;
+                }
             } catch (_) {}
         }
         if (!this.isEnabled()) return false;
@@ -58874,6 +59425,7 @@ window.tambahKeKeranjangPOS = (key, nama, harga, varian = "Normal", qty = 1, raw
     window.simpanStateKeranjangPOS();
     renderKeranjangPOS();
     window.syncPosCartBadges(true);
+    if (typeof window.playAddToCartSound === 'function') window.playAddToCartSound('pos');
     if (typeof window.flyToCart === 'function') {
         const modalVarian = document.getElementById('modal-varian-pos');
         const isModalOpen = modalVarian && !modalVarian.classList.contains('hidden');
@@ -62310,6 +62862,8 @@ window.perbaruiTampilanBtnBGM = function() {
             return el && !el.classList.contains('hidden') && el.style.display !== 'none';
         });
 
+        document.documentElement.classList.toggle('bgm-modal-open', isAnyModalOpen);
+
         if (isCustomerView && !isAnyModalOpen) {
             btn.classList.remove('hidden');
             btn.style.removeProperty('display');
@@ -62322,16 +62876,47 @@ window.perbaruiTampilanBtnBGM = function() {
 
 // Pasang observer otomatis untuk memantau perubahan kelas/style modal agar tombol BGM selalu sinkron
 if (typeof MutationObserver !== 'undefined') {
+    const _bgmModalIdSet = new Set([
+        'modal-login', 'checkout-modal', 'modal-detail-produk', 'modal-struk', 'modal-struk-dapur', 'modal-cetak-universal',
+        'modal-stamp', 'modal-customer-qr', 'modal-order-tracking', 'modal-ulasan-pelanggan',
+        'modal-pilih-meja', 'ruang-kerja-kasir', 'panel-kasir-manual', 'modal-suara-asisten-pos',
+        'modal-perhitungan-laba', 'modal-absensi'
+    ]);
     const modalObserver = new MutationObserver(() => {
         if (typeof window.perbaruiTampilanBtnBGM === 'function') {
             window.perbaruiTampilanBtnBGM();
         }
     });
+    const _observeBgmModalEl = (el) => {
+        if (el && el.nodeType === 1 && _bgmModalIdSet.has(el.id) && !el._bgmObserved) {
+            el._bgmObserved = true;
+            modalObserver.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
+        }
+    };
+    const bodyChildObserver = new MutationObserver((mutations) => {
+        let changed = false;
+        for (const m of mutations) {
+            for (const n of m.addedNodes) {
+                if (n && n.nodeType === 1 && _bgmModalIdSet.has(n.id)) {
+                    _observeBgmModalEl(n);
+                    changed = true;
+                }
+            }
+            for (const n of m.removedNodes) {
+                if (n && n.nodeType === 1 && _bgmModalIdSet.has(n.id)) {
+                    changed = true;
+                }
+            }
+        }
+        if (changed && typeof window.perbaruiTampilanBtnBGM === 'function') {
+            window.perbaruiTampilanBtnBGM();
+        }
+    });
     document.addEventListener('DOMContentLoaded', () => {
-        ['modal-login', 'checkout-modal', 'modal-detail-produk', 'modal-struk', 'modal-struk-dapur', 'modal-cetak-universal', 'modal-stamp', 'ruang-kerja-kasir', 'panel-kasir-manual'].forEach(id => {
-            const el = document.getElementById(id);
-            if (el) modalObserver.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
-        });
+        _bgmModalIdSet.forEach(id => _observeBgmModalEl(document.getElementById(id)));
+        if (document.body) {
+            bodyChildObserver.observe(document.body, { childList: true });
+        }
         window.perbaruiTampilanBtnBGM();
     });
 }
@@ -62341,10 +62926,10 @@ window.addEventListener('storage', function(e) {
     if (e.key === 'mainstay_last_incoming_order' && e.newValue) {
         try {
             const orderData = JSON.parse(e.newValue);
-            const currentRole = localStorage.getItem('mainstay_session_role');
-            const vk = document.getElementById('view-kasir');
-            const isKasirActive = currentRole === 'kasir' || (vk && !vk.classList.contains('hidden'));
-            if (isKasirActive && orderData) {
+            const sessionRole = localStorage.getItem('mainstay_session_role');
+            const isStaffRole = sessionRole === 'kasir' || sessionRole === 'owner';
+            const isCustomerNow = typeof window.isCustomerViewActive === 'function' && window.isCustomerViewActive();
+            if (isStaffRole && !isCustomerNow && orderData) {
                 if (typeof window.tampilkanToastPesananBaru === 'function') {
                     window.tampilkanToastPesananBaru(orderData, true);
                 }

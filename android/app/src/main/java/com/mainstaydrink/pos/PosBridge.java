@@ -52,7 +52,10 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -421,58 +424,121 @@ public class PosBridge {
 
     @JavascriptInterface
     public void showNativeOrderNotification(String title, String body, int notificationId) {
+        showNativeOrderAlertWithKey(title, body, notificationId, "");
+    }
+
+    @JavascriptInterface
+    public void showNativeOrderAlertWithKey(String title, String body, int notificationId, String orderKey) {
         activity.runOnUiThread(() -> {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                         && ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     return;
                 }
-                final String chId = "mainstay_pos_orders_channel";
+                final String chId = "mainstay_pos_orders_channel_v2";
                 NotificationManager manager = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (manager == null) return;
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     NotificationChannel ch = new NotificationChannel(
                             chId,
-                            "Notifikasi Pesanan Masuk",
+                            "Pop-Up Pesanan Masuk",
                             NotificationManager.IMPORTANCE_HIGH
                     );
-                    ch.setDescription("Memberitahu kasir secara instan saat ada pesanan baru atau status pesanan berubah.");
+                    ch.setDescription("Muncul di atas layar dengan suara & getaran tegas seperti notifikasi orderan masuk.");
                     ch.enableVibration(true);
-                    ch.setVibrationPattern(new long[]{0, 180, 100, 180});
+                    ch.setVibrationPattern(new long[]{0, 260, 110, 260, 110, 380});
                     ch.setShowBadge(true);
                     ch.enableLights(true);
                     ch.setLightColor(0xFFF59E0B);
+                    ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                     manager.createNotificationChannel(ch);
                 }
 
+                String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Pesanan Masuk!";
+                String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Ada pesanan baru menunggu di Kasir.";
+                String safeOrderKey = (orderKey != null) ? orderKey.trim() : "";
+                int nid = notificationId > 0 ? notificationId : (int) (System.currentTimeMillis() & 0x7FFFFFFF);
+
                 Intent openIntent = new Intent(activity, MainActivity.class);
-                openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                openIntent.setAction("com.mainstaydrink.pos.OPEN_ORDER_" + nid);
+                openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (!safeOrderKey.isEmpty()) {
+                    openIntent.putExtra(MainActivity.EXTRA_OPEN_ORDER_KEY, safeOrderKey);
+                }
                 int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     piFlags |= PendingIntent.FLAG_IMMUTABLE;
                 }
-                PendingIntent openPending = PendingIntent.getActivity(activity, 100, openIntent, piFlags);
+                PendingIntent openPending = PendingIntent.getActivity(activity, nid, openIntent, piFlags);
 
-                String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Mainstay POS";
-                String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Ada pembaruan pesanan.";
-                int nid = notificationId > 0 ? notificationId : (int) (System.currentTimeMillis() & 0x7FFFFFFF);
-
-                Notification notification = new NotificationCompat.Builder(activity, chId)
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(activity, chId)
                         .setSmallIcon(R.drawable.ic_stat_mainstay)
                         .setColor(0xFFF59E0B)
                         .setContentTitle(safeTitle)
                         .setContentText(safeBody)
                         .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
-                        .setPriority(NotificationCompat.PRIORITY_HIGH)
-                        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                        .setPriority(NotificationCompat.PRIORITY_MAX)
+                        .setCategory(NotificationCompat.CATEGORY_CALL)
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                         .setDefaults(NotificationCompat.DEFAULT_ALL)
+                        .setVibrate(new long[]{0, 260, 110, 260, 110, 380})
                         .setAutoCancel(true)
                         .setContentIntent(openPending)
-                        .build();
+                        .addAction(R.drawable.ic_stat_mainstay, "Buka Pesanan", openPending);
 
-                manager.notify(nid, notification);
+                boolean allowFullScreen = true;
+                if (Build.VERSION.SDK_INT >= 34) {
+                    try {
+                        allowFullScreen = manager.canUseFullScreenIntent();
+                    } catch (Exception ignored) {
+                        allowFullScreen = false;
+                    }
+                }
+                if (allowFullScreen) {
+                    builder.setFullScreenIntent(openPending, true);
+                }
+
+                manager.notify(nid, builder.build());
             } catch (Exception ignored) {
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public String consumePendingOrderKey() {
+        try {
+            return activity.consumePendingOrderKey();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    @JavascriptInterface
+    public boolean canUseFullScreenIntent() {
+        if (Build.VERSION.SDK_INT < 34) return true;
+        try {
+            NotificationManager manager = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+            return manager != null && manager.canUseFullScreenIntent();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public void openFullScreenIntentSettings() {
+        activity.runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
+                    intent.setData(Uri.parse("package:" + activity.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(intent);
+                } else {
+                    openAppDetailsSettings();
+                }
+            } catch (Exception ignored) {
+                openAppDetailsSettings();
             }
         });
     }
@@ -596,6 +662,184 @@ public class PosBridge {
                 activity.startActivity(intent);
             } catch (Exception e) {
                 toast("Aplikasi tujuan belum terpasang.");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public boolean canInstallUnknownPackages() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true;
+        try {
+            return activity.getPackageManager().canRequestPackageInstalls();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public void openInstallUnknownAppsSettings() {
+        activity.runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                    intent.setData(Uri.parse("package:" + activity.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(intent);
+                } else {
+                    openAppDetailsSettings();
+                }
+            } catch (Exception ignored) {
+                openAppDetailsSettings();
+            }
+        });
+    }
+
+    private boolean isAllowedApkDownloadUrl(String rawUrl) {
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+            return host.equals("github.com")
+                    || host.endsWith(".github.com")
+                    || host.equals("githubusercontent.com")
+                    || host.endsWith(".githubusercontent.com");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void emitApkDownloadProgress(int pct, String status, String message) {
+        final String jsStatus = JSONObject.quote(status != null ? status : "downloading");
+        final String jsMsg = JSONObject.quote(message != null ? message : "");
+        activity.runOnUiThread(() -> {
+            try {
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                            "if (typeof window.__onAndroidApkDownloadProgress === 'function') { window.__onAndroidApkDownloadProgress(" + pct + "," + jsStatus + "," + jsMsg + "); }",
+                            null
+                    );
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void launchApkInstaller(File apkFile) {
+        activity.runOnUiThread(() -> {
+            try {
+                Uri contentUri = FileProvider.getUriForFile(
+                        activity,
+                        activity.getPackageName() + ".fileprovider",
+                        apkFile
+                );
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
+                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(installIntent);
+            } catch (Exception e) {
+                emitApkDownloadProgress(0, "error", "Gagal membuka installer: " + e.getMessage());
+                toast("Gagal membuka installer APK.");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void downloadAndInstallApk(String apkUrl, String versionLabel) {
+        final String cleanUrl = apkUrl != null ? apkUrl.trim() : "";
+        if (!isAllowedApkDownloadUrl(cleanUrl)) {
+            emitApkDownloadProgress(0, "error", "URL unduhan APK tidak diizinkan (wajib HTTPS GitHub).");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !canInstallUnknownPackages()) {
+            emitApkDownloadProgress(0, "need_permission", "Izinkan pemasangan aplikasi dari sumber ini terlebih dahulu.");
+            openInstallUnknownAppsSettings();
+            return;
+        }
+
+        ioExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            FileOutputStream fos = null;
+            try {
+                emitApkDownloadProgress(2, "downloading", "Menghubungkan ke GitHub...");
+                String currentUrl = cleanUrl;
+                int redirects = 0;
+                while (redirects < 6) {
+                    URL url = new URL(currentUrl);
+                    if (!"https".equalsIgnoreCase(url.getProtocol())) {
+                        throw new Exception("Redirect non-HTTPS ditolak.");
+                    }
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestProperty("User-Agent", "MainstayPOS-Android-Updater");
+                    int code = conn.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_MOVED_PERM
+                            || code == HttpURLConnection.HTTP_MOVED_TEMP
+                            || code == HttpURLConnection.HTTP_SEE_OTHER
+                            || code == 307 || code == 308) {
+                        String next = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (next == null || next.trim().isEmpty()) {
+                            throw new Exception("Redirect tanpa tujuan.");
+                        }
+                        currentUrl = new URL(url, next.trim()).toString();
+                        redirects++;
+                        continue;
+                    }
+                    if (code < 200 || code >= 300) {
+                        throw new Exception("Server GitHub mengembalikan kode " + code);
+                    }
+                    break;
+                }
+                if (conn == null) throw new Exception("Koneksi gagal.");
+
+                long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                        ? conn.getContentLengthLong()
+                        : conn.getContentLength();
+
+                File updateDir = new File(activity.getCacheDir(), "updates");
+                if (!updateDir.exists()) updateDir.mkdirs();
+                File apkFile = new File(updateDir, "mainstay-pos-update.apk");
+                if (apkFile.exists()) apkFile.delete();
+
+                in = conn.getInputStream();
+                fos = new FileOutputStream(apkFile);
+                byte[] buffer = new byte[16384];
+                long downloaded = 0;
+                int read;
+                int lastPct = 2;
+                while ((read = in.read(buffer)) != -1) {
+                    fos.write(buffer, 0, read);
+                    downloaded += read;
+                    if (totalBytes > 0) {
+                        int pct = (int) Math.min(99, (downloaded * 100L) / totalBytes);
+                        if (pct >= lastPct + 2 || pct == 99) {
+                            lastPct = pct;
+                            String mbDone = String.format("%.1f", downloaded / (1024.0 * 1024.0));
+                            String mbAll = String.format("%.1f", totalBytes / (1024.0 * 1024.0));
+                            emitApkDownloadProgress(pct, "downloading", "Mengunduh " + mbDone + " / " + mbAll + " MB");
+                        }
+                    } else if (downloaded % (256 * 1024) < 16384) {
+                        String mbDone = String.format("%.1f", downloaded / (1024.0 * 1024.0));
+                        emitApkDownloadProgress(50, "downloading", "Mengunduh " + mbDone + " MB...");
+                    }
+                }
+                fos.flush();
+
+                if (apkFile.length() < 100 * 1024) {
+                    throw new Exception("File APK tidak valid atau terlalu kecil.");
+                }
+                String label = (versionLabel != null && !versionLabel.trim().isEmpty()) ? versionLabel.trim() : "baru";
+                emitApkDownloadProgress(100, "ready", "Unduhan v" + label + " selesai. Membuka installer...");
+                launchApkInstaller(apkFile);
+            } catch (Exception e) {
+                emitApkDownloadProgress(0, "error", "Gagal mengunduh APK: " + e.getMessage());
+            } finally {
+                try { if (fos != null) fos.close(); } catch (Exception ignored) {}
+                try { if (in != null) in.close(); } catch (Exception ignored) {}
+                if (conn != null) conn.disconnect();
             }
         });
     }
