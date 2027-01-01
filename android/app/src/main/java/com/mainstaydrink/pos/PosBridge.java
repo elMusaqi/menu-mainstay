@@ -713,8 +713,8 @@ public class PosBridge {
         final String jsMsg = JSONObject.quote(message != null ? message : "");
         activity.runOnUiThread(() -> {
             try {
-                if (bridge.getWebView() != null) {
-                    bridge.getWebView().evaluateJavascript(
+                if (getWebView() != null) {
+                    getWebView().evaluateJavascript(
                             "if (typeof window.__onAndroidApkDownloadProgress === 'function') { window.__onAndroidApkDownloadProgress(" + pct + "," + jsStatus + "," + jsMsg + "); }",
                             null
                     );
