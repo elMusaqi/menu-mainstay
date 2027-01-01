@@ -5,8 +5,8 @@ const BT_MAC_KEY = 'mainstay_last_bt_mac';
 const BT_NAME_KEY = 'mainstay_last_bt_printer';
 const DEFAULT_GITHUB_APK_REPO = 'elmusaqi/menu-mainstay';
 const GITHUB_UPDATE_CACHE_KEY = 'mainstay_gh_apk_update_cache_v1';
-const GITHUB_UPDATE_COOLDOWN_MS = 60 * 60 * 1000;
-const GITHUB_ERROR_COOLDOWN_MS = 15 * 60 * 1000;
+const GITHUB_UPDATE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const GITHUB_ERROR_COOLDOWN_MS = 30 * 60 * 1000;
 let _githubReleaseInFlight = null;
 
 function getNative() {
@@ -632,7 +632,7 @@ function openApkDownloadPopup(force = false) {
     const storeLogo = String(rawSettings.store_logo || 'logo-192.png').trim();
     const repo = getEffectiveGithubApkRepo();
     const cachedRelease = getCachedGithubApkRelease();
-    let resolvedDirectUrl = cachedRelease?.url || '';
+    const resolvedDirectUrl = cachedRelease?.url || getGithubDirectLatestApkUrl();
     const formatReleaseBadge = (rel) => {
         if (!rel || !rel.remoteName) return `GitHub Releases · ${repo}`;
         const sizeMb = rel.assetSize > 0 ? ` · ${(rel.assetSize / (1024 * 1024)).toFixed(1)} MB` : '';
@@ -712,15 +712,7 @@ function openApkDownloadPopup(force = false) {
 
     document.body.appendChild(wrap);
 
-    // Segarkan info versi terbaru langsung dari GitHub Releases di latar belakang
-    const sourceLabelEl = wrap.querySelector('#apk-promo-source-label');
-    fetchGithubLatestApkRelease(false).then((res) => {
-        if (!wrap.isConnected) return;
-        if (res && res.ok && res.release && res.release.url) {
-            resolvedDirectUrl = res.release.url;
-            if (sourceLabelEl) sourceLabelEl.textContent = formatReleaseBadge(res.release);
-        }
-    }).catch(() => {});
+    // Gunakan URL unduhan langsung GitHub Releases (bebas limit API) tanpa memicu fetch API pada tiap kunjungan Web/PWA
 
     const getHideFlag = () => Boolean(wrap.querySelector('#chk-apk-promo-hide-today')?.checked);
     wrap.querySelector('#btn-apk-promo-exit')?.addEventListener('click', () => closeApkDownloadPopup(getHideFlag()));
@@ -845,6 +837,9 @@ function openApkUpdateModal(latestInfo) {
                     Update Sekarang
                 </button>
             </div>
+            <p class="mt-3 text-[10px] text-slate-400 leading-snug">
+                Jika muncul pesan <em>paket bentrok</em>, hapus versi lama lalu pasang APK terbaru sekali saja.
+            </p>
         </div>
     `;
     document.body.appendChild(wrap);

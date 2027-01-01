@@ -16,10 +16,31 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("ANDROID_KEYSTORE_FILE")
+            def ksPass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            def kAlias = System.getenv("ANDROID_KEY_ALIAS")
+            def kPass = System.getenv("ANDROID_KEY_PASSWORD")
+            if (ksPath && file(ksPath).exists() && ksPass && kAlias && kPass) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias kAlias
+                keyPassword kPass
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            def ksPath = System.getenv("ANDROID_KEYSTORE_FILE")
+            if (ksPath && file(ksPath).exists()
+                    && System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                    && System.getenv("ANDROID_KEY_ALIAS")
+                    && System.getenv("ANDROID_KEY_PASSWORD")) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

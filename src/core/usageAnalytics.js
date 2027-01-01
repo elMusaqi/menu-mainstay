@@ -183,12 +183,14 @@ window.detectAppDeviceLabel = () => {
 window.detectVisitorLocationMeta = async (forceGps = false) => {
     const CACHE_KEY = 'mainstay_visitor_geo_cache_v1';
     const TTL_MS = 6 * 60 * 60 * 1000;
+    const FAIL_TTL_MS = 30 * 60 * 1000;
     try {
         if (!forceGps) {
             const raw = localStorage.getItem(CACHE_KEY);
             if (raw) {
                 const parsed = JSON.parse(raw);
-                if (parsed && parsed.locationLabel && (Date.now() - Number(parsed.ts || 0)) < TTL_MS) {
+                const maxAge = (parsed && parsed.locationLabel && parsed.locationLabel !== 'Tidak terdeteksi') ? TTL_MS : FAIL_TTL_MS;
+                if (parsed && parsed.locationLabel && (Date.now() - Number(parsed.ts || 0)) < maxAge) {
                     return parsed;
                 }
             }
@@ -305,9 +307,8 @@ window.detectVisitorLocationMeta = async (forceGps = false) => {
     };
 
     try {
-        if (locationLabel !== 'Tidak terdeteksi') {
-            localStorage.setItem(CACHE_KEY, JSON.stringify(meta));
-        }
+        // Simpan juga hasil gagal agar perangkat tidak terus menembak API geolokasi saat terkena rate-limit
+        localStorage.setItem(CACHE_KEY, JSON.stringify(meta));
     } catch (e) {}
 
     return meta;

@@ -98,17 +98,61 @@ jobs:
             echo "Release GitHub akan dipublikasikan otomatis sehingga APK lama mendeteksi update tanpa input manual di Setting Toko." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Build Debug APK
+      - name: Siapkan Keystore Tetap (Release Secrets atau Cache Debug)
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/mainstay-release.jks"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/mainstay-release.jks" >> "$GITHUB_ENV"
+            echo "use_release=true" >> "$GITHUB_OUTPUT"
+            echo "Menggunakan release keystore tetap dari GitHub Secrets."
+          else
+            echo "use_release=false" >> "$GITHUB_OUTPUT"
+            echo "Secrets release keystore belum lengkap; memakai fallback debug.keystore yang di-cache."
+          fi
+
+      - name: Cache Debug Keystore (Fallback Konsisten Bila Secrets Belum Disetel)
+        if: steps.signing.outputs.use_release != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: mainstay-android-debug-keystore-v1
+
+      - name: Build Signed APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ "${{ steps.signing.outputs.use_release }}" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
 
       - name: Siapkan File APK
         run: |
           mkdir -p apk-output
-          cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/mainstay-pos.apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/mainstay-pos-debug.apk
+          if [ "${{ steps.signing.outputs.use_release }}" = "true" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk apk-output/mainstay-pos.apk
+            cp android/app/build/outputs/apk/release/app-release.apk apk-output/mainstay-pos-debug.apk
+            echo "APK release bertanda tangan tetap siap."
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/mainstay-pos.apk
+            cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/mainstay-pos-debug.apk
+            echo "APK debug dengan keystore cache siap."
+            if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "> **Catatan Penting (Anti Bentrok Paket Permanen):** Untuk tanda tangan APK yang permanen dan tidak pernah kedaluwarsa, tambahkan 4 GitHub Secrets: \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, \`ANDROID_KEY_PASSWORD\`." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
