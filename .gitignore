@@ -1,0 +1,22 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies & Build Outputs
+node_modules/
+dist/
+apk-output/
+
+# Android Signing & Local Config
+*.jks
+*.keystore
+*.p12
+android/local.properties
+android/app/google-services.json
+
+# Logs & OS Files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

@@ -11354,10 +11354,15 @@ window.menuHabisAlert = (namaMenu) => {
         const effPrice = window.getMenuEffectivePrice(menu);
         const hasDiscount = (typeof window.isMenuPromoActive === 'function' ? window.isMenuPromoActive(menu) : false) && effPrice < Number(menu.price);
 
+        const escMenuHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const safeMenuNameHtml = escMenuHtml(menu.name || '');
+        const safeMenuDescHtml = escMenuHtml(menu.description || '');
+        const safeImgUrlAttr = escMenuHtml(/^https?:|^data:image\/(png|jpe?g|webp|gif);|^[./a-zA-Z0-9_-]+/i.test(imgUrl) ? imgUrl : 'logo-192.png');
+
         let promoBadge = '';
         if (hasDiscount && isMenuAvailable) {
             const hemat = Number(menu.price) - effPrice;
-            const promoLbl = menu.promoLabel || (menu.discountPercent ? `-${menu.discountPercent}%` : `Hemat Rp ${hemat.toLocaleString('id-ID')}`);
+            const promoLbl = escMenuHtml(menu.promoLabel || (menu.discountPercent ? `-${menu.discountPercent}%` : `Hemat Rp ${hemat.toLocaleString('id-ID')}`));
             promoBadge = `<span class="absolute top-2 right-2 bg-gradient-to-r from-rose-600 to-amber-500 text-white text-[8px] font-black px-2 py-0.5 rounded shadow z-10 flex items-center gap-1 uppercase tracking-wider"><i class="fa-solid fa-tag text-[7px]"></i>${promoLbl}</span>`;
         }
 
@@ -11380,7 +11385,7 @@ window.menuHabisAlert = (namaMenu) => {
         const cardHtml = `
             <div onclick="${clickAction}" style="--card-delay: ${cardStaggerMs}ms;" class="${cardClass}">
                 <div class="w-full aspect-square bg-slate-100 rounded-xl overflow-hidden relative mb-2">
-                    <img src="${imgUrl}" alt="${menu.name}" ${imgPriority} decoding="async" onload="this.classList.add('is-loaded')" onerror="this.src='logo-192.png';this.classList.add('is-loaded')" class="smooth-img w-full h-full object-cover ${isClosed || !isMenuAvailable ? '' : 'group-hover:scale-105 transition-transform duration-200'}">
+                    <img src="${safeImgUrlAttr}" alt="${safeMenuNameHtml}" ${imgPriority} decoding="async" onload="this.classList.add('is-loaded')" onerror="this.src='logo-192.png';this.classList.add('is-loaded')" class="smooth-img w-full h-full object-cover ${isClosed || !isMenuAvailable ? '' : 'group-hover:scale-105 transition-transform duration-200'}">
                     ${menu.isBestSeller && !isClosed && isMenuAvailable ? '<span class="absolute top-2 left-2 bg-red-500 text-white text-[8px] font-black px-2 py-1 rounded-md shadow-sm z-10 flex items-center gap-0.5"><i class="fa-solid fa-fire text-[7px]"></i>BEST</span>' : ''}
                     ${promoBadge}
                     ${!isMenuAvailable ? '<span class="absolute inset-0 bg-slate-900/40 backdrop-blur-[0.5px] flex items-center justify-center z-10 rounded-xl"><span class="bg-rose-600 text-white text-[9px] font-black px-2.5 py-1 rounded-full shadow-md uppercase tracking-wider flex items-center gap-1"><i class="fa-solid fa-ban text-[8px]"></i> HABIS</span></span>' : ''}
@@ -11389,8 +11394,8 @@ window.menuHabisAlert = (namaMenu) => {
                 
                 <div class="px-1 flex-1 flex flex-col justify-between">
                     <div>
-                        <h3 class="text-xs font-black ${!isMenuAvailable ? 'text-slate-600' : 'text-gray-900'} leading-tight mb-0.5">${menu.name}</h3>
-                        <p class="text-[9px] font-medium text-gray-500 leading-tight line-clamp-2 mt-0.5 mb-1 h-[26px] overflow-hidden">${menu.description || ''}</p>
+                        <h3 class="text-xs font-black ${!isMenuAvailable ? 'text-slate-600' : 'text-gray-900'} leading-tight mb-0.5">${safeMenuNameHtml}</h3>
+                        <p class="text-[9px] font-medium text-gray-500 leading-tight line-clamp-2 mt-0.5 mb-1 h-[26px] overflow-hidden">${safeMenuDescHtml}</p>
                     </div>
                     
                     <div class="mt-2 flex justify-between items-end">
@@ -14448,11 +14453,12 @@ window.hapusTrackedOrder = (orderId) => {
         }
     };
     const st = String(target?.status || '').toLowerCase().trim();
-    const isCompletedOnly = (typeof window.isSelesaiStatus === 'function' ? window.isSelesaiStatus(st) : false)
-        || st === 'selesai' || st === 'completed' || st === 'siap' || st === 'ready' || st === 'done' || st === 'lunas' || st.includes('selesai');
-    if (!isCompletedOnly) {
+    const isCompletedOrCancelled = (typeof window.isSelesaiStatus === 'function' ? window.isSelesaiStatus(st) : false)
+        || st === 'selesai' || st === 'completed' || st === 'siap' || st === 'ready' || st === 'done' || st === 'lunas' || st.includes('selesai')
+        || st === 'batal' || st === 'dibatalkan' || st === 'cancelled' || st === 'canceled' || st === 'expired' || st === 'kedaluwarsa';
+    if (!isCompletedOrCancelled) {
         if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi('Kartu pesanan hanya bisa ditutup setelah status pesanan selesai.', 'info');
+            window.tampilkanNotifikasi('Kartu pesanan hanya bisa ditutup setelah pesanan selesai atau dibatalkan.', 'info');
         }
         return;
     }
@@ -14750,8 +14756,8 @@ window.renderCustomerOrderHub = () => {
                                 <i class="fa-solid fa-rotate text-[11px]"></i>
                             </button>
                         ` : ''}
-                        ${isReady ? `
-                            <button type="button" onclick="window.hapusTrackedOrder('${safeOid}')" title="Hapus kartu pesanan selesai" aria-label="Hapus pesanan selesai" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 flex items-center justify-center transition active:scale-90 cursor-pointer shrink-0">
+                        ${(isReady || isCancelled) ? `
+                            <button type="button" onclick="window.hapusTrackedOrder('${safeOid}')" title="${isCancelled ? 'Tutup kartu pesanan dibatalkan' : 'Hapus kartu pesanan selesai'}" aria-label="${isCancelled ? 'Tutup pesanan dibatalkan' : 'Hapus pesanan selesai'}" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 flex items-center justify-center transition active:scale-90 cursor-pointer shrink-0">
                                 <i class="fa-solid fa-xmark text-xs"></i>
                             </button>
                         ` : ''}
@@ -58878,10 +58884,13 @@ window.renderKatalogPOS = () => {
             gambarMenu = menu._cachedPosImg;
         }
 
+        const escPosHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const safePosName = escPosHtml(namaMenu);
+        const safePosImg = escPosHtml(/^https?:|^data:image\/(png|jpe?g|webp|gif);|^[./a-zA-Z0-9_-]+/i.test(gambarMenu) ? gambarMenu : 'logo-192.png');
         const isAvail = menu.isAvailable !== false;
         const imgPriority = index < 8 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
         const elemenVisual = gambarMenu 
-            ? `<div class="relative w-12 h-12 shrink-0"><img src="${gambarMenu}" ${imgPriority} decoding="async" onerror="this.onerror=null; this.src='logo-192.png';" alt="${namaMenu}" class="w-12 h-12 shrink-0 object-cover rounded-md bg-slate-100 border border-slate-200 ${!isAvail ? 'filter grayscale-[0.5]' : ''}">${!isAvail ? '<span class="absolute inset-0 bg-slate-900/60 rounded-md flex items-center justify-center text-[8px] font-black text-white">HABIS</span>' : ''}</div>`
+            ? `<div class="relative w-12 h-12 shrink-0"><img src="${safePosImg}" ${imgPriority} decoding="async" onerror="this.onerror=null; this.src='logo-192.png';" alt="${safePosName}" class="w-12 h-12 shrink-0 object-cover rounded-md bg-slate-100 border border-slate-200 ${!isAvail ? 'filter grayscale-[0.5]' : ''}">${!isAvail ? '<span class="absolute inset-0 bg-slate-900/60 rounded-md flex items-center justify-center text-[8px] font-black text-white">HABIS</span>' : ''}</div>`
             : `<div class="w-12 h-12 rounded-md bg-indigo-50 text-indigo-500 flex items-center justify-center shrink-0 border border-indigo-100"><i class="fa-solid fa-utensils text-sm"></i></div>`;
 
         const posDelayMs = Math.min(index, 14) * 28;
@@ -58889,7 +58898,7 @@ window.renderKatalogPOS = () => {
             <div onclick="klikMenuPOS('${safeKeyAttr}', this)" style="--card-delay: ${posDelayMs}ms;" class="pos-menu-card card-motion relative min-h-[62px] ${!isAvail ? 'bg-slate-100/90 border-rose-200 opacity-80' : (hasDiscPOS ? 'bg-emerald-50/40 border-emerald-300' : 'bg-slate-50 border-slate-200')} border p-2 rounded-xl cursor-pointer hover:bg-indigo-50 hover:border-indigo-300 flex items-center gap-2.5 shadow-sm select-none min-w-0">
                 ${elemenVisual}
                 <div class="flex flex-col justify-center min-w-0 flex-1">
-                    <h4 class="text-[11px] font-bold text-slate-700 leading-tight truncate">${namaMenu}</h4>
+                    <h4 class="text-[11px] font-bold text-slate-700 leading-tight truncate">${safePosName}</h4>
                     <div class="flex items-center justify-between gap-1 mt-1 tabular-nums">
                         <div class="flex items-center gap-1 min-w-0">
                             <p class="text-[10px] ${hasDiscPOS ? 'text-emerald-700' : 'text-indigo-600'} font-black truncate">Rp ${hargaMenu.toLocaleString('id-ID')}</p>

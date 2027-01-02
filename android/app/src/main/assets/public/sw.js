@@ -79,9 +79,9 @@ define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "ad1936a4f5c88779982201e0ea2eadf0"
+    "revision": "8b0ac84979c186165ba5078e29ed0cb5"
   }, {
-    "url": "assets/index-CpPbIcfU.js",
+    "url": "assets/index-Dzs-zWjC.js",
     "revision": null
   }, {
     "url": "assets/core-apk-bridge-B4JH13zT.js",

@@ -70,10 +70,16 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+  res.setHeader('Content-Security-Policy', "object-src 'none'; base-uri 'self'; frame-ancestors 'self' https://*.google.com https://*.googleapis.com https://*.run.app;");
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (forwardedProto === 'https' || (req.socket && req.socket.encrypted)) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
 
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  let url;
   let pathname;
   try {
+    url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     pathname = decodeURIComponent(url.pathname);
   } catch (_) {
     res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -105,10 +111,14 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // CORS & Security headers untuk aset statis publik
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  // CORS hanya untuk aset statis publik (bukan HTML / endpoint API)
+  const reqExt = path.extname(pathname).toLowerCase();
+  const isPublicStaticAsset = Boolean(reqExt && reqExt !== '.html');
+  if (isPublicStaticAsset) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  }
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);

@@ -358,8 +358,20 @@ async function pushOrderToFirebaseRtdb(orderObj) {
   return { firebaseKey: data?.name || '' };
 }
 
+function logSecurityEvent(eventType, req, pathname, detail = '') {
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const ip = forwarded || req.socket?.remoteAddress || 'unknown';
+  console.warn(`[SecurityEvent] ${new Date().toISOString()} type=${eventType} ip=${ip} path=${pathname}${detail ? ` detail=${detail}` : ''}`);
+}
+
 async function handleWebhookRequest(req, res) {
-  const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  } catch (_) {
+    sendJson(res, 400, { ok: false, error: 'URL permintaan tidak valid.' });
+    return true;
+  }
   const pathname = parsedUrl.pathname;
 
   if (!pathname.startsWith('/api/webhooks/')) {
@@ -384,6 +396,11 @@ async function handleWebhookRequest(req, res) {
 
   // 1. Endpoint status / health konfigurasi (tanpa membocorkan secret)
   if ((pathname === '/api/webhooks/status' || pathname === '/api/webhooks/health') && req.method === 'GET') {
+    if (!checkRateLimit(req)) {
+      logSecurityEvent('webhook_rate_limited', req, pathname);
+      sendJson(res, 429, { ok: false, error: 'Terlalu banyak permintaan. Coba lagi dalam 1 menit.' });
+      return true;
+    }
     const configured = Boolean(String(process.env.MERCHANT_WEBHOOK_SECRET || '').trim());
     sendJson(res, 200, {
       ok: true,
@@ -445,6 +462,7 @@ async function handleWebhookRequest(req, res) {
   }
   if (matchMain && req.method === 'POST') {
     if (!checkRateLimit(req)) {
+      logSecurityEvent('webhook_rate_limited', req, pathname);
       sendJson(res, 429, { ok: false, error: 'Terlalu banyak permintaan webhook.' });
       return true;
     }
@@ -459,6 +477,7 @@ async function handleWebhookRequest(req, res) {
 
     const auth = verifyWebhookAuth(req, rawBuf);
     if (!auth.ok) {
+      logSecurityEvent('webhook_auth_denied', req, pathname, `status=${auth.statusCode}`);
       sendJson(res, auth.statusCode, { ok: false, error: auth.error });
       return true;
     }
