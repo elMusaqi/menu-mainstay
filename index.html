@@ -1713,32 +1713,60 @@
             38%, 100% { transform: translateX(240%) skewX(-18deg); }
         }
         @keyframes cardMotionEnter {
-            0% { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.985); }
-            100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+            0% {
+                opacity: 0;
+                transform: translate3d(0, 18px, 0) scale(0.968);
+            }
+            65% {
+                opacity: 1;
+            }
+            100% {
+                opacity: 1;
+                transform: translate3d(0, 0, 0) scale(1);
+            }
         }
-        .order-card-anim {
-            animation: cardMotionEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
-            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.2s ease, background-color 0.2s ease;
+        .order-card-anim,
+        .card-motion,
+        .menu-card-item,
+        .pos-menu-card,
+        .promo-carousel-card,
+        .row-katalog-menu,
+        .row-staff-card {
+            animation: cardMotionEnter 0.36s cubic-bezier(0.22, 1, 0.36, 1) var(--card-delay, 0ms) backwards;
+            transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, background-color 0.22s ease !important;
             will-change: transform, opacity;
         }
-        .order-card-anim:hover {
-            transform: translate3d(0, -3px, 0);
-            box-shadow: 0 12px 26px -10px rgba(15, 23, 42, 0.16);
+        .order-card-anim:hover,
+        .card-motion:hover,
+        .row-katalog-menu:hover,
+        .row-staff-card:hover {
+            transform: translate3d(0, -4px, 0) scale(1.006);
+            box-shadow: 0 16px 32px -12px rgba(15, 23, 42, 0.2);
+            border-color: rgba(245, 158, 11, 0.45);
         }
-        .order-card-anim:active {
-            transform: translate3d(0, -1px, 0) scale(0.992);
+        .menu-card-item:hover,
+        .promo-carousel-card:hover {
+            transform: translate3d(0, -5px, 0) scale(1.015);
+            box-shadow: 0 16px 30px -12px rgba(217, 119, 6, 0.28);
+            border-color: rgba(245, 158, 11, 0.55);
         }
-        .card-motion {
-            animation: cardMotionEnter 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
-            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.2s ease;
-            will-change: transform, opacity;
+        .pos-menu-card:hover {
+            transform: translate3d(0, -3px, 0) scale(1.014);
+            box-shadow: 0 12px 24px -10px rgba(79, 70, 229, 0.28);
+            border-color: rgba(99, 102, 241, 0.55);
         }
-        .card-motion:hover {
-            transform: translate3d(0, -3px, 0);
-            box-shadow: 0 14px 28px -12px rgba(15, 23, 42, 0.18);
+        .order-card-anim:active,
+        .card-motion:active,
+        .row-katalog-menu:active,
+        .row-staff-card:active {
+            transform: translate3d(0, -1px, 0) scale(0.99);
+            transition-duration: 0.1s !important;
         }
-        .card-motion:active {
-            transform: translate3d(0, -1px, 0) scale(0.992);
+        .menu-card-item:active,
+        .promo-carousel-card:active,
+        .pos-menu-card:active {
+            transform: translate3d(0, 0, 0) scale(0.965);
+            transition-duration: 0.1s !important;
         }
         .order-card-slide-in-next {
             animation: orderCardSlideInNext 0.34s cubic-bezier(0.16, 1, 0.3, 1) both, orderCardHighlightFlash 1.5s ease-out both !important;
@@ -3044,8 +3072,14 @@
         }
         @media (hover: none) and (pointer: coarse) {
             .menu-card-item:hover,
-            .pos-menu-card:hover {
+            .promo-carousel-card:hover,
+            .pos-menu-card:hover,
+            .card-motion:hover,
+            .order-card-anim:hover,
+            .row-katalog-menu:hover,
+            .row-staff-card:hover {
                 transform: none !important;
+                box-shadow: none !important;
             }
         }
         html.app-role-kasir .promo-marquee-track,
@@ -3223,7 +3257,8 @@
             .banner-slide-down-in, .banner-slide-up-out, .toast-slide-down-in, .toast-slide-up-out,
             .modal-popup-slide-down, .incoming-edge-flash, .live-tracker-step-pulse, .live-tracker-shimmer,
             .btn-shimmer::after, .btn-shimmer-subtle::after, .fly-to-cart-orb, .cart-impact-ripple, .cart-impact-bounce,
-            .order-card-anim, .order-card-slide-in-next, .order-card-slide-in-prev, .order-card-focus-grab,
+            .order-card-anim, .card-motion, .menu-card-item, .pos-menu-card, .promo-carousel-card, .row-katalog-menu, .row-staff-card,
+            .order-card-slide-in-next, .order-card-slide-in-prev, .order-card-focus-grab,
             .order-card-arrived-pulse, .tab-dapur-heartbeat, .badge-dapur-heartbeat,
             .order-card-slide-out-left, .order-card-slide-out-right,
             .confirm-modal-backdrop-in, .confirm-modal-backdrop-out,

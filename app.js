@@ -11102,8 +11102,9 @@ window.renderPromoBestsellerCarousel = () => {
             priceHtml = `<span class="text-xs font-black ${isClosed ? 'text-slate-400' : 'text-amber-600'}">${formatRupiah(menu.price)}</span>`;
         }
 
+        const promoDelay = Math.min(idx, 10) * 40;
         const card = `
-            <div onclick="${clickAction}" class="w-48 sm:w-52 shrink-0 bg-white rounded-2xl p-2.5 shadow-sm border border-amber-100/90 flex flex-col justify-between cursor-pointer group hover:-translate-y-1 transition-transform duration-150 select-none">
+            <div onclick="${clickAction}" style="--card-delay: ${promoDelay}ms;" class="promo-carousel-card card-motion w-48 sm:w-52 shrink-0 bg-white rounded-2xl p-2.5 shadow-sm border border-amber-100/90 flex flex-col justify-between cursor-pointer group select-none">
                 <div>
                     <div class="w-full aspect-[4/3] bg-slate-100 rounded-xl overflow-hidden relative mb-2">
                         <img src="${imgUrl}" alt="${menu.name}" ${imgPriority} decoding="async" onload="this.classList.add('is-loaded')" onerror="this.src='logo-192.png';this.classList.add('is-loaded')" class="smooth-img w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
@@ -11295,10 +11296,10 @@ window.menuHabisAlert = (namaMenu) => {
                 : `bukaModalDetail('${key}')`);
 
         const cardClass = isClosed 
-            ? "menu-card-item w-full bg-slate-50/95 rounded-2xl p-1.5 sm:p-2 shadow-xs border border-slate-200 flex flex-col cursor-not-allowed opacity-65 filter grayscale-[0.4] relative select-none"
+            ? "menu-card-item card-motion w-full bg-slate-50/95 rounded-2xl p-1.5 sm:p-2 shadow-xs border border-slate-200 flex flex-col cursor-not-allowed opacity-65 filter grayscale-[0.4] relative select-none"
             : (!isMenuAvailable
-                ? "menu-card-item w-full bg-slate-50/90 rounded-2xl p-1.5 sm:p-2 shadow-xs border border-rose-200/60 flex flex-col cursor-pointer opacity-70 filter grayscale-[0.3] relative select-none group hover:border-rose-300 transition-transform duration-150"
-                : "menu-card-item w-full bg-white rounded-2xl p-1.5 sm:p-2 shadow-sm border border-gray-100 flex flex-col cursor-pointer group hover:-translate-y-0.5 active:scale-[0.97] transition-transform duration-150");
+                ? "menu-card-item card-motion w-full bg-slate-50/90 rounded-2xl p-1.5 sm:p-2 shadow-xs border border-rose-200/60 flex flex-col cursor-pointer opacity-70 filter grayscale-[0.3] relative select-none group"
+                : "menu-card-item card-motion w-full bg-white rounded-2xl p-1.5 sm:p-2 shadow-sm border border-gray-100 flex flex-col cursor-pointer group");
 
         // Hitung harga efektif setelah promo/diskon
         const effPrice = window.getMenuEffectivePrice(menu);
@@ -11326,8 +11327,9 @@ window.menuHabisAlert = (namaMenu) => {
         const imgPriority = cardsHtml.length < 4 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
 
         // Rancang Card HTML Menu dengan lazy/eager decoding & smooth reveal
+        const cardStaggerMs = Math.min(cardsHtml.length, 12) * 35;
         const cardHtml = `
-            <div onclick="${clickAction}" class="${cardClass}">
+            <div onclick="${clickAction}" style="--card-delay: ${cardStaggerMs}ms;" class="${cardClass}">
                 <div class="w-full aspect-square bg-slate-100 rounded-xl overflow-hidden relative mb-2">
                     <img src="${imgUrl}" alt="${menu.name}" ${imgPriority} decoding="async" onload="this.classList.add('is-loaded')" onerror="this.src='logo-192.png';this.classList.add('is-loaded')" class="smooth-img w-full h-full object-cover ${isClosed || !isMenuAvailable ? '' : 'group-hover:scale-105 transition-transform duration-200'}">
                     ${menu.isBestSeller && !isClosed && isMenuAvailable ? '<span class="absolute top-2 left-2 bg-red-500 text-white text-[8px] font-black px-2 py-1 rounded-md shadow-sm z-10 flex items-center gap-0.5"><i class="fa-solid fa-fire text-[7px]"></i>BEST</span>' : ''}
@@ -14563,7 +14565,7 @@ window.renderCustomerOrderHub = () => {
     const qrisGraceCfg = typeof window.getQrisAutoCancelConfig === 'function' ? window.getQrisAutoCancelConfig() : { enabled: true, minutes: 15, graceMinutes: 3 };
     const qrisGraceMs = (Number(qrisGraceCfg.graceMinutes) || 3) * 60 * 1000;
 
-    const activeCardsHtml = activeOrders.slice(0, 4).map(ord => {
+    const activeCardsHtml = activeOrders.slice(0, 4).map((ord, trackIdx) => {
         const st = String(ord.status || 'pending').toLowerCase().trim();
         const isReady = isDoneSt(st);
         const isProcess = !isReady && isProcSt(st);
@@ -14672,8 +14674,9 @@ window.renderCustomerOrderHub = () => {
             </div>
         ` : '';
 
+        const trackerDelayMs = Math.min(trackIdx, 10) * 45;
         return `
-            <div class="card-motion bg-white rounded-2xl p-3.5 border ${isAutoExpired ? 'border-rose-200' : (isReady ? 'border-emerald-200' : (isUrgentPay ? 'border-rose-200' : 'border-slate-200'))} shadow-xs space-y-2.5">
+            <div style="--card-delay: ${trackerDelayMs}ms;" class="card-motion bg-white rounded-2xl p-3.5 border ${isAutoExpired ? 'border-rose-200' : (isReady ? 'border-emerald-200' : (isUrgentPay ? 'border-rose-200' : 'border-slate-200'))} shadow-xs space-y-2.5">
                 <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-1.5 text-[11px] text-slate-500 tabular-nums flex-wrap">
@@ -17382,7 +17385,7 @@ window.renderKasirOrders = () => {
             const ojolOrderCodeDisplay = String(order.kodePesananOjol || order.pickupCode || order.externalOrderId || '').trim();
 
             htmlChunks.push(`
-                <div id="order-card-${key}" style="animation-delay: ${effectiveDelay}ms; ${customBorderInline}" class="${cardAnimClass} bg-white rounded-2xl p-4 shadow-sm border border-gray-200/80 ${cardAccentBorder} ${preOrderCardClass} flex flex-col hover:shadow-md transition-shadow min-w-0">
+                <div id="order-card-${key}" style="animation-delay: ${effectiveDelay}ms; --card-delay: ${effectiveDelay}ms; ${customBorderInline}" class="${cardAnimClass} bg-white rounded-2xl p-4 shadow-sm border border-gray-200/80 ${cardAccentBorder} ${preOrderCardClass} flex flex-col min-w-0">
                     ${preOrderHeaderBadge}
                     <div class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 mb-2.5 border-b border-gray-100 pb-2.5">
                         <div class="min-w-0">
@@ -21511,7 +21514,7 @@ window.renderOwnerBranchesSection = () => {
     const allOrdersEl = document.getElementById('owner-allbranch-orders');
     if (allOrdersEl) allOrdersEl.innerText = `${totalAllOrders} Order`;
 
-    listEl.innerHTML = items.map(b => {
+    listEl.innerHTML = items.map((b, bIdx) => {
         const isCurrent = b.id === activeBid;
         const isInactive = b.status === 'inactive';
         const metrics = window._branchMetricsCache[b.id] || { todayOmzet: 0, todayOrders: 0, menuCount: 0, staffCount: 0, lowStockCount: 0 };
@@ -21529,8 +21532,9 @@ window.renderOwnerBranchesSection = () => {
         const barWidthPct = Math.min(100, Math.max(0, targetPct));
         const logoUrl = b.logo || 'logo-192.png';
 
+        const branchDelayMs = Math.min(bIdx, 10) * 45;
         return `
-            <div class="card-motion bg-white rounded-2xl border ${isCurrent ? 'border-indigo-400 ring-1 ring-indigo-300/60 shadow-sm' : 'border-slate-200/80 shadow-2xs'} p-3.5 sm:p-4 space-y-3">
+            <div style="--card-delay: ${branchDelayMs}ms;" class="card-motion bg-white rounded-2xl border ${isCurrent ? 'border-indigo-400 ring-1 ring-indigo-300/60 shadow-sm' : 'border-slate-200/80 shadow-2xs'} p-3.5 sm:p-4 space-y-3">
                 <!-- Header Cabang -->
                 <div class="flex items-start gap-2.5">
                     <div class="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0 shadow-2xs">
@@ -22127,7 +22131,7 @@ window.renderPanelMenu = () => {
         : '';
     
     // Rancang HTML List dari Database (Versi Profesional dengan Detail Badge & Penanda)
-    let htmlList = Object.keys(realDbMenus).map(key => {
+    let htmlList = Object.keys(realDbMenus).map((key, menuIdx) => {
         const m = realDbMenus[key];
         if (!m) return '';
         
@@ -22265,8 +22269,9 @@ window.renderPanelMenu = () => {
             : 'Belum ada perubahan tercatat';
 
         const searchHay = String(`${m.name || ''} ${m.category || ''} ${m.description || ''}`).toLowerCase().replace(/"/g, '&quot;');
+        const ownerMenuDelayMs = Math.min(menuIdx, 12) * 32;
         return `
-        <div id="row-menu-${key}" data-menu-search="${searchHay}" class="row-katalog-menu w-full p-4 ${bgClass} border ${borderClass} rounded-3xl mb-3 shadow-xs hover:shadow-md space-y-3 transition-all duration-300 ${!isAvail ? 'opacity-80 bg-slate-50/80' : ''}">
+        <div id="row-menu-${key}" style="--card-delay: ${ownerMenuDelayMs}ms;" data-menu-search="${searchHay}" class="row-katalog-menu card-motion w-full p-4 ${bgClass} border ${borderClass} rounded-3xl mb-3 shadow-xs space-y-3 ${!isAvail ? 'opacity-80 bg-slate-50/80' : ''}">
             <!-- BARIS ATAS: Gambar Menu Porsi Besar + Nama Menu, Harga, Kategori & Info Riwayat -->
             <div class="flex items-start gap-3.5">
                 <div class="w-20 h-20 sm:w-24 sm:h-24 bg-slate-100 rounded-2xl overflow-hidden shrink-0 border border-slate-200 relative shadow-2xs">
@@ -24524,7 +24529,7 @@ window.renderPanelHRD = () => {
     const ownerCount = Object.keys(globalMasterOwner || {}).length;
 
     // --- RENDER DAFTAR STAFF ---
-    let htmlStaffList = Object.keys(effectiveStaffMap).map(key => {
+    let htmlStaffList = Object.keys(effectiveStaffMap).map((key, staffIdx) => {
         const s = effectiveStaffMap[key];
         if (!s) return '';
         const isEditing = window.editStaffKeyTarget === key;
@@ -24545,8 +24550,9 @@ window.renderPanelHRD = () => {
         const izinCountCard = typeof window.getCombinedStaffIzinHistory === 'function' ? window.getCombinedStaffIzinHistory(s).length : 0;
         const badgeIzin = izinCountCard > 0 ? `<span class="px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded text-[9px] font-bold mr-1 shadow-sm"><i class="fa-solid fa-clipboard-list mr-0.5"></i>${izinCountCard} Izin</span>` : '';
 
+        const staffDelayMs = Math.min(staffIdx, 12) * 36;
         return `
-        <div id="row-staff-${key}" class="row-staff-card p-4 rounded-xl border ${borderClass} shadow-sm flex flex-col gap-3 mb-3 relative overflow-hidden transition-all duration-300 hover:shadow-md cursor-pointer" onclick="if(event.target.tagName !== 'BUTTON' && event.target.tagName !== 'I' && event.target.tagName !== 'A') window.bukaDetailStaff('${key}')">
+        <div id="row-staff-${key}" style="--card-delay: ${staffDelayMs}ms;" class="row-staff-card card-motion p-4 rounded-xl border ${borderClass} shadow-sm flex flex-col gap-3 mb-3 relative overflow-hidden cursor-pointer" onclick="if(event.target.tagName !== 'BUTTON' && event.target.tagName !== 'I' && event.target.tagName !== 'A') window.bukaDetailStaff('${key}')">
             <div class="absolute left-0 top-0 bottom-0 w-1.5 bg-purple-500"></div>
             
             <div class="flex items-start justify-between pl-2">
@@ -58829,8 +58835,9 @@ window.renderKatalogPOS = () => {
             ? `<div class="relative w-12 h-12 shrink-0"><img src="${gambarMenu}" ${imgPriority} decoding="async" onerror="this.onerror=null; this.src='logo-192.png';" alt="${namaMenu}" class="w-12 h-12 shrink-0 object-cover rounded-md bg-slate-100 border border-slate-200 ${!isAvail ? 'filter grayscale-[0.5]' : ''}">${!isAvail ? '<span class="absolute inset-0 bg-slate-900/60 rounded-md flex items-center justify-center text-[8px] font-black text-white">HABIS</span>' : ''}</div>`
             : `<div class="w-12 h-12 rounded-md bg-indigo-50 text-indigo-500 flex items-center justify-center shrink-0 border border-indigo-100"><i class="fa-solid fa-utensils text-sm"></i></div>`;
 
+        const posDelayMs = Math.min(index, 14) * 28;
         posCards.push(`
-            <div onclick="klikMenuPOS('${safeKeyAttr}', this)" class="pos-menu-card relative min-h-[62px] ${!isAvail ? 'bg-slate-100/90 border-rose-200 opacity-80' : (hasDiscPOS ? 'bg-emerald-50/40 border-emerald-300' : 'bg-slate-50 border-slate-200')} border p-2 rounded-xl cursor-pointer hover:bg-indigo-50 hover:border-indigo-300 transition-transform duration-150 flex items-center gap-2.5 shadow-sm active:scale-[0.96] select-none min-w-0">
+            <div onclick="klikMenuPOS('${safeKeyAttr}', this)" style="--card-delay: ${posDelayMs}ms;" class="pos-menu-card card-motion relative min-h-[62px] ${!isAvail ? 'bg-slate-100/90 border-rose-200 opacity-80' : (hasDiscPOS ? 'bg-emerald-50/40 border-emerald-300' : 'bg-slate-50 border-slate-200')} border p-2 rounded-xl cursor-pointer hover:bg-indigo-50 hover:border-indigo-300 flex items-center gap-2.5 shadow-sm select-none min-w-0">
                 ${elemenVisual}
                 <div class="flex flex-col justify-center min-w-0 flex-1">
                     <h4 class="text-[11px] font-bold text-slate-700 leading-tight truncate">${namaMenu}</h4>

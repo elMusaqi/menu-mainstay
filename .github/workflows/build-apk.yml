@@ -107,16 +107,18 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/mainstay-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/mainstay-release.jks"
             echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/mainstay-release.jks" >> "$GITHUB_ENV"
             echo "use_release=true" >> "$GITHUB_OUTPUT"
             echo "Menggunakan release keystore tetap dari GitHub Secrets."
           else
+            mkdir -p "$HOME/.android"
             echo "use_release=false" >> "$GITHUB_OUTPUT"
             echo "Secrets release keystore belum lengkap; memakai fallback debug.keystore yang di-cache."
           fi
 
       - name: Cache Debug Keystore (Fallback Konsisten Bila Secrets Belum Disetel)
+        id: debug_ks_cache
         if: steps.signing.outputs.use_release != 'true'
         uses: actions/cache@v4
         with:
@@ -143,14 +145,28 @@ jobs:
           if [ "${{ steps.signing.outputs.use_release }}" = "true" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk apk-output/mainstay-pos.apk
             cp android/app/build/outputs/apk/release/app-release.apk apk-output/mainstay-pos-debug.apk
+            SIGN_SOURCE="Release Keystore Tetap (GitHub Secrets)"
             echo "APK release bertanda tangan tetap siap."
           else
             cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/mainstay-pos.apk
             cp android/app/build/outputs/apk/debug/app-debug.apk apk-output/mainstay-pos-debug.apk
-            echo "APK debug dengan keystore cache siap."
-            if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+            if [ "${{ steps.debug_ks_cache.outputs.cache-hit }}" = "true" ]; then
+              SIGN_SOURCE="Debug Keystore dari Cache"
+            else
+              SIGN_SOURCE="Debug Keystore BARU (cache miss — uninstall APK lama sekali jika muncul pesan paket bentrok)"
+            fi
+            echo "APK debug siap ($SIGN_SOURCE)."
+          fi
+          SHA256=$(keytool -printcert -jarfile apk-output/mainstay-pos.apk 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256: //' || echo "-")
+          echo "Signing source: $SIGN_SOURCE"
+          echo "Signing SHA256: $SHA256"
+          if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **Tanda Tangan APK:** $SIGN_SOURCE" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **SHA-256:** \`$SHA256\`" >> "$GITHUB_STEP_SUMMARY"
+            if [ "${{ steps.signing.outputs.use_release }}" != "true" ]; then
               echo "" >> "$GITHUB_STEP_SUMMARY"
-              echo "> **Catatan Penting (Anti Bentrok Paket Permanen):** Untuk tanda tangan APK yang permanen dan tidak pernah kedaluwarsa, tambahkan 4 GitHub Secrets: \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, \`ANDROID_KEY_PASSWORD\`." >> "$GITHUB_STEP_SUMMARY"
+              echo "> **Anti Bentrok Paket Permanen:** Simpan 4 GitHub Secrets: \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, \`ANDROID_KEY_PASSWORD\` agar sertifikat APK tidak pernah berubah walau cache GitHub kedaluwarsa." >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
 
