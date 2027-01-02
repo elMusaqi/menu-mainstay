@@ -622,7 +622,7 @@ function openOrInstallAndroidApk(targetUrl) {
         // Di Android: coba buka APK yang sudah terpasang lewat intent://.
         // Jika APK belum terpasang, Android otomatis mengalihkan ke fallback URL GitHub Releases untuk langsung download/install.
         const intentUrl = buildAndroidIntentOpenOrInstallUrl(safeUrl);
-        notify('Membuka Mainstay POS APK (otomatis install jika belum terpasang)...', 'info');
+        notify('Membuka Mainstay POS APK (otomatis download jika belum terpasang)...', 'info');
         window.location.href = intentUrl;
         return;
     }
@@ -634,7 +634,7 @@ function openOrInstallAndroidApk(targetUrl) {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    notify('Mengunduh APK terbaru dari GitHub Releases untuk di-install...', 'success');
+    notify('Mengunduh APK terbaru langsung dari GitHub Releases...', 'success');
 }
 
 function closeApkDownloadPopup(dontShowToday = false) {
@@ -704,10 +704,10 @@ function openApkDownloadPopup(force = false) {
             </div>
 
             <h3 id="apk-promo-title" class="apk-promo-item-stagger text-[19px] font-black text-slate-900 tracking-tight leading-snug" style="animation-delay: 60ms;">
-                Install Aplikasi Android
+                Download Aplikasi Android
             </h3>
             <p class="apk-promo-item-stagger text-[12.5px] font-medium text-slate-500 leading-relaxed mt-1.5 px-1" style="animation-delay: 110ms;">
-                Pasang atau buka aplikasi <strong>${storeName}</strong>. Jika sudah terpasang otomatis diarahkan ke aplikasi, jika belum akan otomatis install dari GitHub resmi.
+                Download file APK <strong>${storeName}</strong> dari GitHub resmi untuk dipasang di HP. Jika sudah terpasang akan otomatis diarahkan ke aplikasi.
             </p>
 
             <div class="mt-4 rounded-2xl bg-slate-50/90 border border-slate-100 px-4 py-3 text-left space-y-2">
@@ -739,7 +739,7 @@ function openApkDownloadPopup(force = false) {
                 <button type="button" id="btn-apk-promo-download"
                     class="apk-promo-btn-sheen flex-[1.5] h-11 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-[0.98] text-white text-[13px] font-black shadow-lg shadow-amber-500/25 flex items-center justify-center gap-2 transition cursor-pointer">
                     <i class="fa-brands fa-android text-base"></i>
-                    <span>Install</span>
+                    <span>Download</span>
                 </button>
             </div>
 

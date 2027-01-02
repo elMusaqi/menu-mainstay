@@ -1217,53 +1217,33 @@
         }
         @keyframes strukThermalFeed {
             0% {
-                opacity: 0.98;
-                clip-path: inset(0 0 100% 0);
-                transform: translate3d(0, -18px, 0);
-            }
-            28% {
-                opacity: 1;
-                clip-path: inset(0 0 64% 0);
-                transform: translate3d(0, -11px, 0);
-            }
-            58% {
-                clip-path: inset(0 0 30% 0);
-                transform: translate3d(0, -4.5px, 0);
-            }
-            84% {
-                clip-path: inset(0 0 -4px 0);
-                transform: translate3d(0, 1.8px, 0);
-            }
-            94% {
-                clip-path: inset(0 0 -16px 0);
-                transform: translate3d(0, -0.5px, 0);
+                opacity: 0;
+                transform: translate3d(0, 10px, 0) scale(0.985);
             }
             100% {
                 opacity: 1;
-                clip-path: inset(0 0 -18px 0);
-                transform: translate3d(0, 0, 0);
+                transform: translate3d(0, 0, 0) scale(1);
             }
         }
         @keyframes strukHeadSweep {
-            0% { transform: translateX(-18%) scaleX(0.75); opacity: 0; }
-            20% { opacity: 0.95; }
-            75% { opacity: 0.8; }
-            100% { transform: translateX(18%) scaleX(0.75); opacity: 0; }
+            0% { opacity: 0; }
+            50% { opacity: 0.7; }
+            100% { opacity: 0; }
         }
         @keyframes strukLedPulse {
-            0%, 100% { opacity: 0.55; box-shadow: 0 0 4px rgba(52, 211, 153, 0.45); }
-            50% { opacity: 1; box-shadow: 0 0 10px rgba(52, 211, 153, 0.95); }
+            0%, 100% { opacity: 0.7; }
+            50% { opacity: 1; }
         }
         @keyframes strukSlotGlow {
             0% { opacity: 0; }
-            14%, 78% { opacity: 1; }
+            45% { opacity: 0.8; }
             100% { opacity: 0; }
         }
         #modal-struk.struk-modal-open {
-            animation: strukBackdropFadeIn 0.14s ease-out both;
+            animation: strukBackdropFadeIn 0.12s ease-out both;
         }
         #modal-struk.struk-modal-open #modal-struk-dialog {
-            animation: strukDialogSlideUp 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+            animation: strukDialogSlideUp 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         .struk-printer-stage {
             position: relative;
@@ -1320,24 +1300,23 @@
         }
         .struk-printer-stage.is-printing .struk-printer-led {
             background: #fbbf24;
-            animation: strukLedPulse 0.24s ease-in-out infinite;
+            animation: strukLedPulse 0.2s ease-in-out 1;
         }
         .struk-printer-stage.is-printing .struk-printer-slot::after {
-            animation: strukSlotGlow 0.86s ease-out both, strukHeadSweep 0.42s ease-in-out 2;
+            animation: strukSlotGlow 0.22s ease-out both;
         }
         #kertas-struk {
             margin-top: -5px;
             border-top: 2px solid #cbd5e1;
             transform-origin: top center;
-            will-change: clip-path, transform;
+            will-change: transform, opacity;
             backface-visibility: hidden;
             -webkit-backface-visibility: hidden;
-            box-shadow: 0 16px 32px -12px rgba(15, 23, 42, 0.28), inset 0 10px 14px -10px rgba(15, 23, 42, 0.18);
+            box-shadow: 0 12px 24px -10px rgba(15, 23, 42, 0.22);
         }
         #kertas-struk.struk-paper-primed {
             opacity: 0;
-            clip-path: inset(0 0 100% 0);
-            transform: translate3d(0, -18px, 0);
+            transform: translate3d(0, 10px, 0) scale(0.985);
         }
         #kertas-struk::after {
             content: '';
@@ -1353,7 +1332,7 @@
             filter: drop-shadow(0 3px 3px rgba(15, 23, 42, 0.16));
         }
         #kertas-struk.struk-paper-enter {
-            animation: strukThermalFeed 0.84s cubic-bezier(0.22, 1, 0.36, 1) both;
+            animation: strukThermalFeed 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         /* Long-Press Drag & Reorder Panel Master Owner */
         #owner-master-panels-grid .owner-panel-tile,
@@ -1733,12 +1712,33 @@
             0% { transform: translateX(-140%) skewX(-18deg); }
             38%, 100% { transform: translateX(240%) skewX(-18deg); }
         }
+        @keyframes cardMotionEnter {
+            0% { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.985); }
+            100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+        }
         .order-card-anim {
-            animation: orderCardScaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
-            transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease, border-color 0.18s ease;
+            animation: cardMotionEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.2s ease, background-color 0.2s ease;
+            will-change: transform, opacity;
         }
         .order-card-anim:hover {
-            transform: translateY(-2px);
+            transform: translate3d(0, -3px, 0);
+            box-shadow: 0 12px 26px -10px rgba(15, 23, 42, 0.16);
+        }
+        .order-card-anim:active {
+            transform: translate3d(0, -1px, 0) scale(0.992);
+        }
+        .card-motion {
+            animation: cardMotionEnter 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.2s ease;
+            will-change: transform, opacity;
+        }
+        .card-motion:hover {
+            transform: translate3d(0, -3px, 0);
+            box-shadow: 0 14px 28px -12px rgba(15, 23, 42, 0.18);
+        }
+        .card-motion:active {
+            transform: translate3d(0, -1px, 0) scale(0.992);
         }
         .order-card-slide-in-next {
             animation: orderCardSlideInNext 0.34s cubic-bezier(0.16, 1, 0.3, 1) both, orderCardHighlightFlash 1.5s ease-out both !important;
@@ -3311,12 +3311,12 @@
             }
         };
     </script>
-  <script type="module" crossorigin src="/assets/index-CGmSob4a.js"></script>
+  <script type="module" crossorigin src="/assets/index-BazKrZXv.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/vite-preload-CLcXU_4U.js">
   <link rel="modulepreload" crossorigin href="/assets/core-ui-utils-D8PQUC81.js">
   <link rel="modulepreload" crossorigin href="/assets/core-shift-sync-CyYWHEnK.js">
   <link rel="modulepreload" crossorigin href="/assets/core-pos-pro-N1wZSIXD.js">
-  <link rel="modulepreload" crossorigin href="/assets/core-apk-bridge-CqwRMJjs.js">
+  <link rel="modulepreload" crossorigin href="/assets/core-apk-bridge-B4JH13zT.js">
   <link rel="modulepreload" crossorigin href="/assets/core-workspace-CIOwXSGj.js">
 </head>
 <body class="bg-slate-100 text-gray-800 antialiased selection:bg-amber-200">
@@ -3536,6 +3536,10 @@
         <!-- AREA NOTIFIKASI TOKO TUTUP (Tampil jika status toko = tutup) -->
         <div id="store-closed-banner" class="hidden bg-red-500 text-white text-center py-2 px-4 shadow-md z-30 relative text-xs font-bold flex justify-center items-center gap-2">
             <i class="fa-solid fa-store-slash"></i> Mohon maaf, Mainstay Drink sedang tutup.
+        </div>
+        <div id="offline-self-order-lock-banner" class="hidden bg-slate-900 text-amber-50 border-b border-amber-500/40 py-3 px-4 shadow-md z-30 relative text-xs font-bold flex justify-center items-center gap-2 text-center">
+            <i class="fa-solid fa-store text-amber-400 shrink-0"></i>
+            <span>Mode Offline Aktif — Pemesanan online (Self-Order) sementara tidak tersedia. Silakan datang langsung ke meja kasir untuk memesan.</span>
         </div>
         <!-- ========================================== -->
         <!-- TAMPILAN 1: PELANGGAN (CUSTOMER / SELF-ORDER) -->
@@ -8420,6 +8424,11 @@
                     <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">ID URL Cabang (Slug Unik) *</label>
                     <input type="text" id="fcab-id" placeholder="contoh: cabang-tembalang" class="w-full bg-white border border-slate-200 p-2.5 rounded-xl text-xs font-mono font-bold text-indigo-700 outline-none focus:border-indigo-500">
                     <p class="text-[9px] text-slate-400 mt-1">Digunakan sebagai link web khusus cabang: <code>?cabang=...</code></p>
+                </div>
+                <div>
+                    <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Link Web Aplikasi Outlet (Untuk APK Android)</label>
+                    <input type="url" id="fcab-web-url" placeholder="https://domain-outlet-anda.com/" class="w-full bg-white border border-slate-200 p-2.5 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500">
+                    <p class="text-[9px] text-slate-400 mt-1">Opsional. Jika diisi, tombol Buka Web &amp; Salin Link di APK memakai URL publik ini (bukan <code>localhost</code>).</p>
                 </div>
                 <div>
                     <label class="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">Alamat / Lokasi Banner Cabang (Header &amp; Footer Tidak Terpengaruh)</label>

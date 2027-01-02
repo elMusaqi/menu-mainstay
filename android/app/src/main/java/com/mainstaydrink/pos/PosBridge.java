@@ -16,6 +16,7 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioAttributes;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -439,9 +440,15 @@ public class PosBridge {
                         && ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     return;
                 }
-                final String chId = "mainstay_pos_orders_channel_v2";
+                final String chId = "mainstay_pos_orders_channel_v3";
                 NotificationManager manager = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (manager == null) return;
+
+                Uri orderSoundUri = Uri.parse(
+                        ContentResolver.SCHEME_ANDROID_RESOURCE
+                                + "://" + activity.getPackageName()
+                                + "/" + R.raw.notif_mainstay
+                );
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     NotificationChannel ch = new NotificationChannel(
@@ -449,7 +456,12 @@ public class PosBridge {
                             "Pop-Up Pesanan Masuk",
                             NotificationManager.IMPORTANCE_HIGH
                     );
-                    ch.setDescription("Muncul di atas layar dengan suara & getaran tegas seperti notifikasi orderan masuk.");
+                    ch.setDescription("Muncul di atas layar dengan suara Alhamdulillah Pesanan Masuk & getaran tegas.");
+                    AudioAttributes audioAttrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build();
+                    ch.setSound(orderSoundUri, audioAttrs);
                     ch.enableVibration(true);
                     ch.setVibrationPattern(new long[]{0, 260, 110, 260, 110, 380});
                     ch.setShowBadge(true);
@@ -495,7 +507,8 @@ public class PosBridge {
                         .setPriority(NotificationCompat.PRIORITY_MAX)
                         .setCategory(NotificationCompat.CATEGORY_CALL)
                         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                        .setDefaults(NotificationCompat.DEFAULT_ALL)
+                        .setDefaults(NotificationCompat.DEFAULT_VIBRATE | NotificationCompat.DEFAULT_LIGHTS)
+                        .setSound(orderSoundUri)
                         .setVibrate(new long[]{0, 260, 110, 260, 110, 380})
                         .setAutoCancel(true)
                         .setContentIntent(openPending)
