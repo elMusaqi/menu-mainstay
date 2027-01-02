@@ -11,11 +11,18 @@
       ".write": "auth != null"
     },
     "orders": {
-      ".indexOn": ["timestamp", "status", "deviceId"],
+      ".indexOn": ["timestamp", "status", "deviceId", "reconciledBatchDate", "paymentStatus", "createdAt"],
       ".read": true,
       "$orderId": {
-        ".write": "(!data.exists() && newData.hasChildren(['orderId', 'items', 'total', 'timestamp']) && newData.child('total').isNumber() && newData.child('total').val() >= 0 && newData.child('total').val() <= 200000000 && newData.child('timestamp').isNumber()) || auth != null",
+        ".write": "(!data.exists() && newData.hasChildren(['orderId', 'items', 'total', 'timestamp']) && newData.child('total').isNumber() && newData.child('total').val() >= 0 && newData.child('total').val() <= 200000000 && newData.child('timestamp').isNumber() && (!newData.child('isPaid').exists() || newData.child('isPaid').val() === false) && (!newData.child('paymentStatus').exists() || newData.child('paymentStatus').val() === 'menunggu_konfirmasi' || newData.child('paymentStatus').val() === 'pending_verify')) || auth != null",
         ".validate": "newData.hasChildren(['orderId', 'total', 'timestamp']) && newData.child('orderId').isString() && newData.child('orderId').val().length <= 64"
+      }
+    },
+    "qris_reconciliation": {
+      "$dateKey": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".validate": "$dateKey.matches(/^\\d{4}-\\d{2}-\\d{2}$/) && newData.hasChildren(['danaSettlementTotal', 'posPaidTotal', 'selfOrderPaidTotal', 'pendingVerifyCount', 'discrepancy']) && newData.child('danaSettlementTotal').isNumber() && newData.child('posPaidTotal').isNumber() && newData.child('selfOrderPaidTotal').isNumber() && newData.child('pendingVerifyCount').isNumber() && newData.child('discrepancy').isNumber() && newData.child('discrepancy').val() === (newData.child('danaSettlementTotal').val() - (newData.child('posPaidTotal').val() + newData.child('selfOrderPaidTotal').val()))"
       }
     },
     "branch_data": {
@@ -29,11 +36,18 @@
           ".write": "auth != null"
         },
         "orders": {
-          ".indexOn": ["timestamp", "status", "deviceId"],
+          ".indexOn": ["timestamp", "status", "deviceId", "reconciledBatchDate", "paymentStatus", "createdAt"],
           ".read": true,
           "$orderId": {
-            ".write": "(!data.exists() && newData.hasChildren(['orderId', 'items', 'total', 'timestamp']) && newData.child('total').isNumber() && newData.child('total').val() >= 0 && newData.child('total').val() <= 200000000 && newData.child('timestamp').isNumber()) || auth != null",
+            ".write": "(!data.exists() && newData.hasChildren(['orderId', 'items', 'total', 'timestamp']) && newData.child('total').isNumber() && newData.child('total').val() >= 0 && newData.child('total').val() <= 200000000 && newData.child('timestamp').isNumber() && (!newData.child('isPaid').exists() || newData.child('isPaid').val() === false) && (!newData.child('paymentStatus').exists() || newData.child('paymentStatus').val() === 'menunggu_konfirmasi' || newData.child('paymentStatus').val() === 'pending_verify')) || auth != null",
             ".validate": "newData.hasChildren(['orderId', 'total', 'timestamp']) && newData.child('orderId').isString() && newData.child('orderId').val().length <= 64"
+          }
+        },
+        "qris_reconciliation": {
+          "$dateKey": {
+            ".read": "auth != null",
+            ".write": "auth != null",
+            ".validate": "$dateKey.matches(/^\\d{4}-\\d{2}-\\d{2}$/) && newData.hasChildren(['danaSettlementTotal', 'posPaidTotal', 'selfOrderPaidTotal', 'pendingVerifyCount', 'discrepancy']) && newData.child('danaSettlementTotal').isNumber() && newData.child('posPaidTotal').isNumber() && newData.child('selfOrderPaidTotal').isNumber() && newData.child('pendingVerifyCount').isNumber() && newData.child('discrepancy').isNumber() && newData.child('discrepancy').val() === (newData.child('danaSettlementTotal').val() - (newData.child('posPaidTotal').val() + newData.child('selfOrderPaidTotal').val()))"
           }
         },
         "members": {

@@ -82,6 +82,7 @@ export default defineConfig(({ command }) => {
           'index.html',
           'assets/index-*.js',
           'assets/core-apk-bridge-*.js',
+          'assets/core-qris-offline-*.js',
           'assets/core-pos-pro-*.js',
           'assets/core-shift-sync-*.js',
           'assets/core-ui-utils-*.js',
@@ -211,6 +212,7 @@ export default defineConfig(({ command }) => {
         manualChunks(id) {
           if (id.includes('vite/preload-helper')) return 'vite-preload';
           if (id.includes('src/core/androidApkBridge.js')) return 'core-apk-bridge';
+          if (id.includes('src/core/qrisOfflineSuite.js')) return 'core-qris-offline';
           if (id.includes('src/core/posProFeatures.js')) return 'core-pos-pro';
           if (id.includes('src/core/shiftSyncService.js')) return 'core-shift-sync';
           if (

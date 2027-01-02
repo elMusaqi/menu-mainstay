@@ -8,6 +8,7 @@ import { backupIntegrity } from './src/core/backupIntegrity.js';
 import { posTransition } from './src/core/posTransition.js';
 import { posProFeatures } from './src/core/posProFeatures.js';
 import { initAndroidApkBridge } from './src/core/androidApkBridge.js';
+import { initQrisOfflineSuite } from './src/core/qrisOfflineSuite.js';
 
 window.mainstayDialog = dialogService;
 window.mainstaySecurity = securityService;
@@ -403,6 +404,7 @@ import {
     remove,
     query,
     orderByChild,
+    equalTo,
     limitToLast,
     runTransaction,
     goOnline,
@@ -547,7 +549,7 @@ window.closeModalLogin = window.tutupMenuAbsen = window.closeModalLogin || funct
     window.IS_BRANCH_OUTLET = detectedBranch !== 'pusat';
     window.globalBranches = window.globalBranches || {};
 
-    const DEFAULT_PUBLIC_WEB_URL = 'https://ais-pre-kobwfbdobtwqhwj6bv2vkj-383237611150.asia-southeast1.run.app/';
+    const DEFAULT_PUBLIC_WEB_URL = 'https://elmusaqi.github.io/menu-mainstay/';
     const isLocalOrigin = (urlStr) => {
         try {
             const u = new URL(String(urlStr || '').trim());
@@ -597,13 +599,16 @@ window.closeModalLogin = window.tutupMenuAbsen = window.closeModalLogin || funct
         return DEFAULT_PUBLIC_WEB_URL;
     };
 
-    window.getBranchUrl = (branchId) => {
+    window.getBranchUrl = (branchId, { useCurrentHost = false } = {}) => {
         const cleanId = normalizeBranchSlug(branchId);
         const branchMeta = (cleanId === 'pusat')
             ? (window.pusatStoreSettings || window.storeSettings || {})
             : ((window.globalBranches || {})[cleanId] || {});
         const customBranchUrl = normalizePublicBaseUrl(branchMeta.webUrl || branchMeta.public_web_url || '');
-        const base = customBranchUrl || window.getAppBaseUrl();
+        const isDevPreviewUrl = (uStr) => /(^|\.)ais-(dev|pre)-.*\.run\.app/i.test(String(uStr || ''));
+        const base = useCurrentHost
+            ? window.getAppBaseUrl()
+            : ((customBranchUrl && !isDevPreviewUrl(customBranchUrl)) ? customBranchUrl : DEFAULT_PUBLIC_WEB_URL);
         if (cleanId === 'pusat') return base;
         try {
             const u = new URL(base);
@@ -5611,6 +5616,7 @@ const _savedIsPosOpen = localStorage.getItem('mainstay_is_kasir_open') === 'true
 let currentRole = (_savedInitRole === 'owner' || _savedInitRole === 'kasir' || _savedIsPosOpen)
     ? (_savedInitRole === 'owner' ? 'owner' : 'kasir')
     : 'customer';
+window.getCurrentRole = () => currentRole;
 let activeStaff = null;
 let activeCategoryFilter = 'all';
 let cart = [];
@@ -10220,6 +10226,12 @@ window.initBackOfficeFirebaseListeners = () => {
     if (typeof window.ensureMembersListener === 'function') window.ensureMembersListener();
     if (window._backOfficeListenersInitialized) return;
     window._backOfficeListenersInitialized = true;
+    try {
+        if (typeof db !== 'undefined' && db) {
+            window.db = db;
+            initQrisOfflineSuite(db, { ref, get, set, update, query, orderByChild, equalTo, onValue });
+        }
+    } catch (_) {}
 
     let lastOrderCount = 0; // Tambahan untuk melacak pesanan baru
     let isInitialLoad = true; // Flag untuk mencegah toast saat load pertama
@@ -13426,6 +13438,7 @@ window.prosesCheckout = async () => {
         nomorWa: customerPhone,
         items: cart.map(it => ({ ...it })),
         total: finalPayTotal,
+        grandTotal: finalPayTotal,
         totalAmount: finalPayTotal,
         subtotal: grandTotal,
         diskonVoucher: diskonNominal,
@@ -13445,7 +13458,9 @@ window.prosesCheckout = async () => {
         paymentExpiresAt: paymentExpiresAtMs,
         preOrderPaymentConfirmed: !isPreOrder,
         originalTimestamp: now.getTime(),
+        createdAt: now.getTime(),
         timestamp: now.getTime(),
+        reconciledBatchDate: typeof window.toLocalDateKey === 'function' ? window.toLocalDateKey(now.getTime()) : '',
         waktu: nowTimeStr,
         tanggal: nowDateStr,
         isNewMember: isMemberJoin,
@@ -13457,6 +13472,7 @@ window.prosesCheckout = async () => {
             : null,
         tipePesanan: isPreOrder ? 'preorder' : 'csh',
         channel: 'csh',
+        source: 'self_order',
         deviceId: typeof window.getOrCreateOrderDeviceId === 'function' ? window.getOrCreateOrderDeviceId() : '',
         clientDeviceId: typeof window.getOrCreateOrderDeviceId === 'function' ? window.getOrCreateOrderDeviceId() : '',
         kasir: localStorage.getItem('mainstay_staff_name') || 'Self Order'
@@ -14689,8 +14705,6 @@ window.renderCustomerOrderHub = () => {
     }
 
     const isOnlineNow = navigator.onLine && window.isAppOnline !== false;
-    const qrisGraceCfg = typeof window.getQrisAutoCancelConfig === 'function' ? window.getQrisAutoCancelConfig() : { enabled: true, minutes: 15, graceMinutes: 3 };
-    const qrisGraceMs = (Number(qrisGraceCfg.graceMinutes) || 3) * 60 * 1000;
 
     const activeCardsHtml = activeOrders.slice(0, 4).map((ord, trackIdx) => {
         const st = String(ord.status || 'pending').toLowerCase().trim();
@@ -14705,10 +14719,9 @@ window.renderCustomerOrderHub = () => {
         const isWaitingPay = !isReady && !isProcess && !isCancelled && !ord.isQueuedOffline
             && (ord.isPaid === false || String(ord.paymentStatus || '').toLowerCase() === 'menunggu_konfirmasi' || (isPre && ord.preOrderPaymentConfirmed === false));
         const payExpMs = Number(ord.paymentExpiresAt || 0);
-        const graceEndMs = payExpMs > 0 ? (payExpMs + qrisGraceMs) : 0;
-        const isInGracePeriod = isWaitingPay && payExpMs > 0 && Date.now() >= payExpMs && Date.now() < graceEndMs;
+        const isInGracePeriod = false;
         const isUrgentPay = isWaitingPay && payExpMs > 0 && (payExpMs - Date.now() <= 3 * 60 * 1000);
-        const canExtendGrace = isWaitingPay && payExpMs > 0 && !ord.graceExtended && (payExpMs - Date.now() <= 4 * 60 * 1000 || isInGracePeriod);
+        const canExtendGrace = isWaitingPay && payExpMs > 0 && !ord.graceExtended && (payExpMs - Date.now() <= 4 * 60 * 1000 && payExpMs > Date.now());
         const prePickupMs = isPre && typeof window.getPreOrderPickupDateTimeMs === 'function'
             ? window.getPreOrderPickupDateTimeMs(ord.pickupDate || ord.preOrderDate, ord.pickupTime || ord.preOrderTime)
             : 0;
@@ -14746,9 +14759,6 @@ window.renderCustomerOrderHub = () => {
         } else if (isPre) {
             statusText = isWaitingPay ? 'Pre-Order · Menunggu Konfirmasi Bayar' : 'Pre-Order Terjadwal';
             statusTextColor = isWaitingPay ? (isUrgentPay ? 'text-rose-700' : 'text-amber-700') : 'text-amber-800';
-        } else if (isInGracePeriod) {
-            statusText = 'Waktu Tambahan Pembayaran (Toleransi Lag)';
-            statusTextColor = 'text-amber-800';
         } else if (isWaitingPay) {
             statusText = 'Menunggu Verifikasi Pembayaran';
             statusTextColor = isUrgentPay ? 'text-rose-700' : 'text-amber-700';
@@ -14901,13 +14911,13 @@ window.renderCustomerOrderHub = () => {
                 })() : ''}
 
                 ${(stepIdx === 1 && !ord.isQueuedOffline && !isCancelled && (!isPre || isWaitingPay)) ? `
-                    <div class="rounded-xl ${isInGracePeriod ? 'bg-amber-50 border-amber-300 text-amber-950' : (isUrgentPay ? 'bg-rose-50/90 border-rose-200 text-rose-900' : 'bg-amber-50/90 border-amber-200/80 text-amber-900')} border px-2.5 py-2 text-[10.5px] font-semibold space-y-1.5 leading-snug">
+                    <div class="rounded-xl ${isUrgentPay ? 'bg-rose-50/90 border-rose-200 text-rose-900' : 'bg-amber-50/90 border-amber-200/80 text-amber-900'} border px-2.5 py-2 text-[10.5px] font-semibold space-y-1.5 leading-snug">
                         <div class="flex items-center justify-between gap-2">
                             <div class="flex items-start gap-1.5 min-w-0">
-                                <i class="fa-solid ${isInGracePeriod ? 'fa-hourglass-half text-amber-600' : (isUrgentPay ? 'fa-clock text-rose-600' : 'fa-circle-info text-amber-600')} shrink-0 mt-0.5 text-[11px]"></i>
-                                <span>${isInGracePeriod ? `Batas utama habis. Kami beri <strong>tambahan waktu ${qrisGraceCfg.graceMinutes} menit</strong> agar Anda tetap bisa bayar jika sempat lag/kendala.` : (isWaitingPay && payExpMs > 0 ? `Selesaikan pembayaran sebelum waktu habis (ada toleransi tambahan ${qrisGraceCfg.graceMinutes} menit jika terjadi lag).` : 'Pesanan dapat dibatalkan di waktu tertentu jika pembayaran belum segera diselesaikan.')}</span>
+                                <i class="fa-solid ${isUrgentPay ? 'fa-clock text-rose-600' : 'fa-circle-info text-amber-600'} shrink-0 mt-0.5 text-[11px]"></i>
+                                <span>${isWaitingPay && payExpMs > 0 ? 'Selesaikan pembayaran sebelum waktu habis. Pesanan akan otomatis dibatalkan begitu hitung mundur mencapai 00:00.' : 'Pesanan dapat dibatalkan di waktu tertentu jika pembayaran belum segera diselesaikan.'}</span>
                             </div>
-                            ${(isWaitingPay && payExpMs > 0) ? `<span data-payment-expires-at="${isInGracePeriod ? graceEndMs : payExpMs}" data-payment-grace="${isInGracePeriod ? '1' : '0'}" data-payment-variant="customer" class="px-2 py-0.5 rounded-lg ${isInGracePeriod ? 'bg-amber-600 text-white' : (isUrgentPay ? 'bg-rose-600 text-white' : 'bg-amber-500 text-slate-950')} text-[11px] font-black font-mono tabular-nums whitespace-nowrap shrink-0">${isInGracePeriod ? '+' : ''}${window.formatPaymentCountdownMMSS ? window.formatPaymentCountdownMMSS(isInGracePeriod ? graceEndMs : payExpMs) : ''}</span>` : ''}
+                            ${(isWaitingPay && payExpMs > 0) ? `<span data-payment-expires-at="${payExpMs}" data-payment-grace="0" data-payment-variant="customer" class="px-2 py-0.5 rounded-lg ${isUrgentPay ? 'bg-rose-600 text-white' : 'bg-amber-500 text-slate-950'} text-[11px] font-black font-mono tabular-nums whitespace-nowrap shrink-0">${window.formatPaymentCountdownMMSS ? window.formatPaymentCountdownMMSS(payExpMs) : ''}</span>` : ''}
                         </div>
                         ${canExtendGrace ? `
                             <button type="button" onclick="window.perpanjangWaktuBayarCustomer('${safeOid}')" class="w-full min-h-[34px] rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition">
@@ -14927,7 +14937,7 @@ window.renderCustomerOrderHub = () => {
                 ${isCancelled ? `
                     <div class="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-2 text-[11px] font-semibold text-rose-800 flex items-start gap-1.5 leading-snug">
                         <i class="fa-solid fa-ban text-rose-600 shrink-0 mt-0.5"></i>
-                        <span>${isAutoExpired ? 'Pesanan dibatalkan otomatis karena pembayaran belum terverifikasi hingga batas &amp; tambahan waktu berakhir.' : `Pesanan dibatalkan${ord.cancelReason ? `: ${esc(ord.cancelReason)}` : '.'}`} Silakan tekan <strong>Pesan Lagi</strong> untuk memesan ulang.</span>
+                        <span>${isAutoExpired ? 'Pesanan dibatalkan otomatis karena waktu verifikasi pembayaran telah habis.' : `Pesanan dibatalkan${ord.cancelReason ? `: ${esc(ord.cancelReason)}` : '.'}`} Silakan tekan <strong>Pesan Lagi</strong> untuk memesan ulang.</span>
                     </div>
                 ` : ''}
 
@@ -15334,88 +15344,205 @@ window.formatPaymentCountdownMMSS = (expiresAtMs) => {
 };
 
 window.checkAndAutoCancelExpiredQrisOrders = async () => {
-    if (typeof currentRole !== 'undefined' && currentRole !== 'kasir' && currentRole !== 'owner') return;
-    if (!globalOrders || typeof globalOrders !== 'object') return;
-    const nowMs = Date.now();
-    const graceCfg = typeof window.getQrisAutoCancelConfig === 'function' ? window.getQrisAutoCancelConfig() : { graceMinutes: 3 };
-    const graceMs = (Number(graceCfg.graceMinutes) || 3) * 60 * 1000;
-    const expiredEntries = [];
-    const seen = new Set();
+    if (window._isAutoCancellingExpired) return;
+    window._isAutoCancellingExpired = true;
+    try {
+        const nowMs = Date.now();
+        const roleNow = typeof currentRole !== 'undefined' ? currentRole : 'customer';
 
-    Object.entries(globalOrders).forEach(([k, ord]) => {
-        if (!ord || typeof ord !== 'object') return;
-        if (!window.isUnpaidQrisOrder(ord)) return;
-        const expMs = Number(ord.paymentExpiresAt || 0);
-        // Beri waktu tambahan (grace period) otomatis sebelum membatalkan agar pelanggan yg lag tidak langsung batal
-        if (!expMs || nowMs < (expMs + graceMs)) return;
-        const oid = String(ord.orderId || ord.id || k).toUpperCase();
-        if (seen.has(oid)) return;
-        seen.add(oid);
-        expiredEntries.push({ key: k, fbKey: ord.firebaseKey || k, ord });
-    });
+        // Mode Pelanggan: batalkan langsung pesanan milik perangkat ini sendiri begitu hitung mundur habis (00:00)
+        if (roleNow === 'customer') {
+            if (typeof window.getCustomerTrackedOrders !== 'function' || typeof window.saveCustomerTrackedOrdersList !== 'function') return;
+            const myDevId = typeof window.getOrCreateOrderDeviceId === 'function' ? window.getOrCreateOrderDeviceId() : '';
+            const tracked = window.getCustomerTrackedOrders();
+            if (!Array.isArray(tracked) || tracked.length === 0) return;
 
-    if (expiredEntries.length === 0) return;
+            const isDoneStC = (s) => {
+                const st = String(s || '').toLowerCase().trim();
+                return (typeof window.isSelesaiStatus === 'function' ? window.isSelesaiStatus(st) : false)
+                    || st === 'selesai' || st === 'completed' || st === 'siap' || st === 'ready' || st === 'done' || st === 'lunas' || st.includes('selesai');
+            };
+            const isProcStC = (s) => {
+                const st = String(s || '').toLowerCase().trim();
+                return (typeof window.isProsesStatus === 'function' ? window.isProsesStatus(st) : false)
+                    || st === 'proses' || st === 'dapur' || st === 'masak';
+            };
+            const isCancelStC = (s) => {
+                const st = String(s || '').toLowerCase().trim();
+                return st === 'batal' || st === 'dibatalkan' || st === 'cancelled' || st === 'canceled';
+            };
 
-    for (const item of expiredEntries) {
-        const { key, fbKey, ord } = item;
-        const oCode = ord.orderId || ord.id || key;
-        const oCust = ord.customerName || ord.namaPelanggan || 'Pelanggan';
-        const oTotal = Number(ord.totalAmount ?? ord.total ?? 0);
-        const isPreOrd = Boolean(ord.isPreOrder || String(ord.status || '').toLowerCase() === 'preorder');
-        const payLabel = window.isNonTunaiPayMethod(`${ord.preOrderSubPay || ''} ${ord.paymentMethod || ord.metode || ''}`) ? 'QRIS' : 'Tunai';
-        const updatePayload = {
-            status: 'batal',
-            paymentStatus: 'kedaluwarsa',
-            isPreOrderCancelled: isPreOrd ? true : undefined,
-            cancelReason: isPreOrd ? `Melewati batas & tambahan waktu pembayaran ${payLabel} Pre-Order` : `Melewati batas & tambahan waktu pembayaran ${payLabel}`,
-            cancelledBy: 'system_timeout',
-            cancelledAt: nowMs,
-            updatedAt: nowMs
-        };
-        if (updatePayload.isPreOrderCancelled === undefined) delete updatePayload.isPreOrderCancelled;
+            const expiredOwn = tracked.filter(ord => {
+                if (!ord || typeof ord !== 'object') return false;
+                if (ord.deviceId && myDevId && ord.deviceId !== myDevId) return false;
+                if (ord.isQueuedOffline) return false;
+                const st = String(ord.status || 'pending').toLowerCase().trim();
+                if (isDoneStC(st) || isProcStC(st) || isCancelStC(st)) return false;
+                const isPre = Boolean(ord.isPreOrder || st === 'preorder' || ord.pickupDate);
+                const waitingPay = (ord.isPaid === false || String(ord.paymentStatus || '').toLowerCase() === 'menunggu_konfirmasi' || (isPre && ord.preOrderPaymentConfirmed === false));
+                if (!waitingPay) return false;
+                const expMs = Number(ord.paymentExpiresAt || 0);
+                return expMs > 0 && nowMs >= expMs;
+            });
 
-        // Perbarui memori lokal agar tidak memicu pembatalan ganda
-        Object.values(globalOrders).forEach(o => {
-            if (o && (o.orderId === oCode || o.id === oCode || o.firebaseKey === fbKey)) {
-                Object.assign(o, updatePayload);
-            }
-        });
-        try {
-            let saved = window.safeStorageGetJson('mainstay_offline_orders', []);
-            saved = saved.map(o => (o && (o.orderId === oCode || o.id === oCode || o.firebaseKey === fbKey)) ? { ...o, ...updatePayload } : o);
-            localStorage.setItem('mainstay_offline_orders', JSON.stringify(saved));
-        } catch (e) {}
+            if (expiredOwn.length === 0) return;
 
-        try {
-            if (typeof db !== 'undefined' && db) {
-                await update(ref(db, `orders/${fbKey}`), updatePayload);
-                if (key && key !== fbKey) {
-                    await update(ref(db, `orders/${key}`), updatePayload).catch(() => {});
+            let changedAny = false;
+            const updatedList = [...tracked];
+
+            for (const target of expiredOwn) {
+                const oid = String(target.orderId || target.id || '').trim();
+                const fbKey = String(target.firebaseKey || oid);
+                if (!fbKey) continue;
+                const isPreOrd = Boolean(target.isPreOrder || String(target.status || '').toLowerCase() === 'preorder');
+                const payLabel = window.isNonTunaiPayMethod(`${target.preOrderSubPay || ''} ${target.paymentMethod || target.metode || ''}`) ? 'QRIS' : 'Tunai';
+
+                // Verifikasi ulang ke RTDB sebelum membatalkan agar pesanan yg baru diverifikasi kasir tidak tertimpa
+                let alreadyHandledRemotely = false;
+                if (navigator.onLine && window.isAppOnline !== false && typeof db !== 'undefined' && db && typeof get === 'function' && typeof ref === 'function') {
+                    try {
+                        const snap = await get(ref(db, `orders/${fbKey}`));
+                        if (snap && snap.exists()) {
+                            const remote = snap.val() || {};
+                            const remSt = String(remote.status || '').toLowerCase().trim();
+                            const remExp = Number(remote.paymentExpiresAt || 0);
+                            const remPaid = remote.isPaid === true || (isPreOrd && remote.preOrderPaymentConfirmed === true);
+                            if (remPaid || isDoneStC(remSt) || isProcStC(remSt) || isCancelStC(remSt) || (remExp > nowMs)) {
+                                alreadyHandledRemotely = true;
+                                const idx = updatedList.findIndex(o => o && ((o.firebaseKey && o.firebaseKey === fbKey) || (o.orderId && o.orderId === oid)));
+                                if (idx >= 0) {
+                                    updatedList[idx] = { ...updatedList[idx], ...remote, firebaseKey: fbKey, orderId: remote.orderId || oid };
+                                    changedAny = true;
+                                }
+                            }
+                        }
+                    } catch (_) {}
+                }
+                if (alreadyHandledRemotely) continue;
+
+                const updatePayload = {
+                    status: 'batal',
+                    paymentStatus: 'kedaluwarsa',
+                    cancelReason: isPreOrd ? `Melewati batas waktu pembayaran ${payLabel} Pre-Order` : `Melewati batas waktu pembayaran ${payLabel}`,
+                    cancelledBy: 'system_timeout',
+                    cancelledAt: nowMs,
+                    updatedAt: nowMs
+                };
+                if (isPreOrd) updatePayload.isPreOrderCancelled = true;
+
+                try {
+                    if (typeof db !== 'undefined' && db && typeof update === 'function' && typeof ref === 'function') {
+                        await update(ref(db, `orders/${fbKey}`), updatePayload);
+                    }
+                } catch (_) {}
+
+                if (window._customerOrderListeners && window._customerOrderListeners.has(fbKey)) {
+                    try {
+                        const unsub = window._customerOrderListeners.get(fbKey);
+                        if (typeof unsub === 'function') unsub();
+                        window._customerOrderListeners.delete(fbKey);
+                    } catch (_) {}
+                }
+
+                const idx = updatedList.findIndex(o => o && ((o.firebaseKey && o.firebaseKey === fbKey) || (o.orderId && o.orderId === oid)));
+                if (idx >= 0) {
+                    updatedList[idx] = { ...updatedList[idx], ...updatePayload };
+                    changedAny = true;
+                }
+                if (typeof window.tampilkanNotifikasi === 'function') {
+                    window.tampilkanNotifikasi(`${isPreOrd ? 'Pre-Order' : 'Pesanan'} #${oid} dibatalkan otomatis (waktu pembayaran habis).`, 'warning');
                 }
             }
-        } catch (e) {}
 
-        if (typeof window.catatLogAktivitas === 'function') {
-            window.catatLogAktivitas({
-                category: 'auto_cancel_qris',
-                actionType: isPreOrd ? `Auto-Cancel ${payLabel} Pre-Order` : `Auto-Cancel ${payLabel}`,
-                targetType: 'order',
-                targetKey: fbKey || key,
-                targetName: `#${oCode} (${oCust})`,
-                beforeVal: `${isPreOrd ? 'PRE-ORDER ' : ''}MENUNGGU BAYAR • ${formatRupiah(oTotal)}`,
-                afterVal: 'BATAL OTOMATIS (KEDALUWARSA)',
-                summary: `${isPreOrd ? 'Pre-Order' : 'Pesanan'} #${oCode} a.n. ${oCust} dibatalkan otomatis karena melewati batas waktu + toleransi tambahan pembayaran ${payLabel}.`
+            if (changedAny) {
+                window.saveCustomerTrackedOrdersList(updatedList);
+                if (typeof window.renderCustomerOrderHub === 'function') window.renderCustomerOrderHub();
+            }
+            return;
+        }
+
+        // Mode Kasir / Owner: langsung batalkan semua pesanan expired tepat saat waktu habis (00:00)
+        if (roleNow !== 'kasir' && roleNow !== 'owner') return;
+        if (!globalOrders || typeof globalOrders !== 'object') return;
+        const expiredEntries = [];
+        const seen = new Set();
+
+        Object.entries(globalOrders).forEach(([k, ord]) => {
+            if (!ord || typeof ord !== 'object') return;
+            if (!window.isUnpaidQrisOrder(ord)) return;
+            const expMs = Number(ord.paymentExpiresAt || 0);
+            if (!expMs || nowMs < expMs) return;
+            const oid = String(ord.orderId || ord.id || k).toUpperCase();
+            if (seen.has(oid)) return;
+            seen.add(oid);
+            expiredEntries.push({ key: k, fbKey: ord.firebaseKey || k, ord });
+        });
+
+        if (expiredEntries.length === 0) return;
+
+        for (const item of expiredEntries) {
+            const { key, fbKey, ord } = item;
+            const oCode = ord.orderId || ord.id || key;
+            const oCust = ord.customerName || ord.namaPelanggan || 'Pelanggan';
+            const oTotal = Number(ord.totalAmount ?? ord.total ?? 0);
+            const isPreOrd = Boolean(ord.isPreOrder || String(ord.status || '').toLowerCase() === 'preorder');
+            const payLabel = window.isNonTunaiPayMethod(`${ord.preOrderSubPay || ''} ${ord.paymentMethod || ord.metode || ''}`) ? 'QRIS' : 'Tunai';
+            const updatePayload = {
+                status: 'batal',
+                paymentStatus: 'kedaluwarsa',
+                isPreOrderCancelled: isPreOrd ? true : undefined,
+                cancelReason: isPreOrd ? `Melewati batas waktu pembayaran ${payLabel} Pre-Order` : `Melewati batas waktu pembayaran ${payLabel}`,
+                cancelledBy: 'system_timeout',
+                cancelledAt: nowMs,
+                updatedAt: nowMs
+            };
+            if (updatePayload.isPreOrderCancelled === undefined) delete updatePayload.isPreOrderCancelled;
+
+            // Perbarui memori lokal agar tidak memicu pembatalan ganda
+            Object.values(globalOrders).forEach(o => {
+                if (o && (o.orderId === oCode || o.id === oCode || o.firebaseKey === fbKey)) {
+                    Object.assign(o, updatePayload);
+                }
             });
-        }
-        if (typeof window.tampilkanNotifikasi === 'function') {
-            window.tampilkanNotifikasi(`${isPreOrd ? 'Pre-Order' : 'Pesanan'} #${oCode} (${oCust}) dibatalkan otomatis (waktu & toleransi habis).`, 'warning');
-        }
-    }
+            try {
+                let saved = window.safeStorageGetJson('mainstay_offline_orders', []);
+                saved = saved.map(o => (o && (o.orderId === oCode || o.id === oCode || o.firebaseKey === fbKey)) ? { ...o, ...updatePayload } : o);
+                localStorage.setItem('mainstay_offline_orders', JSON.stringify(saved));
+            } catch (e) {}
 
-    if (typeof window.renderKasirOrders === 'function') window.renderKasirOrders();
-    if (typeof window.renderDaftarPreOrder === 'function') window.renderDaftarPreOrder();
-    if (typeof window.updateLiveCashDrawer === 'function') window.updateLiveCashDrawer();
-    if (typeof window.renderCustomerOrderHub === 'function') window.renderCustomerOrderHub();
+            try {
+                if (typeof db !== 'undefined' && db) {
+                    await update(ref(db, `orders/${fbKey}`), updatePayload);
+                    if (key && key !== fbKey) {
+                        await update(ref(db, `orders/${key}`), updatePayload).catch(() => {});
+                    }
+                }
+            } catch (e) {}
+
+            if (typeof window.catatLogAktivitas === 'function') {
+                window.catatLogAktivitas({
+                    category: 'auto_cancel_qris',
+                    actionType: isPreOrd ? `Auto-Cancel ${payLabel} Pre-Order` : `Auto-Cancel ${payLabel}`,
+                    targetType: 'order',
+                    targetKey: fbKey || key,
+                    targetName: `#${oCode} (${oCust})`,
+                    beforeVal: `${isPreOrd ? 'PRE-ORDER ' : ''}MENUNGGU BAYAR • ${formatRupiah(oTotal)}`,
+                    afterVal: 'BATAL OTOMATIS (KEDALUWARSA)',
+                    summary: `${isPreOrd ? 'Pre-Order' : 'Pesanan'} #${oCode} a.n. ${oCust} dibatalkan otomatis karena waktu verifikasi pembayaran ${payLabel} habis.`
+                });
+            }
+            if (typeof window.tampilkanNotifikasi === 'function') {
+                window.tampilkanNotifikasi(`${isPreOrd ? 'Pre-Order' : 'Pesanan'} #${oCode} (${oCust}) dibatalkan otomatis (waktu habis).`, 'warning');
+            }
+        }
+
+        if (typeof window.renderKasirOrders === 'function') window.renderKasirOrders();
+        if (typeof window.renderDaftarPreOrder === 'function') window.renderDaftarPreOrder();
+        if (typeof window.updateLiveCashDrawer === 'function') window.updateLiveCashDrawer();
+        if (typeof window.renderCustomerOrderHub === 'function') window.renderCustomerOrderHub();
+    } finally {
+        window._isAutoCancellingExpired = false;
+    }
 };
 
 if (!window._qrisCountdownTickTimer) {
@@ -15424,33 +15551,32 @@ if (!window._qrisCountdownTickTimer) {
         const nodes = document.querySelectorAll('[data-payment-expires-at]');
         if (!nodes || nodes.length === 0) return;
         const now = Date.now();
-        let shouldRerenderHub = false;
+        let hasExpiredNow = false;
         nodes.forEach(el => {
             const exp = Number(el.getAttribute('data-payment-expires-at') || 0);
             if (!exp) return;
-            const isGrace = el.getAttribute('data-payment-grace') === '1';
             const rem = Math.max(0, exp - now);
-            const nextTxt = (isGrace ? '+' : '') + window.formatPaymentCountdownMMSS(exp);
+            const nextTxt = window.formatPaymentCountdownMMSS(exp);
             if (el.textContent !== nextTxt) el.textContent = nextTxt;
             const variant = el.getAttribute('data-payment-variant');
-            if (variant === 'customer' && rem === 0 && !isGrace) {
-                shouldRerenderHub = true;
+            if (rem === 0) {
+                hasExpiredNow = true;
             }
             if (variant === 'customer' || variant === 'kasir') {
                 const isUrgent = rem <= 3 * 60 * 1000;
-                const nextState = isGrace ? 'grace' : (isUrgent ? 'urgent' : 'normal');
+                const nextState = isUrgent ? 'urgent' : 'normal';
                 if (el.getAttribute('data-payment-state') !== nextState) {
                     el.setAttribute('data-payment-state', nextState);
-                    el.classList.toggle('bg-amber-600', isGrace);
-                    el.classList.toggle('bg-rose-600', !isGrace && isUrgent);
-                    el.classList.toggle('text-white', isGrace || isUrgent);
-                    el.classList.toggle('bg-amber-500', !isGrace && !isUrgent);
-                    el.classList.toggle('text-slate-950', !isGrace && !isUrgent);
+                    el.classList.toggle('bg-amber-600', false);
+                    el.classList.toggle('bg-rose-600', isUrgent);
+                    el.classList.toggle('text-white', isUrgent);
+                    el.classList.toggle('bg-amber-500', !isUrgent);
+                    el.classList.toggle('text-slate-950', !isUrgent);
                 }
             }
         });
-        if (shouldRerenderHub && typeof window.renderCustomerOrderHub === 'function') {
-            window.renderCustomerOrderHub();
+        if (hasExpiredNow && typeof window.checkAndAutoCancelExpiredQrisOrders === 'function') {
+            window.checkAndAutoCancelExpiredQrisOrders();
         }
     }, 1000);
 }
@@ -15514,7 +15640,7 @@ if (!window._qrisAutoCancelWatcherTimer) {
         if (typeof window.checkAndAutoCancelExpiredQrisOrders === 'function') {
             window.checkAndAutoCancelExpiredQrisOrders();
         }
-    }, 15000);
+    }, 5000);
 }
 
 if (!window._customerEtaRefreshTimer) {
@@ -18660,6 +18786,19 @@ window.updateOrderStatus = async (orderKey, newStatus, opts = {}) => {
             if (bgTasks.length > 0) {
                 await Promise.allSettled(bgTasks);
             }
+            if (shouldVerifyPay) {
+                const ordCode = targetOrder?.orderId || targetOrder?.id || safeKey;
+                if (typeof window.syncLocalOrderStatusInIdb === 'function') {
+                    window.syncLocalOrderStatusInIdb(ordCode, { paymentStatus: 'paid', isPaid: true, status: newStatus, syncStatus: 'synced' }).catch(() => {});
+                }
+                if (typeof window.syncDailyQrisReconciliation === 'function' && typeof db !== 'undefined' && db) {
+                    const bKey = targetOrder?.reconciledBatchDate || (typeof window.toLocalDateKey === 'function' ? window.toLocalDateKey(targetOrder?.createdAt || targetOrder?.timestamp || nowTs) : '');
+                    window.syncDailyQrisReconciliation(db, bKey, undefined).catch(() => {});
+                }
+                if (typeof window.refreshPendingVerifyBadgeFromLocal === 'function') {
+                    window.refreshPendingVerifyBadgeFromLocal();
+                }
+            }
         })();
     } catch (error) {
         console.error("Update Status Error:", error);
@@ -21512,7 +21651,7 @@ window.pindahCabangAktif = (branchId) => {
     try {
         localStorage.setItem('mainstay_master_owner_jump', '1');
     } catch (e) {}
-    window.location.href = window.getBranchUrl(cleanId);
+    window.location.href = window.getBranchUrl(cleanId, { useCurrentHost: true });
 };
 
 window.syncOwnerBranchSwitcherUI = () => {
@@ -55299,7 +55438,7 @@ window.tampilkanPopupBerhasil = (orderId, metode, total, nama, skipPreOrderQris 
                 ${etaInfoHtml}
                 ${popDiscBadgeHtml}
 
-                <div class="w-full bg-slate-50 border-2 border-dashed border-slate-300 rounded-xl p-2 mb-3 relative flex flex-col items-center justify-center shadow-inner cursor-pointer group" onclick="if (typeof window.bukaQrisFull === 'function') window.bukaQrisFull('${linkGambarQris}')">
+                <div class="w-full bg-slate-50 border-2 border-dashed border-slate-300 rounded-xl p-2 mb-3 relative flex flex-col items-center justify-center shadow-inner cursor-pointer group" onclick="if (typeof window.bukaQrisFull === 'function') window.bukaQrisFull(null, ${Number(total || 0)})">
                     <img src="${linkGambarQris}" alt="QRIS Mainstay" class="w-full max-w-[170px] sm:max-w-[210px] md:max-w-[240px] h-auto object-contain rounded-lg transition group-hover:scale-105">
                     <span class="mt-1.5 inline-flex items-center gap-1 bg-slate-900/80 text-white text-[10px] px-2.5 py-0.5 rounded-full font-bold">🔍 Ketuk untuk Perbesar QRIS</span>
                 </div>
@@ -61205,6 +61344,10 @@ window.prosesOrderanPOS = async () => {
         ...(isSplitPayment && splitPayMeta ? { splitPayment: splitPayMeta.splitPayment } : {}),
         tipePesanan: isPosPreOrder ? 'preorder' : tipePesanan,
         channel: isPosPreOrder ? 'preorder' : tipePesanan,
+        source: 'pos',
+        grandTotal: Math.round(Number(finalTotal || 0)),
+        createdAt: nowTimestamp,
+        reconciledBatchDate: typeof window.toLocalDateKey === 'function' ? window.toLocalDateKey(nowTimestamp) : '',
         sourceLabel: sourceMetaOrder.name,
         sourceColor: sourceMetaOrder.color,
         kasir: petugasAktif,
@@ -61412,6 +61555,9 @@ window.prosesOrderanPOS = async () => {
                 nonMemberPhone: nonMemberPayload ? standardPhone : '',
                 nonMemberPayload
             });
+            if (typeof window.enqueuePendingOrderInIdb === 'function' && /qris|dana|gopay|ovo|shopeepay|ewallet|non/i.test(String(transaksiBaru.paymentMethod || ''))) {
+                window.enqueuePendingOrderInIdb({ ...transaksiBaru, paymentStatus: transaksiBaru.paymentStatus === 'lunas' ? 'lunas' : 'pending_verify', syncStatus: 'pending_verify' }).catch(() => {});
+            }
             console.log(`[POS Offline Mode] Transaksi ${idTransaksi} disimpan lokal & masuk antrean sinkronisasi.`);
             return;
         }
@@ -61461,6 +61607,9 @@ window.prosesOrderanPOS = async () => {
                 nonMemberPhone: nonMemberPayload ? standardPhone : '',
                 nonMemberPayload
             });
+            if (typeof window.enqueuePendingOrderInIdb === 'function' && /qris|dana|gopay|ovo|shopeepay|ewallet|non/i.test(String(transaksiBaru.paymentMethod || ''))) {
+                window.enqueuePendingOrderInIdb({ ...transaksiBaru, paymentStatus: transaksiBaru.paymentStatus === 'lunas' ? 'lunas' : 'pending_verify', syncStatus: 'pending_verify' }).catch(() => {});
+            }
         }
     })();
 };
@@ -64822,7 +64971,7 @@ window.renderDaftarPreOrder = () => {
                     <button type="button" onclick="window.printStrukPesanan('${escPreHtml(ordId)}')" class="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-[11px] transition active:scale-95 cursor-pointer" title="Cetak Struk Pre-Order">
                         <i class="fa-solid fa-print"></i>
                     </button>
-                    ${order.paymentProofUrl ? `
+                    ${ord.paymentProofUrl ? `
                         <button type="button" onclick="window.previewBuktiBayarPreOrder('${escPreHtml(ordId)}')" class="px-2.5 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl font-black text-[11px] transition active:scale-95 cursor-pointer flex items-center gap-1 whitespace-nowrap" title="Lihat Bukti Pembayaran">
                             <i class="fa-solid fa-paperclip"></i>
                             <span>Bukti</span>
@@ -64830,7 +64979,7 @@ window.renderDaftarPreOrder = () => {
                     ` : ''}
                 </div>` : `
                 <div class="flex items-center justify-end gap-1.5 pt-0.5 flex-wrap">
-                    ${order.paymentProofUrl ? `
+                    ${ord.paymentProofUrl ? `
                         <button type="button" onclick="window.previewBuktiBayarPreOrder('${escPreHtml(ordId)}')" class="px-3 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl font-black text-[11px] transition active:scale-95 cursor-pointer flex items-center gap-1.5">
                             <i class="fa-solid fa-paperclip"></i> Lihat Bukti
                         </button>

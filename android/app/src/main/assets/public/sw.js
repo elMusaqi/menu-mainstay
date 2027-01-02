@@ -79,12 +79,15 @@ define(['./workbox-b1bafff1'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "ee73f7c68311458c297c07bac5939329"
+    "revision": "6a6a3c60c9a8906e81ef171c5a74aeeb"
   }, {
-    "url": "assets/index-NcivSML7.js",
+    "url": "assets/index-27GleWtn.js",
     "revision": null
   }, {
     "url": "assets/core-apk-bridge-B4JH13zT.js",
+    "revision": null
+  }, {
+    "url": "assets/core-qris-offline-FaUf78TD.js",
     "revision": null
   }, {
     "url": "assets/core-pos-pro-N1wZSIXD.js",

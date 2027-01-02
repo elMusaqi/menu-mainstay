@@ -4696,12 +4696,16 @@
             <!-- Peringatan Pesanan Pre-Order Kasir -->
             <div id="kasir-alert-preorder-container" class="max-w-7xl mx-auto px-4 sm:px-5 mb-3 hidden"></div>
 
+            <!-- Antrean Verifikasi QRIS Harian (otomatis tersembunyi bila kosong) -->
+            <div id="pendingVerifyList" class="max-w-7xl mx-auto px-4 sm:px-5 mb-3 hidden"></div>
+
             <!-- 3-Tab System Kitchen/Order Navigasi -->
             <div id="kasir-sticky-tabs" class="max-w-7xl mx-auto px-3 sm:px-5 mb-3 sm:mb-4 sticky bg-slate-50/[0.98] z-10 py-2 border-b border-gray-100/80">
                 <div class="grid grid-cols-3 bg-slate-200/75 p-1 rounded-xl gap-1.5">
                     <button onclick="window.switchKasirTab('tab-pending')" id="btn-tab-pending" class="kasir-action-btn w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-black rounded-lg text-white bg-amber-500 shadow text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
                         <span>Masuk</span>
                         <span id="badge-pending" class="queue-badge-transition inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-red-600 text-white rounded-full text-[9px] font-black border border-white/60 tabular-nums hidden">0</span>
+                        <span id="qrisPendingBadge" title="Antrean Verifikasi QRIS" class="queue-badge-transition inline-flex items-center justify-center h-[18px] px-1.5 bg-slate-900 text-amber-300 rounded-full text-[8.5px] font-black border border-amber-300/60 tabular-nums hidden">0</span>
                     </button>
                     <button onclick="window.switchKasirTab('tab-proses')" id="btn-tab-proses" class="kasir-action-btn w-full min-h-[42px] py-2 px-2 sm:px-3 text-[11px] font-bold rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 text-center uppercase tracking-wide flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
                         <span>Dapur</span>
@@ -4986,6 +4990,10 @@
                             <button type="button" onclick="window.posProFeatures && window.posProFeatures.openMultiBranchModal()" class="px-3 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-black inline-flex items-center gap-1.5 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0" title="Perbandingan profit, transfer stok &amp; markup Ojol">
                                 <i class="fa-solid fa-scale-balanced text-emerald-600 text-[10px] shrink-0"></i>
                                 <span>Profit &amp; Transfer</span>
+                            </button>
+                            <button type="button" id="btnMasterPruneIdbCache" data-action="master-prune-idb" class="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-black inline-flex items-center gap-1.5 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0" title="Bersihkan cache antrean offline IndexedDB lama (khusus PIN Master Owner)">
+                                <i class="fa-solid fa-broom text-rose-600 text-[10px] shrink-0"></i>
+                                <span>Bersihkan Cache IDB</span>
                             </button>
                         </div>
                     </div>
@@ -6837,22 +6845,48 @@
                                         <i class="fa-solid fa-xmark text-sm md:text-base"></i>
                                     </button>
                                 </div>
+                                <div id="qrisLockedAmount" class="hidden w-full max-w-md mb-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-black text-xs sm:text-sm tabular-nums shrink-0"></div>
                                 <div class="w-full flex-1 min-h-0 flex items-center justify-center rounded-xl md:rounded-2xl border border-slate-200 bg-white p-2 sm:p-4 md:p-6 mb-4 overflow-hidden shadow-inner">
                                     <img decoding="async" loading="lazy" id="modal-qris-full-img" src="qris-mainstay.png" alt="QRIS Full" class="w-[min(82vw,340px)] sm:w-[min(80vw,420px)] md:w-[min(74vw,560px)] lg:w-[min(70vw,660px)] xl:w-[min(64vw,740px)] max-h-[64dvh] md:max-h-[70dvh] lg:max-h-[74dvh] h-auto object-contain mx-auto">
+                                    <div id="qrisDynamicCanvasWrap" class="hidden flex items-center justify-center w-full"></div>
                                 </div>
+                                <code id="qrisPayloadDebug" class="hidden w-full max-w-md mb-2 text-[9px] font-mono text-slate-400 break-all"></code>
                                 <button type="button" onclick="tutupQrisFull()" class="w-full max-w-md min-h-[44px] bg-slate-900 hover:bg-slate-800 text-white py-2.5 md:py-3 rounded-xl text-xs md:text-sm font-bold transition shrink-0 cursor-pointer">Tutup</button>
                             </div>
                         </div>
 
                         <script>
-                            function bukaQrisFull(customSrc) {
+                            function bukaQrisFull(customSrc, grandTotal) {
+                                let resolvedTotal = Number(grandTotal || 0);
+                                if (!(resolvedTotal > 0)) {
+                                    const posTotEl = document.getElementById('pos-total-tagihan');
+                                    const digits = posTotEl ? String(posTotEl.textContent || '').replace(/[^\d]/g, '') : '';
+                                    resolvedTotal = digits ? Number(digits) : 0;
+                                }
+                                if (!customSrc && typeof window.openQrisModal === 'function') {
+                                    window.openQrisModal(resolvedTotal);
+                                    return;
+                                }
                                 const modal = document.getElementById('modal-qris-full');
                                 const imgEl = document.getElementById('modal-qris-full-img');
-                                if (imgEl && customSrc) imgEl.src = customSrc;
+                                const dynamicWrap = document.getElementById('qrisDynamicCanvasWrap');
+                                if (dynamicWrap) { dynamicWrap.innerHTML = ''; dynamicWrap.classList.add('hidden'); }
+                                if (imgEl) {
+                                    if (customSrc) imgEl.src = customSrc;
+                                    imgEl.classList.remove('hidden');
+                                }
                                 if(modal) { modal.classList.remove('hidden'); modal.classList.add('flex'); }
                             }
                             function tutupQrisFull() {
+                                if (typeof window.closeQrisModal === 'function') {
+                                    window.closeQrisModal();
+                                    return;
+                                }
                                 const modal = document.getElementById('modal-qris-full');
+                                const dynamicWrap = document.getElementById('qrisDynamicCanvasWrap');
+                                const debugEl = document.getElementById('qrisPayloadDebug');
+                                if (dynamicWrap) { dynamicWrap.innerHTML = ''; dynamicWrap.classList.add('hidden'); }
+                                if (debugEl) { debugEl.textContent = ''; debugEl.classList.add('hidden'); }
                                 if(modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); }
                             }
                             window.bukaQrisFull = bukaQrisFull;
