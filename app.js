@@ -871,69 +871,88 @@ window.hydrateMenuCatalogSWR = async (fromSwrBgMessage = false) => {
         }
     } catch (_) {}
 
-    try {
-        if (window._menusLiveLoadedFromRTDB && window._storeSettingsLoaded) return;
-        const bid = window.ACTIVE_BRANCH_ID || 'pusat';
-        const baseDbUrl = 'https://mainstay-pos-default-rtdb.asia-southeast1.firebasedatabase.app';
-        const prefix = bid === 'pusat' ? '' : `/branch_data/${encodeURIComponent(bid)}`;
+    if (window._menusLiveLoadedFromRTDB && window._storeSettingsLoaded) return;
+    const nowSwr = Date.now();
+    if (window._hydrateMenusCooldownUntil && nowSwr < window._hydrateMenusCooldownUntil) return;
+    if (window._hydrateMenusInFlight) return window._hydrateMenusInFlight;
+    if (window._lastHydrateMenusAt && (nowSwr - window._lastHydrateMenusAt) < 30000) return;
+    window._lastHydrateMenusAt = nowSwr;
 
-        // Jalankan seluruh hidrasi SWR secara paralel tanpa memblokir store_settings & kategori
-        const menusPromise = window._menusLiveLoadedFromRTDB
-            ? Promise.resolve(null)
-            : fetch(`${baseDbUrl}${prefix}/menus.json`, { method: 'GET' }).then(r => r.ok ? r.json() : null).catch(() => null);
-        const settingsPromise = window._storeSettingsLoaded
-            ? Promise.resolve(null)
-            : fetch(`${baseDbUrl}${prefix}/store_settings.json`).then(r => r.ok ? r.json() : null).catch(() => null);
-
-        const [rtdbMenusData, setVal] = await Promise.all([menusPromise, settingsPromise]);
-        if (rtdbMenusData && !window._menusLiveLoadedFromRTDB) {
-            window.applySwrCatalogMenusData(rtdbMenusData, fromSwrBgMessage);
+    const safeSwrJsonFetch = (url) => fetch(url, { method: 'GET' }).then(r => {
+        if (r.status === 429 || r.status === 403) {
+            window._hydrateMenusCooldownUntil = Date.now() + 120000;
+            return null;
         }
-        if (setVal && typeof setVal === 'object' && !window._storeSettingsLoaded) {
-            if (typeof window.applyStoreSettingsToUI === 'function') {
-                window.applyStoreSettingsToUI(setVal);
+        return r.ok ? r.json() : null;
+    }).catch(() => null);
+
+    window._hydrateMenusInFlight = (async () => {
+        try {
+            const bid = window.ACTIVE_BRANCH_ID || 'pusat';
+            const baseDbUrl = 'https://mainstay-pos-default-rtdb.asia-southeast1.firebasedatabase.app';
+            const prefix = bid === 'pusat' ? '' : `/branch_data/${encodeURIComponent(bid)}`;
+
+            // Jalankan seluruh hidrasi SWR secara paralel tanpa memblokir store_settings & kategori
+            const menusPromise = window._menusLiveLoadedFromRTDB
+                ? Promise.resolve(null)
+                : safeSwrJsonFetch(`${baseDbUrl}${prefix}/menus.json`);
+            const settingsPromise = window._storeSettingsLoaded
+                ? Promise.resolve(null)
+                : safeSwrJsonFetch(`${baseDbUrl}${prefix}/store_settings.json`);
+
+            const [rtdbMenusData, setVal] = await Promise.all([menusPromise, settingsPromise]);
+            if (rtdbMenusData && !window._menusLiveLoadedFromRTDB) {
+                window.applySwrCatalogMenusData(rtdbMenusData, fromSwrBgMessage);
             }
-        }
+            if (setVal && typeof setVal === 'object' && !window._storeSettingsLoaded) {
+                if (typeof window.applyStoreSettingsToUI === 'function') {
+                    window.applyStoreSettingsToUI(setVal);
+                }
+            }
 
-        if (!window._menusLiveLoadedFromRTDB) {
-            Promise.allSettled([
-                fetch(`${baseDbUrl}${prefix}/master_kategori.json`).then(r => r.ok ? r.json() : null),
-                fetch(`${baseDbUrl}${prefix}/master_topping.json`).then(r => r.ok ? r.json() : null),
-                fetch(`${baseDbUrl}${prefix}/master_varian.json`).then(r => r.ok ? r.json() : null),
-                fetch(`${baseDbUrl}${prefix}/categories.json`).then(r => r.ok ? r.json() : null)
-            ]).then(([katRes, topRes, varRes, catRes]) => {
-                if (katRes.status === 'fulfilled' && katRes.value && !window._menusLiveLoadedFromRTDB) {
-                    const rawKat = Array.isArray(katRes.value) ? katRes.value : Object.values(katRes.value);
-                    const cleanKat = rawKat.map(k => (k && typeof k === 'object') ? (k.name || k.nama || k.id) : k).filter(Boolean);
-                    if (cleanKat.length > 0 && (!window.masterKategori || window.masterKategori.length === 0)) {
-                        window.masterKategori = cleanKat;
-                        try { localStorage.setItem('master_kategori', JSON.stringify(cleanKat)); } catch (_) {}
-                        if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
+            if (!window._menusLiveLoadedFromRTDB && !(window._hydrateMenusCooldownUntil && Date.now() < window._hydrateMenusCooldownUntil)) {
+                Promise.allSettled([
+                    safeSwrJsonFetch(`${baseDbUrl}${prefix}/master_kategori.json`),
+                    safeSwrJsonFetch(`${baseDbUrl}${prefix}/master_topping.json`),
+                    safeSwrJsonFetch(`${baseDbUrl}${prefix}/master_varian.json`),
+                    safeSwrJsonFetch(`${baseDbUrl}${prefix}/categories.json`)
+                ]).then(([katRes, topRes, varRes, catRes]) => {
+                    if (katRes.status === 'fulfilled' && katRes.value && !window._menusLiveLoadedFromRTDB) {
+                        const rawKat = Array.isArray(katRes.value) ? katRes.value : Object.values(katRes.value);
+                        const cleanKat = rawKat.map(k => (k && typeof k === 'object') ? (k.name || k.nama || k.id) : k).filter(Boolean);
+                        if (cleanKat.length > 0 && (!window.masterKategori || window.masterKategori.length === 0)) {
+                            window.masterKategori = cleanKat;
+                            try { localStorage.setItem('master_kategori', JSON.stringify(cleanKat)); } catch (_) {}
+                            if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
+                        }
                     }
-                }
-                if (catRes.status === 'fulfilled' && catRes.value && !window._menusLiveLoadedFromRTDB) {
-                    const rawCat = Array.isArray(catRes.value) ? catRes.value : Object.values(catRes.value);
-                    const cleanCat = rawCat.map(c => (c && typeof c === 'object') ? (c.name || c.nama || c.id) : c).filter(Boolean);
-                    if (cleanCat.length > 0) {
-                        const mergedKat = [...new Set([...(window.masterKategori || []), ...cleanCat])];
-                        window.masterKategori = mergedKat;
-                        try { localStorage.setItem('master_kategori', JSON.stringify(mergedKat)); } catch (_) {}
-                        if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
+                    if (catRes.status === 'fulfilled' && catRes.value && !window._menusLiveLoadedFromRTDB) {
+                        const rawCat = Array.isArray(catRes.value) ? catRes.value : Object.values(catRes.value);
+                        const cleanCat = rawCat.map(c => (c && typeof c === 'object') ? (c.name || c.nama || c.id) : c).filter(Boolean);
+                        if (cleanCat.length > 0) {
+                            const mergedKat = [...new Set([...(window.masterKategori || []), ...cleanCat])];
+                            window.masterKategori = mergedKat;
+                            try { localStorage.setItem('master_kategori', JSON.stringify(mergedKat)); } catch (_) {}
+                            if (typeof window.renderClientKategoriButtons === 'function') window.renderClientKategoriButtons();
+                        }
                     }
-                }
-                if (topRes.status === 'fulfilled' && topRes.value && !window._menusLiveLoadedFromRTDB && (!window.masterTopping || window.masterTopping.length === 0)) {
-                    window.masterTopping = Array.isArray(topRes.value) ? topRes.value : Object.values(topRes.value);
-                    try { localStorage.setItem('master_topping', JSON.stringify(window.masterTopping)); } catch (_) {}
-                }
-                if (varRes.status === 'fulfilled' && varRes.value && !window._menusLiveLoadedFromRTDB && (!window.masterVarian || window.masterVarian.length === 0)) {
-                    window.masterVarian = Array.isArray(varRes.value) ? varRes.value : Object.values(varRes.value);
-                    try { localStorage.setItem('master_varian', JSON.stringify(window.masterVarian)); } catch (_) {}
-                }
-            }).catch(() => {});
+                    if (topRes.status === 'fulfilled' && topRes.value && !window._menusLiveLoadedFromRTDB && (!window.masterTopping || window.masterTopping.length === 0)) {
+                        window.masterTopping = Array.isArray(topRes.value) ? topRes.value : Object.values(topRes.value);
+                        try { localStorage.setItem('master_topping', JSON.stringify(window.masterTopping)); } catch (_) {}
+                    }
+                    if (varRes.status === 'fulfilled' && varRes.value && !window._menusLiveLoadedFromRTDB && (!window.masterVarian || window.masterVarian.length === 0)) {
+                        window.masterVarian = Array.isArray(varRes.value) ? varRes.value : Object.values(varRes.value);
+                        try { localStorage.setItem('master_varian', JSON.stringify(window.masterVarian)); } catch (_) {}
+                    }
+                }).catch(() => {});
+            }
+        } catch (err) {
+            // Fallback diam ke localStorage jika offline penuh dan belum pernah tercache SW
+        } finally {
+            window._hydrateMenusInFlight = null;
         }
-    } catch (err) {
-        // Fallback diam ke localStorage jika offline penuh dan belum pernah tercache SW
-    }
+    })();
+    return window._hydrateMenusInFlight;
 };
 
 window.bukaModalPwaInstallGuide = () => {
@@ -3003,17 +3022,35 @@ if (window.mainstayIndexedDB && typeof window.mainstayIndexedDB.getBranchStaff =
 // CLIENT-SIDE ERROR LOGGER & AUTO-REPORTER KE SERVER
 // ============================================================================
 window.clientErrorLogger = {
+    _isUploading: false,
+    _cooldownUntil: 0,
+    _recentKeys: new Map(),
+
     async logError(errorType, message, detail = {}) {
+        const msgStr = typeof message === 'string' ? message : (message?.message || JSON.stringify(message));
+        const msgLow = String(msgStr || '').toLowerCase();
+        // Cegah loop penulisan log jika error berasal dari rate-limit, kuota, atau kegagalan logger sendiri
+        if (msgLow.includes('rate exceeded') || msgLow.includes('too many requests') || msgLow.includes('resource-exhausted') || msgLow.includes('client_error_logs')) {
+            this._cooldownUntil = Date.now() + 300000;
+            return null;
+        }
+        const nowTs = Date.now();
+        const dedupeKey = `${errorType || 'CLIENT_RUNTIME_ERROR'}|${msgStr.slice(0, 120)}`;
+        const lastLoggedAt = this._recentKeys.get(dedupeKey) || 0;
+        if (nowTs - lastLoggedAt < 60000) return null;
+        if (this._recentKeys.size > 50) this._recentKeys.clear();
+        this._recentKeys.set(dedupeKey, nowTs);
+
         const errorItem = {
-            id: 'ERR_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+            id: 'ERR_' + nowTs + '_' + Math.random().toString(36).substr(2, 5),
             type: errorType || 'CLIENT_RUNTIME_ERROR',
-            message: typeof message === 'string' ? message : (message?.message || JSON.stringify(message)),
+            message: msgStr,
             stack: detail?.stack || (message instanceof Error ? message.stack : null),
             detail: detail,
             userAgent: navigator.userAgent,
             online: navigator.onLine,
-            timestamp: Date.now(),
-            dateStr: new Date().toISOString(),
+            timestamp: nowTs,
+            dateStr: new Date(nowTs).toISOString(),
             synced: false
         };
 
@@ -3037,7 +3074,9 @@ window.clientErrorLogger = {
     },
 
     async uploadLogsToServer() {
-        if (!navigator.onLine) return;
+        if (!navigator.onLine || this._isUploading) return;
+        if (this._cooldownUntil && Date.now() < this._cooldownUntil) return;
+        this._isUploading = true;
         try {
             let logs = [];
             if (window.mainstayIndexedDB) {
@@ -3049,9 +3088,10 @@ window.clientErrorLogger = {
                 } catch(e) {}
             }
 
-            const unSynced = logs.filter(l => !l.synced);
+            const unSynced = logs.filter(l => !l.synced).slice(0, 10);
             if (unSynced.length === 0) return;
 
+            let hitLimit = false;
             for (const log of unSynced) {
                 try {
                     if (typeof db !== 'undefined' && typeof set === 'function' && typeof ref === 'function') {
@@ -3065,15 +3105,25 @@ window.clientErrorLogger = {
                         await window.mainstayIndexedDB.deleteItem('client_error_logs', log.id);
                     }
                 } catch(uploadErr) {
+                    const errLow = String(uploadErr?.code || uploadErr?.message || uploadErr || '').toLowerCase();
+                    if (errLow.includes('rate') || errLow.includes('quota') || errLow.includes('resource-exhausted') || errLow.includes('permission') || errLow.includes('too many')) {
+                        this._cooldownUntil = Date.now() + 300000;
+                        hitLimit = true;
+                        break;
+                    }
                     console.warn('[Error Logger] Gagal upload log error:', uploadErr);
                 }
             }
 
-            try {
-                localStorage.removeItem('mainstay_client_error_logs');
-            } catch(e) {}
+            if (!hitLimit) {
+                try {
+                    localStorage.removeItem('mainstay_client_error_logs');
+                } catch(e) {}
+            }
         } catch(e) {
             console.warn('[Error Logger] uploadLogsToServer error:', e);
+        } finally {
+            this._isUploading = false;
         }
     }
 };
@@ -9798,12 +9848,16 @@ const initFirebaseListeners = () => {
         let combined = {};
         if (Object.keys(rtdbData).length > 0) {
             combined = { ...rtdbData };
+            const canCleanupDummy = currentRole !== 'customer' && !window._dummyMenusCleanedThisSession;
             dummyKeys.forEach(k => {
                 if (combined[k]) {
                     delete combined[k];
-                    try { remove(ref(db, `menus/${k}`)).catch(() => {}); } catch(e) {}
+                    if (canCleanupDummy) {
+                        try { remove(ref(db, `menus/${k}`)).catch(() => {}); } catch(e) {}
+                    }
                 }
             });
+            if (canCleanupDummy) window._dummyMenusCleanedThisSession = true;
         }
         if (Array.isArray(deletedMenuKeys)) {
             deletedMenuKeys.forEach(k => delete combined[k]);
@@ -10060,13 +10114,14 @@ const initFirebaseListeners = () => {
     window.enforceAllExpiredMemberPoints = (membersMap) => {
         if (!membersMap || typeof membersMap !== 'object') return 0;
         const now = Date.now();
-        if (window._pointsExpiryLastSweepAt && (now - window._pointsExpiryLastSweepAt) < 15000) return 0;
+        if (window._pointsExpiryLastSweepAt && (now - window._pointsExpiryLastSweepAt) < 60000) return 0;
         window._pointsExpiryLastSweepAt = now;
+        const canPersistToDb = currentRole === 'kasir' || currentRole === 'owner';
         let resetCount = 0;
         Object.entries(membersMap).forEach(([k, m]) => {
-            if (window.enforceMemberPointsExpiry(m, k, { persist: true })) resetCount++;
+            if (window.enforceMemberPointsExpiry(m, k, { persist: canPersistToDb })) resetCount++;
         });
-        if (resetCount > 0 && typeof window.tampilkanNotifikasi === 'function') {
+        if (resetCount > 0 && canPersistToDb && typeof window.tampilkanNotifikasi === 'function') {
             window.tampilkanNotifikasi(`${resetCount} member direset poinnya karena melewati batas masa berlaku.`, 'info', 4000);
         }
         return resetCount;
@@ -10377,11 +10432,15 @@ window.initBackOfficeFirebaseListeners = () => {
     if (!window._ordersResumeSyncBound) {
         window._ordersResumeSyncBound = true;
         window._lastOrdersResumeSyncMs = 0;
+        window._ordersResumeCooldownUntil = 0;
+        window._isOrdersResumeSyncing = false;
         document.addEventListener('visibilitychange', async () => {
-            if (document.hidden || !navigator.onLine) return;
+            if (document.hidden || !navigator.onLine || window._isOrdersResumeSyncing) return;
             const nowMs = Date.now();
-            if (nowMs - (window._lastOrdersResumeSyncMs || 0) < 8000) return;
+            if (window._ordersResumeCooldownUntil && nowMs < window._ordersResumeCooldownUntil) return;
+            if (nowMs - (window._lastOrdersResumeSyncMs || 0) < 15000) return;
             window._lastOrdersResumeSyncMs = nowMs;
+            window._isOrdersResumeSyncing = true;
             try {
                 if (typeof goOnline === 'function' && db) goOnline(db);
             } catch (_) {}
@@ -10391,7 +10450,14 @@ window.initBackOfficeFirebaseListeners = () => {
                     const mergedLatest = { ...(window.globalOrders || globalOrders || {}), ...(snap.val() || {}) };
                     handleOrdersSnapshot({ exists: () => true, val: () => mergedLatest });
                 }
-            } catch (_) {}
+            } catch (syncErr) {
+                const sLow = String(syncErr?.code || syncErr?.message || '').toLowerCase();
+                if (sLow.includes('rate') || sLow.includes('quota') || sLow.includes('too many') || sLow.includes('resource-exhausted')) {
+                    window._ordersResumeCooldownUntil = Date.now() + 60000;
+                }
+            } finally {
+                window._isOrdersResumeSyncing = false;
+            }
         });
     }
 
@@ -11122,10 +11188,16 @@ window.renderPromoBestsellerCarousel = () => {
         const clickAction = isClosed ? "window.tokoSedangTutupAlert()" : `bukaModalDetail('${key}')`;
         const imgPriority = idx < 2 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
 
+        const escPromoHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const safePromoImg = escPromoHtml(/^https?:|^data:image\/(png|jpe?g|webp|gif);|^[./a-zA-Z0-9_-]+/i.test(imgUrl) ? imgUrl : 'logo-192.png');
+        const safePromoName = escPromoHtml(menu.name || '');
+        const safePromoCat = escPromoHtml(menu.category || 'Menu');
+        const safePromoDesc = escPromoHtml(menu.description || 'Pilihan favorit segar & nikmat');
+
         let discountTag = '';
         if (hasDiscount) {
             const hematNominal = Number(menu.price) - effPrice;
-            const label = menu.promoLabel || (menu.discountPercent ? `-${menu.discountPercent}%` : `Hemat Rp ${hematNominal.toLocaleString('id-ID')}`);
+            const label = escPromoHtml(menu.promoLabel || (menu.discountPercent ? `-${menu.discountPercent}%` : `Hemat Rp ${hematNominal.toLocaleString('id-ID')}`));
             discountTag = `
                 <span class="absolute top-2 left-2 bg-gradient-to-r from-rose-600 to-amber-500 text-white text-[9px] font-black px-2 py-0.5 rounded-lg shadow-sm z-10 flex items-center gap-1 uppercase tracking-wider">
                     <i class="fa-solid fa-tag text-[8px]"></i> ${label}
@@ -11156,15 +11228,15 @@ window.renderPromoBestsellerCarousel = () => {
             <div onclick="${clickAction}" style="--card-delay: ${promoDelay}ms;" class="promo-carousel-card card-motion w-48 sm:w-52 shrink-0 bg-white rounded-2xl p-2.5 shadow-sm border border-amber-100/90 flex flex-col justify-between cursor-pointer group select-none">
                 <div>
                     <div class="w-full aspect-[4/3] bg-slate-100 rounded-xl overflow-hidden relative mb-2">
-                        <img src="${imgUrl}" alt="${menu.name}" ${imgPriority} decoding="async" onload="this.classList.add('is-loaded')" onerror="this.src='logo-192.png';this.classList.add('is-loaded')" class="smooth-img w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
+                        <img src="${safePromoImg}" alt="${safePromoName}" ${imgPriority} decoding="async" onload="this.classList.add('is-loaded')" onerror="this.src='logo-192.png';this.classList.add('is-loaded')" class="smooth-img w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
                         ${discountTag}
                         ${bestSellerTag}
                         ${isClosed ? '<span class="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center text-white text-[10px] font-black"><i class="fa-solid fa-lock mr-1"></i> Tutup</span>' : ''}
                     </div>
                     <div class="px-1">
-                        <span class="text-[9px] font-bold text-amber-600 uppercase tracking-wider">${menu.category || 'Menu'}</span>
-                        <h4 class="text-xs font-black text-slate-800 leading-tight line-clamp-1 mt-0.5 mb-1">${menu.name}</h4>
-                        <p class="text-[9px] text-slate-500 font-medium line-clamp-1 mb-2">${menu.description || 'Pilihan favorit segar & nikmat'}</p>
+                        <span class="text-[9px] font-bold text-amber-600 uppercase tracking-wider">${safePromoCat}</span>
+                        <h4 class="text-xs font-black text-slate-800 leading-tight line-clamp-1 mt-0.5 mb-1">${safePromoName}</h4>
+                        <p class="text-[9px] text-slate-500 font-medium line-clamp-1 mb-2">${safePromoDesc}</p>
                     </div>
                 </div>
                 <div class="px-1 pt-1.5 border-t border-slate-100 flex items-center justify-between mt-auto">
@@ -14843,6 +14915,12 @@ window.renderCustomerOrderHub = () => {
                                 <span>Butuh tambahan waktu? (+3 menit)</span>
                             </button>
                         ` : ''}
+                        ${isWaitingPay ? `
+                            <button type="button" onclick="window.batalkanPesananCustomer('${safeOid}')" class="w-full min-h-[34px] rounded-lg bg-white hover:bg-rose-50 active:scale-[0.98] border border-rose-200 hover:border-rose-300 text-rose-700 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition">
+                                <i class="fa-solid fa-ban text-[10px]"></i>
+                                <span>Batalkan Pesanan</span>
+                            </button>
+                        ` : ''}
                     </div>
                 ` : ''}
 
@@ -15091,6 +15169,144 @@ window.perpanjangWaktuBayarCustomer = async (orderId) => {
         window.showNotification('Tambahan waktu +3 menit berhasil diberikan.', 'success');
     }
     if (typeof window.renderCustomerOrderHub === 'function') window.renderCustomerOrderHub();
+};
+
+window.batalkanPesananCustomer = async (orderId) => {
+    const oid = String(orderId || '').trim();
+    if (!oid) return;
+    const myDevId = window.getOrCreateOrderDeviceId();
+    const list = window.getCustomerTrackedOrders();
+    const target = list.find(o => o && (o.orderId === oid || o.id === oid));
+    if (!target || (target.deviceId && target.deviceId !== myDevId)) return;
+
+    const isDoneStLocal = (s) => {
+        const st = String(s || '').toLowerCase().trim();
+        return (typeof window.isSelesaiStatus === 'function' ? window.isSelesaiStatus(st) : false)
+            || st === 'selesai' || st === 'completed' || st === 'siap' || st === 'ready' || st === 'done' || st === 'lunas' || st.includes('selesai');
+    };
+    const isProcStLocal = (s) => {
+        const st = String(s || '').toLowerCase().trim();
+        return (typeof window.isProsesStatus === 'function' ? window.isProsesStatus(st) : false)
+            || st === 'proses' || st === 'dapur' || st === 'masak';
+    };
+    const isCancelStLocal = (s) => {
+        const st = String(s || '').toLowerCase().trim();
+        return st === 'batal' || st === 'dibatalkan' || st === 'cancelled' || st === 'canceled';
+    };
+
+    const stNow = String(target.status || '').toLowerCase().trim();
+    if (isCancelStLocal(stNow) || isDoneStLocal(stNow) || isProcStLocal(stNow)) {
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi('Pesanan ini sudah diproses atau tidak dapat dibatalkan.', 'warning');
+        }
+        return;
+    }
+
+    const doCancel = async () => {
+        const fbKey = String(target.firebaseKey || target.orderId || oid);
+        // Verifikasi ulang ke server bila online agar tidak membatalkan pesanan yang baru saja diterima kasir
+        if (navigator.onLine && window.isAppOnline !== false && typeof db !== 'undefined' && db && typeof get === 'function' && typeof ref === 'function') {
+            try {
+                const snap = await get(ref(db, `orders/${fbKey}`));
+                if (snap && snap.exists()) {
+                    const remote = snap.val() || {};
+                    const remSt = String(remote.status || '').toLowerCase().trim();
+                    const remIsPre = Boolean(remote.isPreOrder || remSt === 'preorder' || target.isPreOrder);
+                    const remStillWaiting = remSt !== '' && !isDoneStLocal(remSt) && !isProcStLocal(remSt) && !isCancelStLocal(remSt)
+                        && (remote.isPaid === false || String(remote.paymentStatus || '').toLowerCase() === 'menunggu_konfirmasi' || (remIsPre && remote.preOrderPaymentConfirmed === false));
+                    if (!remStillWaiting && (isDoneStLocal(remSt) || isProcStLocal(remSt) || remote.isPaid === true)) {
+                        if (typeof window.tampilkanNotifikasi === 'function') {
+                            window.tampilkanNotifikasi('Pesanan sudah diterima/diverifikasi kasir dan tidak bisa dibatalkan.', 'warning');
+                        }
+                        if (typeof window.cekUlangStatusTrackedOrder === 'function') {
+                            window.cekUlangStatusTrackedOrder(oid);
+                        }
+                        return;
+                    }
+                    if (isCancelStLocal(remSt)) {
+                        if (typeof window.cekUlangStatusTrackedOrder === 'function') {
+                            window.cekUlangStatusTrackedOrder(oid);
+                        }
+                        return;
+                    }
+                }
+            } catch (_) {}
+        }
+
+        const nowMs = Date.now();
+        const isPreOrd = Boolean(target.isPreOrder || stNow === 'preorder');
+        const cancelPayload = {
+            status: 'batal',
+            paymentStatus: 'dibatalkan_pelanggan',
+            cancelReason: 'Dibatalkan oleh pelanggan saat verifikasi pembayaran',
+            cancelledBy: 'customer',
+            cancelledAt: nowMs,
+            updatedAt: nowMs
+        };
+        if (isPreOrd) {
+            cancelPayload.isPreOrderCancelled = true;
+        }
+
+        // Lepas listener real-time pesanan agar tidak memicu callback ulang
+        if (window._customerOrderListeners && window._customerOrderListeners.has(fbKey)) {
+            try {
+                const u = window._customerOrderListeners.get(fbKey);
+                if (typeof u === 'function') u();
+                window._customerOrderListeners.delete(fbKey);
+            } catch (_) {}
+        }
+
+        const nextTracked = window.getCustomerTrackedOrders().map(o => (
+            o && (o.orderId === oid || o.id === oid || o.firebaseKey === fbKey)
+                ? { ...o, ...cancelPayload }
+                : o
+        ));
+        if (typeof window.saveCustomerTrackedOrdersList === 'function') {
+            window.saveCustomerTrackedOrdersList(nextTracked);
+        }
+
+        if (globalOrders && typeof globalOrders === 'object') {
+            Object.values(globalOrders).forEach(o => {
+                if (o && (o.orderId === oid || o.id === oid || o.firebaseKey === fbKey)) {
+                    Object.assign(o, cancelPayload);
+                }
+            });
+        }
+        try {
+            let savedOffline = window.safeStorageGetJson('mainstay_offline_orders', []);
+            if (Array.isArray(savedOffline)) {
+                savedOffline = savedOffline.map(o => (o && (o.orderId === oid || o.id === oid || o.firebaseKey === fbKey)) ? { ...o, ...cancelPayload } : o);
+                localStorage.setItem('mainstay_offline_orders', JSON.stringify(savedOffline));
+            }
+        } catch (_) {}
+
+        try {
+            if (navigator.onLine && typeof db !== 'undefined' && db && typeof update === 'function' && typeof ref === 'function') {
+                await update(ref(db, `orders/${fbKey}`), cancelPayload);
+            }
+        } catch (_) {}
+
+        if (typeof window.renderCustomerOrderHub === 'function') window.renderCustomerOrderHub();
+        if (typeof window.renderKasirOrders === 'function' && currentRole === 'kasir') window.renderKasirOrders();
+        if (typeof window.tampilkanNotifikasi === 'function') {
+            window.tampilkanNotifikasi(`Pesanan #${oid} berhasil dibatalkan.`, 'info');
+        }
+    };
+
+    if (typeof window.tampilkanKonfirmasiGlobal === 'function') {
+        window.tampilkanKonfirmasiGlobal({
+            title: 'Batalkan Pesanan?',
+            message: `Yakin ingin membatalkan pesanan #${oid} yang sedang menunggu verifikasi pembayaran?`,
+            subtext: 'Anda tetap dapat memesan ulang lewat tombol Pesan Ulang.',
+            icon: 'fa-ban',
+            confirmText: 'Ya, Batalkan',
+            cancelText: 'Lanjutkan Pesanan',
+            isDanger: true,
+            onConfirm: doCancel
+        });
+    } else {
+        await doCancel();
+    }
 };
 
 window.isNonTunaiPayMethod = (method) => {
@@ -23063,8 +23279,43 @@ window.previewFotoKaryawan = async (input) => {
     }
 };
 
+window.validateSafeImageFile = async (file, maxSizeMb = 2) => {
+    if (!file) return { ok: false, error: 'File tidak ditemukan.' };
+    const allowedMimes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+    const allowedExts = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
+    const maxBytes = maxSizeMb * 1024 * 1024;
+    if (file.size > maxBytes) {
+        return { ok: false, error: `Ukuran gambar maksimal ${maxSizeMb}MB!` };
+    }
+    const mime = String(file.type || '').toLowerCase().trim();
+    const nameParts = String(file.name || '').toLowerCase().split('.');
+    const ext = nameParts.length > 1 ? nameParts.pop() : '';
+    if (!allowedMimes.has(mime) || (ext && !allowedExts.has(ext))) {
+        return { ok: false, error: 'Format file tidak diizinkan. Gunakan JPG, PNG, WebP, atau GIF (bukan SVG/HTML/EXE).' };
+    }
+    try {
+        const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+        const isJpeg = header.length >= 3 && header[0] === 0xFF && header[1] === 0xD8 && header[2] === 0xFF;
+        const isPng = header.length >= 8 && header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4E && header[3] === 0x47 && header[4] === 0x0D && header[5] === 0x0A && header[6] === 0x1A && header[7] === 0x0A;
+        const isGif = header.length >= 4 && header[0] === 0x47 && header[1] === 0x49 && header[2] === 0x46 && header[3] === 0x38;
+        const isWebp = header.length >= 12 && header[0] === 0x52 && header[1] === 0x49 && header[2] === 0x46 && header[3] === 0x46 && header[8] === 0x57 && header[9] === 0x45 && header[10] === 0x42 && header[11] === 0x50;
+        if (!isJpeg && !isPng && !isGif && !isWebp) {
+            return { ok: false, error: 'Isi file bukan gambar asli yang valid.' };
+        }
+    } catch (_) {
+        return { ok: false, error: 'Gagal memvalidasi file gambar.' };
+    }
+    return { ok: true };
+};
+
 window.previewFotoStaffModal = async (input) => {
     if (input.files && input.files[0]) {
+        const check = await window.validateSafeImageFile(input.files[0], 3);
+        if (!check.ok) {
+            alert(check.error);
+            input.value = '';
+            return;
+        }
         const result = await window.resizeStaffAvatarFile(input.files[0], 240);
         const preview = document.getElementById('modal-staff-avatar-preview');
         if (preview) preview.src = result;
@@ -23477,8 +23728,15 @@ window.hapusStaffDariModal = () => {
 };
 
 // 1B. Fungsi Konverter Foto Master Owner
-window.previewFotoOwner = (input) => {
+window.previewFotoOwner = async (input) => {
     if (input.files && input.files[0]) {
+        const file = input.files[0];
+        const check = typeof window.validateSafeImageFile === 'function' ? await window.validateSafeImageFile(file, 3) : { ok: true };
+        if (!check.ok) {
+            alert(check.error);
+            input.value = '';
+            return;
+        }
         const reader = new FileReader();
         reader.onload = (e) => {
             const preview = document.getElementById('img-preview-owner');
@@ -23486,7 +23744,7 @@ window.previewFotoOwner = (input) => {
             const dataEl = document.getElementById('fm-owner-photo-data');
             if (dataEl) dataEl.value = e.target.result;
         };
-        reader.readAsDataURL(input.files[0]);
+        reader.readAsDataURL(file);
     }
 };
 
@@ -24548,8 +24806,8 @@ window.bukaDetailOwner = (key) => {
                     </div>
                     <div class="p-2.5 bg-slate-50 border border-slate-100 rounded-lg">
                         <span class="text-slate-500 font-bold block mb-1"><i class="fa-solid fa-location-dot w-5 text-center text-red-500"></i> Alamat & Kontak</span>
-                        <span class="font-medium text-slate-700 text-xs leading-relaxed block">${o.address || 'Belum ada data alamat'}</span>
-                        <span class="font-medium text-slate-700 text-xs leading-relaxed block mt-1"><i class="fa-brands fa-whatsapp text-green-500 mr-1"></i> ${o.wa || 'Belum ada no WA'}</span>
+                        <span class="font-medium text-slate-700 text-xs leading-relaxed block">${String(o.address || 'Belum ada data alamat').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>
+                        <span class="font-medium text-slate-700 text-xs leading-relaxed block mt-1"><i class="fa-brands fa-whatsapp text-green-500 mr-1"></i> ${String(o.wa || 'Belum ada no WA').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>
                     </div>
                 </div>
                 ${btnWa}
@@ -31842,7 +32100,12 @@ window.renderVoucherList = () => {
     const wadah = document.getElementById('list-manajemen-voucher');
     if (!wadah) return;
 
-    onValue(ref(db, 'vouchers'), (snapshot) => {
+    if (typeof window._voucherListListenerUnsub === 'function') {
+        try { window._voucherListListenerUnsub(); } catch (_) {}
+        window._voucherListListenerUnsub = null;
+    }
+
+    window._voucherListListenerUnsub = onValue(ref(db, 'vouchers'), (snapshot) => {
         wadah.innerHTML = '';
         if (!snapshot.exists()) {
             wadah.innerHTML = `
@@ -36427,11 +36690,13 @@ window.resetSlideCarouselDefault = () => {
     }
 };
 
-window.handleUploadLogoToko = (event) => {
+window.handleUploadLogoToko = async (event) => {
     const file = event.target.files[0];
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-        alert("Ukuran gambar logo maksimal 2MB!");
+    const check = typeof window.validateSafeImageFile === 'function' ? await window.validateSafeImageFile(file, 2) : { ok: file.size <= 2 * 1024 * 1024, error: 'Ukuran gambar logo maksimal 2MB!' };
+    if (!check.ok) {
+        alert(check.error);
+        event.target.value = '';
         return;
     }
     const reader = new FileReader();
@@ -36453,11 +36718,13 @@ window.resetLogoTokoDefault = () => {
     if (preview) preview.src = defaultLogo;
 };
 
-window.handleUploadReceiptLogo = (input) => {
+window.handleUploadReceiptLogo = async (input) => {
     if (!input || !input.files || !input.files[0]) return;
     const file = input.files[0];
-    if (file.size > 2 * 1024 * 1024) {
-        alert("Ukuran logo struk maksimal 2MB!");
+    const check = typeof window.validateSafeImageFile === 'function' ? await window.validateSafeImageFile(file, 2) : { ok: file.size <= 2 * 1024 * 1024, error: 'Ukuran logo struk maksimal 2MB!' };
+    if (!check.ok) {
+        alert(check.error);
+        input.value = '';
         return;
     }
     const reader = new FileReader();
@@ -36479,11 +36746,13 @@ window.resetReceiptLogoDefault = () => {
     if (preview) preview.src = defaultLogo;
 };
 
-window.handleUploadSlideImage = (event, index) => {
+window.handleUploadSlideImage = async (event, index) => {
     const file = event.target.files[0];
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-        alert("Ukuran gambar slide maksimal 3MB!");
+    const check = typeof window.validateSafeImageFile === 'function' ? await window.validateSafeImageFile(file, 3) : { ok: file.size <= 3 * 1024 * 1024, error: 'Ukuran gambar slide maksimal 3MB!' };
+    if (!check.ok) {
+        alert(check.error);
+        event.target.value = '';
         return;
     }
     const reader = new FileReader();

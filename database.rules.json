@@ -1,0 +1,98 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "menus": {
+      ".read": true,
+      ".write": "auth != null"
+    },
+    "store_settings": {
+      ".read": true,
+      ".write": "auth != null"
+    },
+    "orders": {
+      ".indexOn": ["timestamp", "status", "deviceId"],
+      ".read": true,
+      "$orderId": {
+        ".write": "(!data.exists() && newData.hasChildren(['orderId', 'items', 'total', 'timestamp']) && newData.child('total').isNumber() && newData.child('total').val() >= 0 && newData.child('total').val() <= 200000000 && newData.child('timestamp').isNumber()) || auth != null",
+        ".validate": "newData.hasChildren(['orderId', 'total', 'timestamp']) && newData.child('orderId').isString() && newData.child('orderId').val().length <= 64"
+      }
+    },
+    "branch_data": {
+      "$branchId": {
+        "menus": {
+          ".read": true,
+          ".write": "auth != null"
+        },
+        "store_settings": {
+          ".read": true,
+          ".write": "auth != null"
+        },
+        "orders": {
+          ".indexOn": ["timestamp", "status", "deviceId"],
+          ".read": true,
+          "$orderId": {
+            ".write": "(!data.exists() && newData.hasChildren(['orderId', 'items', 'total', 'timestamp']) && newData.child('total').isNumber() && newData.child('total').val() >= 0 && newData.child('total').val() <= 200000000 && newData.child('timestamp').isNumber()) || auth != null",
+            ".validate": "newData.hasChildren(['orderId', 'total', 'timestamp']) && newData.child('orderId').isString() && newData.child('orderId').val().length <= 64"
+          }
+        },
+        "members": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        },
+        "non_members": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        },
+        "staff": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        },
+        "stock_movements": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        },
+        "activity_logs": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        },
+        "attendance": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        }
+      }
+    },
+    "members": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "non_members": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "staff": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "master_owner": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "stock_movements": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "activity_logs": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "attendance": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "backup_metadata": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    }
+  }
+}
