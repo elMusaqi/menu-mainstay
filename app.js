@@ -7417,10 +7417,15 @@ window.generateDailyOrderId = (channelType = 'CSH') => {
     return `${prefix}-${ddmm}${seqStr}`;
 };
 
-// Selesaikan bentrok kode pesanan dengan nomor urut harian berikutnya (tanpa akhiran acak)
-window.resolveNextAvailableOrderId = async (candidateId, { isSameOrder = null, maxAttempts = 25 } = {}) => {
+// Selesaikan bentrok kode pesanan dengan nomor urut harian berikutnya (tanpa akhiran acak, cepat tanpa menunda kirim ke kasir)
+window.resolveNextAvailableOrderId = async (candidateId, { isSameOrder = null, maxAttempts = 4 } = {}) => {
     const cleanCandidate = String(candidateId || '').trim().toUpperCase();
-    const firstSnap = await get(ref(db, `orders/${cleanCandidate}`));
+    const withTimeout = (promise, ms) => Promise.race([
+        promise,
+        new Promise(resolve => setTimeout(() => resolve(null), ms))
+    ]);
+
+    const firstSnap = await withTimeout(get(ref(db, `orders/${cleanCandidate}`)), 1200).catch(() => null);
     if (!firstSnap || !firstSnap.exists()) {
         return cleanCandidate;
     }
@@ -7436,9 +7441,23 @@ window.resolveNextAvailableOrderId = async (candidateId, { isSameOrder = null, m
     const ddmm = partsMatch ? partsMatch[2] : ddmmFallback;
     let maxSeq = partsMatch ? (parseInt(partsMatch[3], 10) || 0) : 0;
 
-    // Satu query ringan untuk melompat langsung ke urutan harian tertinggi di server
+    // Evaluasi memori lokal terlebih dahulu (instan)
+    const checkLocal = (ord) => {
+        if (!ord) return;
+        const idText = String(ord.orderId || ord.id || '');
+        const m = idText.match(/^[A-Z0-9]{3}-(\d{4})(\d{3})(?:-[A-Z0-9-]+)?$/i);
+        if (m && m[1] === ddmm) {
+            const s = parseInt(m[2], 10);
+            if (!isNaN(s) && s > maxSeq) maxSeq = s;
+        }
+    };
+    if (window.globalOrders && typeof window.globalOrders === 'object') {
+        Object.values(window.globalOrders).forEach(checkLocal);
+    }
+
+    // Satu query ringan berbatas waktu untuk melompat ke urutan harian tertinggi di server
     try {
-        const recentSnap = await get(query(ref(db, 'orders'), orderByChild('timestamp'), limitToLast(200)));
+        const recentSnap = await withTimeout(get(query(ref(db, 'orders'), orderByChild('timestamp'), limitToLast(60))), 1200);
         if (recentSnap && recentSnap.exists()) {
             recentSnap.forEach((child) => {
                 const k = String(child.key || '');
@@ -7453,31 +7472,18 @@ window.resolveNextAvailableOrderId = async (candidateId, { isSameOrder = null, m
         }
     } catch (_) {}
 
-    // Evaluasi juga memori lokal/offline bila lebih tinggi
-    const checkLocal = (ord) => {
-        if (!ord) return;
-        const idText = String(ord.orderId || ord.id || '');
-        const m = idText.match(/^[A-Z0-9]{3}-(\d{4})(\d{3})(?:-[A-Z0-9-]+)?$/i);
-        if (m && m[1] === ddmm) {
-            const s = parseInt(m[2], 10);
-            if (!isNaN(s) && s > maxSeq) maxSeq = s;
-        }
-    };
-    if (window.globalOrders && typeof window.globalOrders === 'object') {
-        Object.values(window.globalOrders).forEach(checkLocal);
-    }
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const cappedAttempts = Math.max(1, Math.min(Number(maxAttempts) || 4, 5));
+    for (let attempt = 1; attempt <= cappedAttempts; attempt++) {
         const seqNum = maxSeq + attempt;
         const nextId = `${prefix}-${ddmm}${String(seqNum).padStart(3, '0')}`;
-        const snap = await get(ref(db, `orders/${nextId}`));
+        const snap = await withTimeout(get(ref(db, `orders/${nextId}`)), 800).catch(() => null);
         if (!snap || !snap.exists()) {
             return nextId;
         }
     }
 
     // Fallback aman tetap berurutan tanpa huruf acak
-    return `${prefix}-${ddmm}${String(maxSeq + maxAttempts + 1).padStart(3, '0')}`;
+    return `${prefix}-${ddmm}${String(maxSeq + cappedAttempts + 1).padStart(3, '0')}`;
 };
 
 // Deduplikasi bersama agar setiap pesanan hanya memicu 1 notifikasi sistem ("Pesanan Masuk!")
@@ -10255,43 +10261,64 @@ window.initBackOfficeFirebaseListeners = () => {
         } catch (e) {}
 
         const newOrderCount = Object.keys(merged).length;
-        
-        // Logika untuk mendeteksi pesanan baru tanpa duplikasi (mendukung kanal Grab/GoFood/Shopee & Pre-Order)
-        window._notifiedOrderIds = window._notifiedOrderIds || new Set();
-        if (!isInitialLoad && newOrderCount > lastOrderCount && currentRole === 'kasir') {
-            const newIncoming = Object.entries(merged)
-                .filter(([k, o]) => {
-                    if (!o) return false;
-                    const uid = String((o.id || o.orderId) || k);
-                    if (window._notifiedOrderIds.has(uid)) return false;
-                    const stLow = String(o.status || '').toLowerCase().trim();
-                    return (typeof window.isPendingStatus === 'function' ? window.isPendingStatus(stLow) : (stLow === 'pending' || stLow === 'masuk' || stLow === 'baru')) || stLow === 'preorder';
-                })
-                .sort((a, b) => (Number(b[1]?.timestamp || 0) - Number(a[1]?.timestamp || 0)));
 
-            const latestEntry = newIncoming[0];
-            if (latestEntry) {
-                const [latestOrderKey, latestOrder] = latestEntry;
-                const uniqueOrderId = String((latestOrder && (latestOrder.id || latestOrder.orderId)) || latestOrderKey);
-                window._notifiedOrderIds.add(uniqueOrderId);
-                const latestStLow = String(latestOrder?.status || '').toLowerCase().trim();
-                const isPreIncoming = Boolean(latestOrder && (latestOrder.isPreOrder || latestStLow === 'preorder' || latestOrder.pickupDate || String(latestOrder.metode || '').toLowerCase().includes('preorder')));
-                const detectedCh = typeof window.detectMerchantOrderChannel === 'function'
-                    ? window.detectMerchantOrderChannel(latestOrder, uniqueOrderId)
-                    : 'lainnya';
-                const isMerchantCh = (detectedCh === 'grab' || detectedCh === 'gofood' || detectedCh === 'shopee' || detectedCh === 'self');
-                const orderForToast = (latestOrder && typeof latestOrder === 'object')
-                    ? { ...latestOrder, _rtdbKey: latestOrderKey, key: latestOrder.key || latestOrderKey }
-                    : latestOrder;
-                if (typeof window.tampilkanToastPesananBaru === 'function') {
-                    window.tampilkanToastPesananBaru(orderForToast);
-                } else if (isMerchantCh && typeof window.playMerchantOrderSound === 'function') {
-                    window.playMerchantOrderSound(detectedCh);
-                } else if (isPreIncoming && typeof window.playPreOrderNewSound === 'function') {
-                    window.playPreOrderNewSound();
-                } else if (typeof window.playOrderNotificationSound === 'function') {
-                    window.playOrderNotificationSound();
+        // Deteksi pesanan baru berbasis Set ID/key (tetap akurat walau jumlah snapshot sudah mencapai batas limitToLast 400)
+        window._seenRemoteOrderKeys = window._seenRemoteOrderKeys || new Set();
+        window._notifiedOrderIds = window._notifiedOrderIds || new Set();
+        const isStaffOrOwnerNow = (typeof window.isKasirOrOwnerSession === 'function' && window.isKasirOrOwnerSession())
+            || currentRole === 'kasir' || currentRole === 'owner';
+        let hasBrandNewIncoming = false;
+
+        if (isInitialLoad) {
+            Object.entries(merged).forEach(([k, o]) => {
+                window._seenRemoteOrderKeys.add(k);
+                const uid = String((o && (o.id || o.orderId)) || k);
+                if (uid) window._seenRemoteOrderKeys.add(uid);
+            });
+        } else {
+            const newIncoming = [];
+            Object.entries(merged).forEach(([k, o]) => {
+                if (!o || typeof o !== 'object') return;
+                const uid = String((o.id || o.orderId) || k);
+                const alreadySeen = window._seenRemoteOrderKeys.has(k) || (uid && window._seenRemoteOrderKeys.has(uid));
+                window._seenRemoteOrderKeys.add(k);
+                if (uid) window._seenRemoteOrderKeys.add(uid);
+                if (alreadySeen) return;
+                if (window._notifiedOrderIds.has(uid)) return;
+                const stLow = String(o.status || '').toLowerCase().trim();
+                const isIncoming = (typeof window.isPendingStatus === 'function'
+                    ? window.isPendingStatus(stLow)
+                    : (stLow === 'pending' || stLow === 'masuk' || stLow === 'baru')) || stLow === 'preorder';
+                if (isIncoming) {
+                    newIncoming.push([k, o]);
                 }
+            });
+
+            if (newIncoming.length > 0 && isStaffOrOwnerNow) {
+                hasBrandNewIncoming = true;
+                newIncoming.sort((a, b) => (Number(a[1]?.timestamp || 0) - Number(b[1]?.timestamp || 0)));
+                newIncoming.forEach(([incomingKey, incomingOrder]) => {
+                    const uniqueOrderId = String((incomingOrder && (incomingOrder.id || incomingOrder.orderId)) || incomingKey);
+                    window._notifiedOrderIds.add(uniqueOrderId);
+                    const latestStLow = String(incomingOrder?.status || '').toLowerCase().trim();
+                    const isPreIncoming = Boolean(incomingOrder && (incomingOrder.isPreOrder || latestStLow === 'preorder' || incomingOrder.pickupDate || String(incomingOrder.metode || '').toLowerCase().includes('preorder')));
+                    const detectedCh = typeof window.detectMerchantOrderChannel === 'function'
+                        ? window.detectMerchantOrderChannel(incomingOrder, uniqueOrderId)
+                        : 'lainnya';
+                    const isMerchantCh = (detectedCh === 'grab' || detectedCh === 'gofood' || detectedCh === 'shopee' || detectedCh === 'self');
+                    const orderForToast = (incomingOrder && typeof incomingOrder === 'object')
+                        ? { ...incomingOrder, _rtdbKey: incomingKey, key: incomingOrder.key || incomingKey }
+                        : incomingOrder;
+                    if (typeof window.tampilkanToastPesananBaru === 'function') {
+                        window.tampilkanToastPesananBaru(orderForToast);
+                    } else if (isMerchantCh && typeof window.playMerchantOrderSound === 'function') {
+                        window.playMerchantOrderSound(detectedCh);
+                    } else if (isPreIncoming && typeof window.playPreOrderNewSound === 'function') {
+                        window.playPreOrderNewSound();
+                    } else if (typeof window.playOrderNotificationSound === 'function') {
+                        window.playOrderNotificationSound();
+                    }
+                });
             }
         }
         
@@ -10308,7 +10335,7 @@ window.initBackOfficeFirebaseListeners = () => {
 
         if (currentRole === 'kasir') {
             if (typeof window.scheduleKasirUiRefresh === 'function') {
-                window.scheduleKasirUiRefresh(false);
+                window.scheduleKasirUiRefresh(hasBrandNewIncoming);
             } else if (typeof window.renderKasirOrders === 'function') {
                 window.renderKasirOrders();
                 window.updateLiveCashDrawer();
@@ -10334,7 +10361,7 @@ window.initBackOfficeFirebaseListeners = () => {
         if (!isRateOrPerm && !window._ordersFallbackListenerActive && msg.includes('index')) {
             window._ordersFallbackListenerActive = true;
             try {
-                onValue(query(ref(db, 'orders'), limitToLast(200)), handleOrdersSnapshot, (errFallback) => {
+                onValue(query(ref(db, 'orders'), limitToLast(400)), handleOrdersSnapshot, (errFallback) => {
                     console.warn("Firebase orders listener warning:", errFallback?.message || errFallback);
                     window._ordersLoaded = true;
                 });
@@ -10345,6 +10372,28 @@ window.initBackOfficeFirebaseListeners = () => {
             window._ordersLoaded = true;
         }
     });
+
+    // Saat kembali membuka aplikasi dari background (APK/PWA), pastikan WebSocket aktif & tarik pesanan terbaru sekali
+    if (!window._ordersResumeSyncBound) {
+        window._ordersResumeSyncBound = true;
+        window._lastOrdersResumeSyncMs = 0;
+        document.addEventListener('visibilitychange', async () => {
+            if (document.hidden || !navigator.onLine) return;
+            const nowMs = Date.now();
+            if (nowMs - (window._lastOrdersResumeSyncMs || 0) < 8000) return;
+            window._lastOrdersResumeSyncMs = nowMs;
+            try {
+                if (typeof goOnline === 'function' && db) goOnline(db);
+            } catch (_) {}
+            try {
+                const snap = await get(query(ref(db, 'orders'), orderByChild('timestamp'), limitToLast(25)));
+                if (snap && snap.exists()) {
+                    const mergedLatest = { ...(window.globalOrders || globalOrders || {}), ...(snap.val() || {}) };
+                    handleOrdersSnapshot({ exists: () => true, val: () => mergedLatest });
+                }
+            } catch (_) {}
+        });
+    }
 
     // 5C. Listener Database: Staff
     onValue(ref(db, 'staff'), (snapshot) => {
